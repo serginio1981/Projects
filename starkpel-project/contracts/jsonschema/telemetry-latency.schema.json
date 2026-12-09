@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:telemetry-latency",
+  "title": "MQTT telemetry: latency summary",
+  "description": "Data of telemetry/latency (schema 'telemetry-latency/1'): per-stage summary of the latency histograms over one window.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "window_start",
+    "window_s",
+    "session_id",
+    "stages",
+    "targets",
+    "runtime_target_met"
+  ],
+  "properties": {
+    "window_start": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "Wall-clock start of the window."
+    },
+    "window_s": {
+      "type": "integer",
+      "description": "Length of the window, seconds.",
+      "minimum": 1,
+      "maximum": 3600
+    },
+    "session_id": {
+      "description": "Session active during the window, or null.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+        }
+      ]
+    },
+    "stages": {
+      "type": "array",
+      "description": "One entry per stage with at least one sample, at most one entry per stage.",
+      "items": {
+        "$ref": "urn:starkpel:contracts:v1:common#/$defs/latency_stage_summary"
+      },
+      "maxItems": 7
+    },
+    "targets": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/latency_targets"
+    },
+    "runtime_target_met": {
+      "description": "ingress_to_frame_emit p95 <= targets.runtime_p95_us in this window; null when the stage has no samples.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    }
+  }
+}

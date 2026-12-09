@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:hand-frame",
+  "title": "Hand frame",
+  "description": "One sample of the hand-tracking input: up to two hands of the operator, 26 joints each, in the table frame (right-handed, metres, origin at the centre of the table surface, +Y up, +Z towards the main operator). An empty 'hands' array is a valid frame meaning that no hand is tracked.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "frame_id",
+    "t_capture_ns",
+    "source",
+    "hands"
+  ],
+  "properties": {
+    "frame_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+      "description": "Counter assigned by the source, strictly increasing within one source stream."
+    },
+    "t_capture_ns": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+      "description": "Capture time of the sensor sample, monotonic nanoseconds. In the session log and in server messages the clock is the edge runtime clock. In a client hand_frame message the clock is the client's own monotonic clock (see specs/ws-protocol.md)."
+    },
+    "source": {
+      "type": "string",
+      "description": "Identifier of the producing adapter, for instance 'sim.ws', 'sim.script', 'replay' or 'adapter.<name>'.",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "hands": {
+      "type": "array",
+      "description": "Tracked hands, at most two and at most one per handedness.",
+      "maxItems": 2,
+      "items": {
+        "$ref": "#/$defs/hand"
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "handedness": {
+                "const": "left"
+              }
+            },
+            "required": [
+              "handedness"
+            ]
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "handedness": {
+                "const": "right"
+              }
+            },
+            "required": [
+              "handedness"
+            ]
+          },
+          "minContains": 0,
+          "maxContains": 1
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "hand": {
+      "type": "object",
+      "description": "One tracked hand.",
+      "additionalProperties": false,
+      "required": [
+        "handedness",
+        "confidence",
+        "joints"
+      ],
+      "properties": {
+        "handedness": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/handedness"
+        },
+        "confidence": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/unit_interval",
+          "description": "Tracking confidence for this hand, 0 (none) to 1 (full)."
+        },
+        "joints": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/hand_joints",
+          "description": "Joint positions in the table frame, metres."
+        }
+      }
+    }
+  }
+}

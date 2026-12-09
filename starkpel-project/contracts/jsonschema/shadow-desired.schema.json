@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:shadow-desired",
+  "title": "Device shadow: desired state",
+  "description": "Data of the retained state/desired message (schema 'shadow-desired/1'), published by the cloud. It is always the complete desired state, never a partial update.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "sim",
+    "telemetry",
+    "cases",
+    "software"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "description": "Version of the desired state of this device; the cloud increases it by at least 1 on every change and never reuses a value.",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "sim": {
+      "type": "object",
+      "description": "Simulation settings.",
+      "additionalProperties": false,
+      "required": [
+        "quality"
+      ],
+      "properties": {
+        "quality": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/quality"
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "description": "Telemetry settings.",
+      "additionalProperties": false,
+      "required": [
+        "period_s"
+      ],
+      "properties": {
+        "period_s": {
+          "type": "integer",
+          "description": "Period of telemetry/metrics messages, seconds.",
+          "minimum": 1,
+          "maximum": 3600
+        }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "description": "Cases that must be available on the device, at most one entry per case_id. A case that is not listed must be removed from the device.",
+      "items": {
+        "$ref": "urn:starkpel:contracts:v1:common#/$defs/case_ref"
+      },
+      "maxItems": 64
+    },
+    "software": {
+      "type": "object",
+      "description": "Software assignment.",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "target_version"
+      ],
+      "properties": {
+        "channel": {
+          "type": "string",
+          "description": "Release channel.",
+          "enum": [
+            "stable",
+            "beta",
+            "dev"
+          ]
+        },
+        "target_version": {
+          "description": "Version the device should run, or null to leave the installed version alone. A change of this value alone does not start an update; the cloud sends start_ota.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

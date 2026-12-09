@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:device-event",
+  "title": "MQTT device event",
+  "description": "Data of events (schema 'device-event/1'). Discriminated by 'event'.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/session_started"
+    },
+    {
+      "$ref": "#/$defs/session_ended"
+    },
+    {
+      "$ref": "#/$defs/alarm"
+    }
+  ],
+  "$defs": {
+    "session_started": {
+      "type": "object",
+      "description": "A rehearsal session started.",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "event_id",
+        "occurred_at",
+        "session_id",
+        "case",
+        "mode",
+        "ticket_id"
+      ],
+      "properties": {
+        "event": {
+          "const": "session_started",
+          "description": "Event name."
+        },
+        "event_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
+          "description": "Unique id of the event; a redelivered message carries the same id."
+        },
+        "occurred_at": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+          "description": "When it happened on the device."
+        },
+        "session_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+        },
+        "case": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/case_ref"
+        },
+        "mode": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode"
+        },
+        "ticket_id": {
+          "description": "Rehearsal ticket that authorised it, or null.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+            }
+          ]
+        }
+      }
+    },
+    "session_ended": {
+      "type": "object",
+      "description": "A rehearsal session ended.",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "event_id",
+        "occurred_at",
+        "session_id",
+        "reason",
+        "duration_s",
+        "record_count",
+        "last_record_sha256"
+      ],
+      "properties": {
+        "event": {
+          "const": "session_ended",
+          "description": "Event name."
+        },
+        "event_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
+          "description": "Unique id of the event; a redelivered message carries the same id."
+        },
+        "occurred_at": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+          "description": "When it happened on the device."
+        },
+        "session_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why.",
+          "enum": [
+            "stopped",
+            "shutdown",
+            "fault"
+          ]
+        },
+        "duration_s": {
+          "type": "number",
+          "description": "Duration, seconds.",
+          "minimum": 0,
+          "maximum": 604800
+        },
+        "record_count": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Records in the session log."
+        },
+        "last_record_sha256": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+          "description": "SHA-256 of the last line of the session log; lets the cloud check the uploaded log."
+        }
+      }
+    },
+    "alarm": {
+      "type": "object",
+      "description": "An alarm was raised or cleared.",
+      "additionalProperties": false,
+      "required": [
+        "event",
+        "event_id",
+        "occurred_at",
+        "code",
+        "severity",
+        "state",
+        "message",
+        "session_id"
+      ],
+      "properties": {
+        "event": {
+          "const": "alarm",
+          "description": "Event name."
+        },
+        "event_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
+          "description": "Unique id of the event; a redelivered message carries the same id."
+        },
+        "occurred_at": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+          "description": "When it happened on the device."
+        },
+        "code": {
+          "type": "string",
+          "description": "Alarm code.",
+          "enum": [
+            "latency_target_exceeded",
+            "tracking_loss_sustained",
+            "peripheral_lost",
+            "stop_asserted",
+            "sim_unstable",
+            "storage_low",
+            "queue_overflow",
+            "case_verification_failed",
+            "ota_failed",
+            "clock_unsynchronised",
+            "integrity_incident",
+            "self_test_failed"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "description": "Severity.",
+          "enum": [
+            "info",
+            "warning",
+            "critical"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "description": "Whether the condition started or ended.",
+          "enum": [
+            "raised",
+            "cleared"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "description": "Short English detail.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "session_id": {
+          "description": "Related session, or null.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

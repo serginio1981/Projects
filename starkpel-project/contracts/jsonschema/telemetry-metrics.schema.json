@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:telemetry-metrics",
+  "title": "MQTT telemetry: health metrics",
+  "description": "Data of telemetry/metrics (schema 'telemetry-metrics/1'). Fields ending in _total are counters since the start identified by the envelope boot_id; the rest are instantaneous values.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "period_s",
+    "uptime_s",
+    "system",
+    "runtime",
+    "tracking",
+    "peripheral",
+    "queue",
+    "mqtt"
+  ],
+  "properties": {
+    "period_s": {
+      "type": "integer",
+      "description": "Reporting period in effect, seconds.",
+      "minimum": 1,
+      "maximum": 3600
+    },
+    "uptime_s": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+      "description": "Seconds since the agent started."
+    },
+    "system": {
+      "type": "object",
+      "description": "Host health; null where the platform cannot measure it.",
+      "additionalProperties": false,
+      "required": [
+        "cpu_load_ratio",
+        "mem_used_bytes",
+        "mem_total_bytes",
+        "temperature_c"
+      ],
+      "properties": {
+        "cpu_load_ratio": {
+          "description": "Mean CPU utilisation over the period, 0 to 1.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/unit_interval"
+            }
+          ]
+        },
+        "mem_used_bytes": {
+          "description": "Memory in use.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+            }
+          ]
+        },
+        "mem_total_bytes": {
+          "description": "Total memory.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+            }
+          ]
+        },
+        "temperature_c": {
+          "description": "Hottest sensor.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "description": "Degrees Celsius.",
+              "minimum": -100,
+              "maximum": 200
+            }
+          ]
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "description": "Runtime counters.",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "ticks_total",
+        "tick_overruns_total",
+        "frames_emitted_total",
+        "ws_clients"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/runtime_state"
+        },
+        "ticks_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Fixed steps executed."
+        },
+        "tick_overruns_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Fixed steps longer than dt."
+        },
+        "frames_emitted_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Scene frames emitted."
+        },
+        "ws_clients": {
+          "type": "integer",
+          "description": "WebSocket clients connected.",
+          "minimum": 0,
+          "maximum": 1024
+        }
+      }
+    },
+    "tracking": {
+      "type": "object",
+      "description": "Hand tracking counters.",
+      "additionalProperties": false,
+      "required": [
+        "hand_frames_total",
+        "tracking_losses_total"
+      ],
+      "properties": {
+        "hand_frames_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Hand frames consumed."
+        },
+        "tracking_losses_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Transitions to tracking lost."
+        }
+      }
+    },
+    "peripheral": {
+      "type": "object",
+      "description": "Peripheral link counters.",
+      "additionalProperties": false,
+      "required": [
+        "connected",
+        "frames_ok_total",
+        "frames_rejected_total",
+        "link_losses_total"
+      ],
+      "properties": {
+        "connected": {
+          "type": "boolean",
+          "description": "Link alive."
+        },
+        "frames_ok_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "frames_rejected_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Sum of all discard counters."
+        },
+        "link_losses_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        }
+      }
+    },
+    "queue": {
+      "type": "object",
+      "description": "Store-and-forward queue.",
+      "additionalProperties": false,
+      "required": [
+        "pending_messages",
+        "pending_bytes",
+        "dropped_total"
+      ],
+      "properties": {
+        "pending_messages": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "pending_bytes": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "dropped_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Messages dropped because the queue was full."
+        }
+      }
+    },
+    "mqtt": {
+      "type": "object",
+      "description": "Broker connection.",
+      "additionalProperties": false,
+      "required": [
+        "reconnects_total"
+      ],
+      "properties": {
+        "reconnects_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Reconnections after the first connection."
+        }
+      }
+    }
+  }
+}

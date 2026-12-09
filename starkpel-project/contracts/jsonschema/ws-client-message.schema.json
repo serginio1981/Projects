@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:ws-client-message",
+  "title": "WebSocket client message",
+  "description": "Text frame sent by a client to the edge runtime on /ws/v1. Discriminated by 'type'. Clients never send binary frames.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/hello"
+    },
+    {
+      "$ref": "#/$defs/hand_frame"
+    },
+    {
+      "$ref": "#/$defs/peripheral_state"
+    },
+    {
+      "$ref": "#/$defs/command"
+    },
+    {
+      "$ref": "#/$defs/ping"
+    }
+  ],
+  "$defs": {
+    "hello": {
+      "type": "object",
+      "description": "Client hello.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "hello",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the client: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the client monotonic clock (nanoseconds since an arbitrary client-side origin such as page load)."
+        },
+        "data": {
+          "$ref": "#/$defs/hello_data"
+        }
+      }
+    },
+    "hand_frame": {
+      "type": "object",
+      "description": "Simulated hand-tracking sample. Consumed only when the server hello said inputs.hand_frames_accepted and this connection is the operator.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "hand_frame",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the client: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the client monotonic clock (nanoseconds since an arbitrary client-side origin such as page load)."
+        },
+        "data": {
+          "$ref": "urn:starkpel:contracts:v1:hand-frame",
+          "description": "Hand frame. t_capture_ns is on the client clock, the same clock as the envelope t_ns, and must not be greater than it."
+        }
+      }
+    },
+    "peripheral_state": {
+      "type": "object",
+      "description": "Simulated pedal and stop inputs. Consumed only when the server hello said inputs.peripheral_state_accepted and this connection is the operator. Sent on every change and repeated periodically (see hello inputs.peripheral_timeout_ms).",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "peripheral_state",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the client: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the client monotonic clock (nanoseconds since an arbitrary client-side origin such as page load)."
+        },
+        "data": {
+          "$ref": "urn:starkpel:contracts:v1:peripheral-state#/$defs/inputs"
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "description": "Command for the runtime.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "command",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the client: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the client monotonic clock (nanoseconds since an arbitrary client-side origin such as page load)."
+        },
+        "data": {
+          "$ref": "urn:starkpel:contracts:v1:runtime-command"
+        }
+      }
+    },
+    "ping": {
+      "type": "object",
+      "description": "Liveness and clock probe; answered with pong.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "ping",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the client: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the client monotonic clock (nanoseconds since an arbitrary client-side origin such as page load)."
+        },
+        "data": {
+          "type": "object",
+          "description": "Empty payload.",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      }
+    },
+    "hello_data": {
+      "type": "object",
+      "description": "Client hello payload. It must be the first message of the client.",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "protocol_versions",
+        "client",
+        "role",
+        "binary"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "starkpel-ws",
+          "description": "Protocol name."
+        },
+        "protocol_versions": {
+          "type": "array",
+          "description": "Protocol versions the client supports. The server selects 1 if present; otherwise it answers with error unsupported_version and closes.",
+          "items": {
+            "type": "integer",
+            "description": "Protocol version.",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "client": {
+          "type": "object",
+          "description": "Client software.",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Program name.",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "version": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver"
+            }
+          }
+        },
+        "role": {
+          "type": "string",
+          "description": "Requested role. Only the operator connection may send hand_frame, peripheral_state and command.",
+          "enum": [
+            "operator",
+            "observer"
+          ]
+        },
+        "binary": {
+          "type": "object",
+          "description": "Binary frame types the client wants to receive.",
+          "additionalProperties": false,
+          "required": [
+            "particle_positions",
+            "surface_topology"
+          ],
+          "properties": {
+            "particle_positions": {
+              "type": "boolean",
+              "description": "Receive PARTICLE_POSITIONS frames."
+            },
+            "surface_topology": {
+              "type": "boolean",
+              "description": "Receive SURFACE_TOPOLOGY frames."
+            }
+          }
+        }
+      }
+    }
+  }
+}

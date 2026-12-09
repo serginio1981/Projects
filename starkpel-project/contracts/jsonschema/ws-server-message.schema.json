@@ -1,0 +1,1096 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:ws-server-message",
+  "title": "WebSocket server message",
+  "description": "Text frame sent by the edge runtime to a client on /ws/v1. Discriminated by 'type'. Binary frames are specified in specs/ws-protocol.md.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/hello"
+    },
+    {
+      "$ref": "#/$defs/scene_state"
+    },
+    {
+      "$ref": "#/$defs/latency_report"
+    },
+    {
+      "$ref": "#/$defs/event"
+    },
+    {
+      "$ref": "#/$defs/error"
+    },
+    {
+      "$ref": "#/$defs/pong"
+    }
+  ],
+  "$defs": {
+    "hello": {
+      "type": "object",
+      "description": "Server hello.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "hello",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the server: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the edge runtime monotonic clock."
+        },
+        "data": {
+          "$ref": "#/$defs/hello_data"
+        }
+      }
+    },
+    "scene_state": {
+      "type": "object",
+      "description": "Scene state, sent at the frame rate.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "scene_state",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the server: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the edge runtime monotonic clock."
+        },
+        "data": {
+          "$ref": "#/$defs/scene_state_data"
+        }
+      }
+    },
+    "latency_report": {
+      "type": "object",
+      "description": "Latency report, sent once per second.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "latency_report",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the server: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the edge runtime monotonic clock."
+        },
+        "data": {
+          "$ref": "#/$defs/latency_report_data"
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "description": "Discrete event.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "event",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the server: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the edge runtime monotonic clock."
+        },
+        "data": {
+          "description": "Event payload, discriminated by 'kind'.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/event_gesture"
+            },
+            {
+              "$ref": "#/$defs/event_supervisor_transition"
+            },
+            {
+              "$ref": "#/$defs/event_warning"
+            },
+            {
+              "$ref": "#/$defs/event_command_result"
+            }
+          ]
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "description": "Error report.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "error",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the server: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the edge runtime monotonic clock."
+        },
+        "data": {
+          "$ref": "#/$defs/error_data"
+        }
+      }
+    },
+    "pong": {
+      "type": "object",
+      "description": "Ping reply.",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "seq",
+        "t_ns",
+        "data"
+      ],
+      "properties": {
+        "type": {
+          "const": "pong",
+          "description": "Message type."
+        },
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Per-connection counter of text messages sent by the server: 0 for its first message, then +1 per message."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Send time on the edge runtime monotonic clock."
+        },
+        "data": {
+          "$ref": "#/$defs/pong_data"
+        }
+      }
+    },
+    "hello_data": {
+      "type": "object",
+      "description": "Server hello payload. Sent once, as the server's first message, in reply to the client hello.",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "protocol_version",
+        "server",
+        "runtime_boot_id",
+        "granted_role",
+        "tick_rate_hz",
+        "frame_rate_hz",
+        "inputs",
+        "binary",
+        "case"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "starkpel-ws",
+          "description": "Protocol name."
+        },
+        "protocol_version": {
+          "const": 1,
+          "description": "Protocol version selected by the server."
+        },
+        "server": {
+          "type": "object",
+          "description": "Server software.",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Program name.",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "version": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver"
+            }
+          }
+        },
+        "runtime_boot_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
+          "description": "Random identifier of this runtime process start. Tick and time values are only comparable within one boot."
+        },
+        "granted_role": {
+          "type": "string",
+          "description": "Role granted to this connection. At most one connection holds 'operator'; a client that asked for operator while the slot is taken is granted 'observer'.",
+          "enum": [
+            "operator",
+            "observer"
+          ]
+        },
+        "tick_rate_hz": {
+          "type": "integer",
+          "description": "Fixed simulation step rate.",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "frame_rate_hz": {
+          "type": "integer",
+          "description": "Nominal scene_state rate.",
+          "minimum": 1,
+          "maximum": 240
+        },
+        "inputs": {
+          "type": "object",
+          "description": "How the runtime gets its inputs, and whether it accepts simulated inputs over this protocol.",
+          "additionalProperties": false,
+          "required": [
+            "hand_frames_accepted",
+            "peripheral_state_accepted",
+            "peripheral_timeout_ms"
+          ],
+          "properties": {
+            "hand_frames_accepted": {
+              "type": "boolean",
+              "description": "True when the runtime uses the WebSocket simulated hand adapter, so hand_frame messages from the operator connection are consumed."
+            },
+            "peripheral_state_accepted": {
+              "type": "boolean",
+              "description": "True when the runtime uses the WebSocket simulated peripheral, so peripheral_state messages from the operator connection are consumed."
+            },
+            "peripheral_timeout_ms": {
+              "type": "integer",
+              "description": "When peripheral_state_accepted is true: the simulated peripheral is declared lost when no peripheral_state message arrives for longer than this. The client must repeat its state at least every peripheral_timeout_ms / 5 milliseconds.",
+              "minimum": 100,
+              "maximum": 60000
+            }
+          }
+        },
+        "binary": {
+          "type": "object",
+          "description": "Binary frame types this server will send on this connection.",
+          "additionalProperties": false,
+          "required": [
+            "particle_positions",
+            "surface_topology"
+          ],
+          "properties": {
+            "particle_positions": {
+              "type": "boolean",
+              "description": "PARTICLE_POSITIONS frames (msg_type 1) will be sent while the simulation is active."
+            },
+            "surface_topology": {
+              "type": "boolean",
+              "description": "SURFACE_TOPOLOGY frames (msg_type 2) will be sent."
+            }
+          }
+        },
+        "case": {
+          "description": "Loaded case, or null when none is loaded.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "description": "Summary of the loaded case bundle.",
+              "additionalProperties": false,
+              "required": [
+                "case_id",
+                "case_version",
+                "manifest_sha256",
+                "title",
+                "synthetic",
+                "phase_count",
+                "cycle_duration_ms",
+                "has_sim_region",
+                "rest_phase_index"
+              ],
+              "properties": {
+                "case_id": {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+                },
+                "case_version": {
+                  "type": "integer",
+                  "description": "Case version.",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "manifest_sha256": {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+                  "description": "SHA-256 of the exact bytes served at GET /api/v1/case/manifest."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "Case title.",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "synthetic": {
+                  "type": "boolean",
+                  "description": "True when the case is a synthetic phantom."
+                },
+                "phase_count": {
+                  "type": "integer",
+                  "description": "Number of recorded phases.",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "cycle_duration_ms": {
+                  "type": "integer",
+                  "description": "Duration of one recorded cycle, milliseconds.",
+                  "minimum": 1,
+                  "maximum": 60000
+                },
+                "has_sim_region": {
+                  "type": "boolean",
+                  "description": "True when the bundle has a simulation region, so rehearsal mode is available."
+                },
+                "rest_phase_index": {
+                  "description": "Rest phase of the simulation region; null when there is none.",
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "integer",
+                      "description": "Phase index.",
+                      "minimum": 0,
+                      "maximum": 65534
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "scene_state_data": {
+      "type": "object",
+      "description": "Complete observable state of the scene at one emitted frame. Every scene_state is self-contained: a client never needs an earlier one.",
+      "additionalProperties": false,
+      "required": [
+        "tick",
+        "frame",
+        "mode",
+        "tool",
+        "playback",
+        "supervisor",
+        "peripheral",
+        "hands",
+        "gestures",
+        "model_transform",
+        "clip_plane",
+        "measurements",
+        "annotations",
+        "sim",
+        "warnings",
+        "recording",
+        "history",
+        "input_ref"
+      ],
+      "properties": {
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Simulation tick (fixed-step counter since runtime start) this frame was produced after."
+        },
+        "frame": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Counter of scene frames emitted by the runtime since start; +1 per emitted frame, shared by all connections."
+        },
+        "mode": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode"
+        },
+        "tool": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool"
+        },
+        "playback": {
+          "type": "object",
+          "description": "Recorded-motion playback.",
+          "additionalProperties": false,
+          "required": [
+            "playing",
+            "phase",
+            "speed",
+            "phase_count"
+          ],
+          "properties": {
+            "playing": {
+              "type": "boolean",
+              "description": "True while the phase position advances. Always false in rehearsal mode and while the supervisor state is frozen or fault."
+            },
+            "phase": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/phase_position",
+              "description": "Current phase position, in [0, phase_count)."
+            },
+            "speed": {
+              "type": "number",
+              "description": "Speed multiplier.",
+              "minimum": 0.05,
+              "maximum": 4
+            },
+            "phase_count": {
+              "type": "integer",
+              "description": "Number of recorded phases of the loaded case; 1 when no case is loaded.",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          }
+        },
+        "supervisor": {
+          "type": "object",
+          "description": "Safety supervisor.",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reasons",
+            "quality",
+            "degraded",
+            "interaction_enabled"
+          ],
+          "properties": {
+            "state": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_state"
+            },
+            "reasons": {
+              "type": "array",
+              "description": "Active reasons, without duplicates. Empty when state is nominal and quality is not degraded.",
+              "items": {
+                "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_reason"
+              },
+              "uniqueItems": true,
+              "maxItems": 8
+            },
+            "quality": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/quality",
+              "description": "Simulation quality currently in effect."
+            },
+            "degraded": {
+              "type": "boolean",
+              "description": "True when the quality in effect is lower than the configured one because the latency budget was exceeded."
+            },
+            "interaction_enabled": {
+              "type": "boolean",
+              "description": "True when gestures act on the scene right now: peripheral connected, clutch pressed, stop not asserted and state nominal."
+            }
+          }
+        },
+        "peripheral": {
+          "$ref": "urn:starkpel:contracts:v1:peripheral-state#/$defs/inputs",
+          "description": "Effective clutch, stop and auxiliary inputs."
+        },
+        "hands": {
+          "type": "array",
+          "description": "Filtered hands in the table frame (after the One Euro filter and the confidence gate), at most two and at most one per handedness.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:hand-frame#/$defs/hand"
+          },
+          "maxItems": 2
+        },
+        "gestures": {
+          "type": "array",
+          "description": "Gestures active at this tick: for each, its most recent start or update event.",
+          "items": {
+            "allOf": [
+              {
+                "$ref": "urn:starkpel:contracts:v1:gesture-event"
+              },
+              {
+                "properties": {
+                  "phase": {
+                    "enum": [
+                      "start",
+                      "update"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "maxItems": 8
+        },
+        "model_transform": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/transform",
+          "description": "Case frame to table frame."
+        },
+        "clip_plane": {
+          "description": "Clip plane in the case frame, or null when none. The half-space dot(p - point, normal) < 0 is hidden.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/plane"
+            }
+          ]
+        },
+        "measurements": {
+          "type": "array",
+          "description": "All measurements of the session that have not been removed.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/measurement"
+          },
+          "maxItems": 256
+        },
+        "annotations": {
+          "type": "array",
+          "description": "All annotations of the session that have not been removed.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/annotation"
+          },
+          "maxItems": 256
+        },
+        "sim": {
+          "type": "object",
+          "description": "Summary of the tissue simulation. All counters are zero and 'active' is false when the case has no simulation region.",
+          "additionalProperties": false,
+          "required": [
+            "active",
+            "particle_count",
+            "tet_count",
+            "removed_tet_count",
+            "topology_version",
+            "removed_volume_mm3",
+            "dt_ms",
+            "step_time_ms",
+            "substeps",
+            "grab_count"
+          ],
+          "properties": {
+            "active": {
+              "type": "boolean",
+              "description": "True in rehearsal mode with a simulation region loaded."
+            },
+            "particle_count": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32",
+              "description": "Number of particles; equals the node count of the simulation region and the 'count' of PARTICLE_POSITIONS frames."
+            },
+            "tet_count": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32",
+              "description": "Number of tetrahedra in the bundle (including removed ones)."
+            },
+            "removed_tet_count": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32",
+              "description": "Number of tetrahedra removed so far."
+            },
+            "topology_version": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32",
+              "description": "Surface topology version; +1 every time the extracted surface changes. Equals the 'version' field of the binary frames valid for this tick."
+            },
+            "removed_volume_mm3": {
+              "type": "number",
+              "description": "Total rest volume of the removed tetrahedra, cubic millimetres.",
+              "minimum": 0,
+              "maximum": 1000000000000.0
+            },
+            "dt_ms": {
+              "type": "number",
+              "description": "Fixed simulation time step, milliseconds (1000 / tick_rate_hz).",
+              "maximum": 1000,
+              "exclusiveMinimum": 0
+            },
+            "step_time_ms": {
+              "type": "number",
+              "description": "Wall-clock duration of the most recent fixed step including its substeps, milliseconds, measured by the runtime.",
+              "minimum": 0,
+              "maximum": 60000
+            },
+            "substeps": {
+              "type": "integer",
+              "description": "XPBD substeps per fixed step currently in effect.",
+              "minimum": 1,
+              "maximum": 1024
+            },
+            "grab_count": {
+              "type": "integer",
+              "description": "Number of active grab constraints.",
+              "minimum": 0,
+              "maximum": 2
+            }
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "description": "Active warnings.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/warning"
+          },
+          "maxItems": 32
+        },
+        "recording": {
+          "type": "object",
+          "description": "Session recording.",
+          "additionalProperties": false,
+          "required": [
+            "active",
+            "session_id"
+          ],
+          "properties": {
+            "active": {
+              "type": "boolean",
+              "description": "True while a session log is being written."
+            },
+            "session_id": {
+              "description": "Id of the session being recorded; null when not recording.",
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+                }
+              ]
+            }
+          }
+        },
+        "history": {
+          "type": "object",
+          "description": "Undo history.",
+          "additionalProperties": false,
+          "required": [
+            "can_undo"
+          ],
+          "properties": {
+            "can_undo": {
+              "type": "boolean",
+              "description": "True when an undo command would be applied."
+            }
+          }
+        },
+        "input_ref": {
+          "description": "Most recent hand frame whose effect is included in this state; null when no hand frame has been consumed yet. Lets a viewer estimate input-to-display latency.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "description": "Hand frame reference.",
+              "additionalProperties": false,
+              "required": [
+                "frame_id",
+                "t_capture_ns"
+              ],
+              "properties": {
+                "frame_id": {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+                },
+                "t_capture_ns": {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+                  "description": "Capture time on the edge runtime clock."
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "latency_report_data": {
+      "type": "object",
+      "description": "Latency summary over the last reporting window (nominally 1 s).",
+      "additionalProperties": false,
+      "required": [
+        "window_start_ns",
+        "window_end_ns",
+        "stages",
+        "targets",
+        "runtime_target_met",
+        "tick_overruns",
+        "frames_emitted"
+      ],
+      "properties": {
+        "window_start_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Start of the window, edge runtime clock."
+        },
+        "window_end_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "End of the window, edge runtime clock. Greater than window_start_ns."
+        },
+        "stages": {
+          "type": "array",
+          "description": "One entry per stage with at least one sample, at most one entry per stage.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/latency_stage_summary"
+          },
+          "maxItems": 7
+        },
+        "targets": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/latency_targets"
+        },
+        "runtime_target_met": {
+          "description": "ingress_to_frame_emit p95 <= targets.runtime_p95_us in this window; null when the stage has no samples.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "tick_overruns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Fixed steps in the window whose wall-clock duration exceeded dt."
+        },
+        "frames_emitted": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "scene_state frames emitted in the window."
+        }
+      }
+    },
+    "event_gesture": {
+      "type": "object",
+      "description": "A gesture started, was updated or ended.",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "gesture"
+      ],
+      "properties": {
+        "kind": {
+          "const": "gesture",
+          "description": "Event kind."
+        },
+        "gesture": {
+          "$ref": "urn:starkpel:contracts:v1:gesture-event"
+        }
+      }
+    },
+    "event_supervisor_transition": {
+      "type": "object",
+      "description": "The supervisor changed state.",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "tick",
+        "from",
+        "to",
+        "reasons"
+      ],
+      "properties": {
+        "kind": {
+          "const": "supervisor_transition",
+          "description": "Event kind."
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "from": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_state"
+        },
+        "to": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_state"
+        },
+        "reasons": {
+          "type": "array",
+          "description": "Reasons active after the transition.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_reason"
+          },
+          "uniqueItems": true,
+          "maxItems": 8
+        }
+      }
+    },
+    "event_warning": {
+      "type": "object",
+      "description": "A warning was raised or cleared.",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action",
+        "warning"
+      ],
+      "properties": {
+        "kind": {
+          "const": "warning",
+          "description": "Event kind."
+        },
+        "action": {
+          "type": "string",
+          "description": "What happened.",
+          "enum": [
+            "raised",
+            "cleared"
+          ]
+        },
+        "warning": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/warning"
+        }
+      }
+    },
+    "event_command_result": {
+      "type": "object",
+      "description": "Outcome of one command. Exactly one is emitted for every well-formed command the runtime receives, whatever its origin.",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "tick",
+        "origin",
+        "ref_seq",
+        "name",
+        "status",
+        "reason",
+        "result"
+      ],
+      "properties": {
+        "kind": {
+          "const": "command_result",
+          "description": "Event kind."
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Tick at which the command was evaluated."
+        },
+        "origin": {
+          "type": "string",
+          "description": "Where the command came from.",
+          "enum": [
+            "ws",
+            "script",
+            "replay",
+            "local"
+          ]
+        },
+        "ref_seq": {
+          "description": "The event is sent to every connection. In the copy sent to the connection that issued the command (origin ws) this is the 'seq' of the client message that carried it; in every other copy, and for other origins, it is null.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Command name.",
+          "enum": [
+            "set_tool",
+            "set_mode",
+            "playback",
+            "undo",
+            "reset",
+            "snapshot",
+            "start_recording",
+            "stop_recording"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "applied: the command took effect at 'tick'. rejected: it had no effect.",
+          "enum": [
+            "applied",
+            "rejected"
+          ]
+        },
+        "reason": {
+          "description": "Null when applied.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Rejection reason.",
+              "enum": [
+                "not_operator",
+                "invalid_in_mode",
+                "no_case_loaded",
+                "no_sim_region",
+                "nothing_to_undo",
+                "supervisor_blocked",
+                "already_recording",
+                "not_recording",
+                "out_of_range",
+                "internal_error"
+              ]
+            }
+          ]
+        },
+        "result": {
+          "description": "Null when rejected or when the command has no result values.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "description": "Command-specific result values; only the members relevant to the command are present.",
+              "additionalProperties": false,
+              "required": [],
+              "properties": {
+                "snapshot_id": {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+                  "description": "snapshot: id of the snapshot."
+                },
+                "state_sha256": {
+                  "description": "snapshot: simulation state hash, or null when there is no simulation region.",
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex"
+                    }
+                  ]
+                },
+                "session_id": {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
+                  "description": "start_recording and stop_recording: id of the session log."
+                },
+                "record_count": {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+                  "description": "stop_recording: number of records in the closed log."
+                },
+                "last_record_sha256": {
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+                  "description": "stop_recording: SHA-256 of the last line of the closed log."
+                }
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "applied"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "result": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "error_data": {
+      "type": "object",
+      "description": "The server could not process a client message, or is about to close the connection.",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message",
+        "ref_seq",
+        "fatal"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Error code.",
+          "enum": [
+            "invalid_json",
+            "invalid_message",
+            "unknown_type",
+            "unsupported_version",
+            "hello_required",
+            "hello_timeout",
+            "duplicate_hello",
+            "input_not_accepted",
+            "message_too_large",
+            "rate_limited",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "description": "Human-readable English detail.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "ref_seq": {
+          "description": "'seq' of the offending client message when it could be read; null otherwise.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+            }
+          ]
+        },
+        "fatal": {
+          "type": "boolean",
+          "description": "True when the server closes the connection right after this message."
+        }
+      }
+    },
+    "pong_data": {
+      "type": "object",
+      "description": "Reply to a ping.",
+      "additionalProperties": false,
+      "required": [
+        "ping_seq",
+        "ping_t_ns"
+      ],
+      "properties": {
+        "ping_seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "'seq' of the ping being answered."
+        },
+        "ping_t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "'t_ns' of that ping, echoed unchanged (client clock)."
+        }
+      }
+    }
+  }
+}

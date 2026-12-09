@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:signed-envelope",
+  "title": "Signed envelope",
+  "description": "Transport envelope of a signed JSON document. The Ed25519 signature covers the exact payload bytes (the bytes obtained by decoding 'payload'), never a re-serialisation. The envelope does not state the type of the payload: the verifier validates the decoded payload against the document type required by the context.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "payload",
+    "sig",
+    "key_id"
+  ],
+  "properties": {
+    "payload": {
+      "allOf": [
+        {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/base64url"
+        }
+      ],
+      "description": "base64url (no padding) of the UTF-8 bytes of the signed JSON document. At most 349528 characters (262144 bytes).",
+      "maxLength": 349528
+    },
+    "sig": {
+      "type": "string",
+      "description": "base64url (no padding, canonical) of the 64-byte Ed25519 signature over the payload bytes: exactly 86 characters.",
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    },
+    "key_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/key_id",
+      "description": "Key that produced the signature."
+    }
+  }
+}

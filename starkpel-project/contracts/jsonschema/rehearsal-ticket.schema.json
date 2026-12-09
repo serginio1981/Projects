@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:rehearsal-ticket",
+  "title": "Rehearsal ticket",
+  "description": "Authorisation, issued by the control plane and verified offline by the table, to rehearse one exact case version on one device during a time window. Transported inside a signed-envelope.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ticket_format",
+    "ticket_id",
+    "tenant_id",
+    "device_id",
+    "case_id",
+    "case_version",
+    "manifest_sha256",
+    "authorized_users",
+    "not_before",
+    "not_after",
+    "issued_at"
+  ],
+  "properties": {
+    "ticket_format": {
+      "const": 1,
+      "description": "Format version of this document."
+    },
+    "ticket_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+    },
+    "tenant_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/topic_id"
+    },
+    "device_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/topic_id",
+      "description": "The only device on which the ticket is valid."
+    },
+    "case_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+    },
+    "case_version": {
+      "type": "integer",
+      "description": "Case version.",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "manifest_sha256": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+      "description": "SHA-256 of the exact bytes of the manifest.json of the authorised bundle."
+    },
+    "authorized_users": {
+      "type": "array",
+      "description": "Users allowed to operate the session.",
+      "items": {
+        "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id"
+      },
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true
+    },
+    "not_before": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "Start of validity (inclusive)."
+    },
+    "not_after": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "End of validity (exclusive). Later than not_before."
+    },
+    "issued_at": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "When the ticket was issued."
+    }
+  }
+}

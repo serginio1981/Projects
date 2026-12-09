@@ -1,0 +1,280 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:procedure-template",
+  "title": "Procedure template",
+  "description": "Procedure-specific configuration carried as data inside a case bundle, so that the software stays agnostic of the procedure. Clinical content of a template is unvalidated unless a clinician has reviewed it outside this software; thresholds are advisory display triggers, not clinical recommendations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "template_format",
+    "template_id",
+    "template_version",
+    "title",
+    "clinically_validated",
+    "tools_enabled",
+    "rehearsal",
+    "views",
+    "default_view",
+    "steps",
+    "measurement_definitions",
+    "annotation_vocabulary",
+    "warning_thresholds"
+  ],
+  "properties": {
+    "template_format": {
+      "const": 1,
+      "description": "Format version of this document."
+    },
+    "template_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug",
+      "description": "Identifier of the procedure, for instance 'septal_myectomy'."
+    },
+    "template_version": {
+      "type": "integer",
+      "description": "Version of this template.",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "title": {
+      "type": "string",
+      "description": "Human-readable title.",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "clinically_validated": {
+      "const": false,
+      "description": "Templates in this prototype are not clinically validated."
+    },
+    "tools_enabled": {
+      "type": "array",
+      "description": "Tools offered for this procedure. 'navigate' must be included.",
+      "items": {
+        "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool"
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "contains": {
+        "const": "navigate"
+      }
+    },
+    "rehearsal": {
+      "type": "object",
+      "description": "Rehearsal-mode settings.",
+      "additionalProperties": false,
+      "required": [
+        "allowed",
+        "motion_scale"
+      ],
+      "properties": {
+        "allowed": {
+          "type": "boolean",
+          "description": "False disables rehearsal mode for the case even when it has a simulation region."
+        },
+        "motion_scale": {
+          "type": "number",
+          "description": "Hand-to-tool motion scaling used by retract, resect and incise: tool displacement = motion_scale x hand displacement.",
+          "minimum": 0.05,
+          "maximum": 1
+        }
+      }
+    },
+    "views": {
+      "type": "array",
+      "description": "Predefined views.",
+      "items": {
+        "type": "object",
+        "description": "A named model placement.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "model_transform"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "Label.",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "model_transform": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/transform",
+            "description": "Case frame to table frame for this view."
+          }
+        }
+      },
+      "maxItems": 32
+    },
+    "default_view": {
+      "description": "Id of the view applied when the case is loaded and by reset view. When null the default model transform is translation [0, 0.15, 0], identity rotation, scale 1.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+        }
+      ]
+    },
+    "steps": {
+      "type": "array",
+      "description": "Suggested ordered steps of the rehearsal. Informative for the user interface.",
+      "items": {
+        "type": "object",
+        "description": "One step.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "mode",
+          "tool",
+          "instructions"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Title.",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "mode": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode"
+          },
+          "tool": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Short instructions.",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      },
+      "maxItems": 64
+    },
+    "measurement_definitions": {
+      "type": "array",
+      "description": "Named measurements the plan expects.",
+      "items": {
+        "type": "object",
+        "description": "One definition.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "kind",
+          "landmark_id",
+          "required_for_plan"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "Label.",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "kind": {
+            "type": "string",
+            "description": "Measurement kind.",
+            "enum": [
+              "distance",
+              "wall_thickness",
+              "distance_to_landmark",
+              "volume"
+            ]
+          },
+          "landmark_id": {
+            "description": "Landmark the measurement refers to; required for distance_to_landmark, null otherwise.",
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+              }
+            ]
+          },
+          "required_for_plan": {
+            "type": "boolean",
+            "description": "True when the plan summary flags the measurement as missing if absent."
+          }
+        }
+      },
+      "maxItems": 64
+    },
+    "annotation_vocabulary": {
+      "type": "array",
+      "description": "Labels offered for annotations.",
+      "items": {
+        "type": "object",
+        "description": "One vocabulary entry.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "Label.",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "kind": {
+            "type": "string",
+            "description": "Annotation kind this label applies to.",
+            "enum": [
+              "marker",
+              "finding",
+              "region"
+            ]
+          }
+        }
+      },
+      "maxItems": 128
+    },
+    "warning_thresholds": {
+      "type": "object",
+      "description": "Advisory thresholds that trigger warnings. They are display triggers set for the case, not clinical limits.",
+      "additionalProperties": false,
+      "required": [
+        "min_residual_thickness_mm",
+        "demo_values"
+      ],
+      "properties": {
+        "min_residual_thickness_mm": {
+          "description": "Raise residual_thickness_below_threshold when the minimum residual wall thickness after a resection is below this value; null disables the warning.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "description": "Threshold in millimetres.",
+              "maximum": 1000,
+              "exclusiveMinimum": 0
+            }
+          ]
+        },
+        "demo_values": {
+          "type": "boolean",
+          "description": "True when the thresholds are placeholders without clinical meaning (always true for synthetic phantoms)."
+        }
+      }
+    }
+  }
+}

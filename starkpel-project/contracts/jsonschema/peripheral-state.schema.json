@@ -1,0 +1,294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:peripheral-state",
+  "title": "Peripheral state",
+  "description": "Decoded state of the peripheral node (clutch pedal, normally-closed stop button, auxiliary button) as seen by the edge runtime, after the fail-safe rule. $defs/inputs is the minimal form used where only the effective inputs matter.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "t_ns",
+    "source",
+    "connected",
+    "clutch_pressed",
+    "stop_asserted",
+    "aux_pressed",
+    "flags",
+    "led_state",
+    "last_seq",
+    "last_uptime_ms",
+    "firmware",
+    "counters"
+  ],
+  "properties": {
+    "t_ns": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+      "description": "Edge runtime time at which this state was computed."
+    },
+    "source": {
+      "type": "string",
+      "description": "Where the inputs come from: the serial link to the real node, the simulated peripheral driven over WebSocket, an input script, or a session replay.",
+      "enum": [
+        "serial",
+        "sim_ws",
+        "sim_script",
+        "replay"
+      ]
+    },
+    "connected": {
+      "type": "boolean",
+      "description": "True while the peripheral link is alive (a valid STATUS frame was received within the last 100 ms, or the simulated source is alive). False means peripheral lost."
+    },
+    "clutch_pressed": {
+      "type": "boolean",
+      "description": "Effective clutch state. Always false when 'connected' is false."
+    },
+    "stop_asserted": {
+      "type": "boolean",
+      "description": "Effective stop state. Always true when 'connected' is false (fail-safe)."
+    },
+    "aux_pressed": {
+      "type": "boolean",
+      "description": "Effective auxiliary button state. Always false when 'connected' is false."
+    },
+    "flags": {
+      "type": "object",
+      "description": "Flags reported by the node in its last accepted STATUS or EVENT frame. Both false when no frame has been accepted yet or the source is simulated.",
+      "additionalProperties": false,
+      "required": [
+        "watchdog_reset",
+        "host_timeout"
+      ],
+      "properties": {
+        "watchdog_reset": {
+          "type": "boolean",
+          "description": "The last reset of the node was caused by its watchdog."
+        },
+        "host_timeout": {
+          "type": "boolean",
+          "description": "The node has not received a valid HOST_HEARTBEAT within the last 500 ms."
+        }
+      }
+    },
+    "led_state": {
+      "description": "LED state reported in the last accepted STATUS frame (codes 0..3 in this order); null when unknown.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "description": "LED state.",
+          "enum": [
+            "off",
+            "idle",
+            "engaged",
+            "stopped_or_fault"
+          ]
+        }
+      ]
+    },
+    "last_seq": {
+      "description": "'seq' of the last accepted frame; null when none.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint16"
+        }
+      ]
+    },
+    "last_uptime_ms": {
+      "description": "'uptime_ms' of the last accepted STATUS or EVENT frame; null when none. Wraps every 2^32 ms.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32"
+        }
+      ]
+    },
+    "firmware": {
+      "description": "Node identity from HELLO; null when no HELLO has been accepted or the source is simulated.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "description": "Content of the last accepted HELLO frame.",
+          "additionalProperties": false,
+          "required": [
+            "fw_major",
+            "fw_minor",
+            "fw_patch",
+            "hw_rev",
+            "device_serial"
+          ],
+          "properties": {
+            "fw_major": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint8"
+            },
+            "fw_minor": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint8"
+            },
+            "fw_patch": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint8"
+            },
+            "hw_rev": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint8"
+            },
+            "device_serial": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32"
+            }
+          }
+        }
+      ]
+    },
+    "counters": {
+      "type": "object",
+      "description": "Link counters since the runtime opened the link. They saturate at the maximum value instead of wrapping.",
+      "additionalProperties": false,
+      "required": [
+        "frames_ok",
+        "cobs_errors",
+        "length_errors",
+        "crc_errors",
+        "version_errors",
+        "type_errors",
+        "field_errors",
+        "frames_lost",
+        "seq_anomalies",
+        "link_losses"
+      ],
+      "properties": {
+        "frames_ok": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames accepted."
+        },
+        "cobs_errors": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames discarded because COBS decoding failed."
+        },
+        "length_errors": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames discarded because of size: shorter than 6 bytes, wrong payload size for the type, or receive buffer overflow."
+        },
+        "crc_errors": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames discarded because of a CRC mismatch."
+        },
+        "version_errors": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames discarded because of an unknown proto_version."
+        },
+        "type_errors": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames discarded because of an unknown frame_type."
+        },
+        "field_errors": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames discarded because a reserved field was not zero or an enumerated field was out of range."
+        },
+        "frames_lost": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames inferred as lost from gaps in 'seq'."
+        },
+        "seq_anomalies": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Repeated or backward 'seq' values observed."
+        },
+        "link_losses": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Number of transitions from connected to lost."
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "connected": {
+            "const": false
+          }
+        },
+        "required": [
+          "connected"
+        ]
+      },
+      "then": {
+        "properties": {
+          "clutch_pressed": {
+            "const": false
+          },
+          "stop_asserted": {
+            "const": true
+          },
+          "aux_pressed": {
+            "const": false
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "inputs": {
+      "type": "object",
+      "description": "Effective peripheral inputs after the fail-safe rule has been applied.",
+      "additionalProperties": false,
+      "required": [
+        "connected",
+        "clutch_pressed",
+        "stop_asserted",
+        "aux_pressed"
+      ],
+      "properties": {
+        "connected": {
+          "type": "boolean",
+          "description": "True while the peripheral link is alive (a valid STATUS frame was received within the last 100 ms, or the simulated source is alive). False means peripheral lost."
+        },
+        "clutch_pressed": {
+          "type": "boolean",
+          "description": "Effective clutch state. Always false when 'connected' is false."
+        },
+        "stop_asserted": {
+          "type": "boolean",
+          "description": "Effective stop state. Always true when 'connected' is false (fail-safe)."
+        },
+        "aux_pressed": {
+          "type": "boolean",
+          "description": "Effective auxiliary button state. Always false when 'connected' is false."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "connected": {
+                "const": false
+              }
+            },
+            "required": [
+              "connected"
+            ]
+          },
+          "then": {
+            "properties": {
+              "clutch_pressed": {
+                "const": false
+              },
+              "stop_asserted": {
+                "const": true
+              },
+              "aux_pressed": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

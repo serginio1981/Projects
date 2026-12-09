@@ -1,0 +1,284 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:runtime-command",
+  "title": "Runtime command",
+  "description": "A command addressed to the edge runtime. The same shape is used in WebSocket 'command' messages, in input scripts and in session-log 'command' records. Discriminated by 'name'.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/set_tool"
+    },
+    {
+      "$ref": "#/$defs/set_mode"
+    },
+    {
+      "$ref": "#/$defs/playback"
+    },
+    {
+      "$ref": "#/$defs/undo"
+    },
+    {
+      "$ref": "#/$defs/reset"
+    },
+    {
+      "$ref": "#/$defs/snapshot"
+    },
+    {
+      "$ref": "#/$defs/start_recording"
+    },
+    {
+      "$ref": "#/$defs/stop_recording"
+    }
+  ],
+  "$defs": {
+    "set_tool": {
+      "type": "object",
+      "description": "Select the active tool.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "set_tool",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "tool"
+          ],
+          "properties": {
+            "tool": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool"
+            }
+          }
+        }
+      }
+    },
+    "set_mode": {
+      "type": "object",
+      "description": "Switch between function mode and rehearsal mode. Entering rehearsal pauses playback and moves the phase to sim_region.rest_phase_index; it is rejected when the loaded case has no simulation region.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "set_mode",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode"
+            }
+          }
+        }
+      }
+    },
+    "playback": {
+      "type": "object",
+      "description": "Control the recorded-motion playback. Any non-empty subset of the parameters may be given; they are applied together. Rejected in rehearsal mode.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "playback",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters (at least one).",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "playing": {
+              "type": "boolean",
+              "description": "true to play, false to pause."
+            },
+            "phase": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/phase_position",
+              "description": "Seek to this phase position. Must be below the phase count of the loaded case."
+            },
+            "speed": {
+              "type": "number",
+              "description": "Playback speed multiplier; 1 is the recorded cycle duration.",
+              "minimum": 0.05,
+              "maximum": 4
+            }
+          },
+          "minProperties": 1
+        }
+      }
+    },
+    "undo": {
+      "type": "object",
+      "description": "Undo the last confirmed action (a manoeuvre, a measurement, an annotation or a clip-plane change). Nothing is erased from the session log.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "undo",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "No parameters.",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      }
+    },
+    "reset": {
+      "type": "object",
+      "description": "Reset part of the session state.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "reset",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "scope"
+          ],
+          "properties": {
+            "scope": {
+              "type": "string",
+              "description": "view: model transform back to the default view and clip plane removed. rehearsal: simulation region back to its initial rest state (all manoeuvres discarded). all: both of the above, plus measurements and annotations removed, tool navigate, mode function, playback paused at phase 0.",
+              "enum": [
+                "view",
+                "rehearsal",
+                "all"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "description": "Record a named snapshot of the current plan state (state hash and scene summary) in the session log.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "snapshot",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "label"
+          ],
+          "properties": {
+            "label": {
+              "description": "Optional label; null when absent.",
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "Label.",
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "start_recording": {
+      "type": "object",
+      "description": "Start recording a session log. Rejected when a recording is already active.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "start_recording",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "label"
+          ],
+          "properties": {
+            "label": {
+              "description": "Optional label; null when absent.",
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "Label.",
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "stop_recording": {
+      "type": "object",
+      "description": "Stop the active recording. Rejected when no recording is active.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "stop_recording",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "No parameters.",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      }
+    }
+  }
+}

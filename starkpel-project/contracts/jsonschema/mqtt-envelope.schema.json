@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:mqtt-envelope",
+  "title": "MQTT message envelope",
+  "description": "Envelope of every MQTT payload under starkpel/v1/{tenant}/devices/{device}/. 'schema' names the contract of 'data' as '<name>/<major version>'; the allowed value on each topic is fixed by specs/mqtt-topics.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "tenant_id",
+    "device_id",
+    "boot_id",
+    "seq",
+    "ts",
+    "data"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "description": "Contract of 'data'.",
+      "enum": [
+        "presence/1",
+        "shadow-desired/1",
+        "shadow-reported/1",
+        "telemetry-metrics/1",
+        "telemetry-latency/1",
+        "device-event/1",
+        "command-request/1",
+        "command-response/1"
+      ]
+    },
+    "tenant_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/topic_id",
+      "description": "Tenant; must equal the {tenant} level of the topic."
+    },
+    "device_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/topic_id",
+      "description": "Device the message is from or for; must equal the {device} level of the topic."
+    },
+    "boot_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
+      "description": "Random identifier of the current start of the publishing process (the device agent, or the cloud bridge for cloud-to-device messages)."
+    },
+    "seq": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+      "description": "Counter of messages built by the publisher since that start: 0 first, then +1 per message, across all topics."
+    },
+    "ts": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "Wall-clock time at which the publisher built the message."
+    },
+    "data": {
+      "type": "object",
+      "description": "Payload; its shape is selected by 'schema'."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": "presence/1"
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "urn:starkpel:contracts:v1:presence"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": "shadow-desired/1"
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "urn:starkpel:contracts:v1:shadow-desired"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": "shadow-reported/1"
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "urn:starkpel:contracts:v1:shadow-reported"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": "telemetry-metrics/1"
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "urn:starkpel:contracts:v1:telemetry-metrics"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": "telemetry-latency/1"
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "urn:starkpel:contracts:v1:telemetry-latency"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": "device-event/1"
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "urn:starkpel:contracts:v1:device-event"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": "command-request/1"
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "urn:starkpel:contracts:v1:command-request"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "schema": {
+            "const": "command-response/1"
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "urn:starkpel:contracts:v1:command-response"
+          }
+        }
+      }
+    }
+  ]
+}

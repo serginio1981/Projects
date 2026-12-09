@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:command-response",
+  "title": "MQTT command response",
+  "description": "Data of cmd/res/{cmd_id} (schema 'command-response/1'), published by the device. A command gets at most one 'accepted' response followed by exactly one terminal response (rejected, succeeded, failed or expired).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "cmd_id",
+    "status",
+    "detail",
+    "finished_at"
+  ],
+  "properties": {
+    "cmd_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
+      "description": "Must equal the {cmd_id} level of the topic."
+    },
+    "status": {
+      "type": "string",
+      "description": "accepted: the command will be executed (not terminal). rejected: not executed (unknown name, invalid parameters, busy). succeeded. failed: executed and failed. expired: received at or after expires_at, not executed.",
+      "enum": [
+        "accepted",
+        "rejected",
+        "succeeded",
+        "failed",
+        "expired"
+      ]
+    },
+    "detail": {
+      "type": "object",
+      "description": "Outcome detail.",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Machine-readable code, 'ok' when there is nothing to report.",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "message": {
+          "type": "string",
+          "description": "Short English text; may be empty.",
+          "maxLength": 300
+        },
+        "result": {
+          "type": "object",
+          "description": "Extension point: command-specific result values (for instance self-test outcomes). Must not contain personal data.",
+          "$comment": "extension-point: open object, at most 64 members.",
+          "required": [],
+          "additionalProperties": true,
+          "maxProperties": 64
+        }
+      }
+    },
+    "finished_at": {
+      "description": "When the terminal status was reached; null for accepted.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "accepted"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "finished_at": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "finished_at": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:ota-manifest",
+  "title": "OTA manifest",
+  "description": "Description of one software release for the edge device, transported inside a signed-envelope. The device verifies the signature, then each artifact's size and SHA-256, before staging.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ota_format",
+    "release_id",
+    "component",
+    "channel",
+    "version",
+    "target",
+    "artifacts",
+    "min_current_version",
+    "allow_downgrade",
+    "issued_at",
+    "not_after"
+  ],
+  "properties": {
+    "ota_format": {
+      "const": 1,
+      "description": "Format version of this document."
+    },
+    "release_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+    },
+    "component": {
+      "type": "string",
+      "description": "Software component the release replaces.",
+      "enum": [
+        "starkpel-edge"
+      ]
+    },
+    "channel": {
+      "type": "string",
+      "description": "Release channel.",
+      "enum": [
+        "stable",
+        "beta",
+        "dev"
+      ]
+    },
+    "version": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver",
+      "description": "Version of the release."
+    },
+    "target": {
+      "type": "string",
+      "description": "Build target triple the artifacts are for; the device rejects a manifest for another target.",
+      "pattern": "^[a-z0-9_]+(-[a-z0-9_.]+){1,4}$",
+      "maxLength": 64
+    },
+    "artifacts": {
+      "type": "array",
+      "description": "Files to download; names are unique.",
+      "items": {
+        "type": "object",
+        "description": "One file.",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "url",
+          "size_bytes",
+          "sha256"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "File name without directories.",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          },
+          "url": {
+            "type": "string",
+            "description": "HTTPS URL.",
+            "pattern": "^https://[^\\s]+$",
+            "maxLength": 2048
+          },
+          "size_bytes": {
+            "type": "integer",
+            "description": "Exact size.",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "sha256": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex"
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
+    "min_current_version": {
+      "description": "Lowest installed version from which this release may be applied; null for no restriction.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver"
+        }
+      ]
+    },
+    "allow_downgrade": {
+      "type": "boolean",
+      "description": "When false the device rejects the release unless 'version' is greater than the installed version."
+    },
+    "issued_at": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc"
+    },
+    "not_after": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "The device must not start this update at or after this time."
+    }
+  }
+}

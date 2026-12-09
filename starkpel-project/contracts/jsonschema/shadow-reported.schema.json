@@ -1,0 +1,381 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:shadow-reported",
+  "title": "Device shadow: reported state",
+  "description": "Data of the retained state/reported message (schema 'shadow-reported/1'), published by the device. It is always the complete reported state.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "desired_version_applied",
+    "sim",
+    "telemetry",
+    "cases",
+    "software",
+    "peripheral",
+    "runtime",
+    "storage"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "description": "Version of the reported state; the device increases it by at least 1 on every publication and keeps it across restarts.",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "desired_version_applied": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+      "description": "'version' of the last desired state the device accepted and started to apply; 0 when none yet. Acceptance does not mean that case downloads have finished: see cases[].sync_state."
+    },
+    "sim": {
+      "type": "object",
+      "description": "Simulation settings.",
+      "additionalProperties": false,
+      "required": [
+        "quality"
+      ],
+      "properties": {
+        "quality": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/quality"
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "description": "Telemetry settings.",
+      "additionalProperties": false,
+      "required": [
+        "period_s"
+      ],
+      "properties": {
+        "period_s": {
+          "type": "integer",
+          "description": "Period of telemetry/metrics messages, seconds.",
+          "minimum": 1,
+          "maximum": 3600
+        }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "description": "Cases known to the device, at most one entry per case_id.",
+      "items": {
+        "$ref": "#/$defs/case_sync"
+      },
+      "maxItems": 64
+    },
+    "software": {
+      "type": "object",
+      "description": "Installed software and update state.",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "version",
+        "ota_state",
+        "ota_target_version",
+        "ota_error"
+      ],
+      "properties": {
+        "channel": {
+          "type": "string",
+          "description": "Release channel in effect.",
+          "enum": [
+            "stable",
+            "beta",
+            "dev"
+          ]
+        },
+        "version": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver",
+          "description": "Version currently running."
+        },
+        "ota_state": {
+          "type": "string",
+          "description": "idle: no update in progress. downloading. verifying: checking hash and signature. staging: preparing the inactive slot. awaiting_confirm: new version started, not yet confirmed. confirmed: last update confirmed. rolled_back: last update reverted. failed: last update aborted before activation.",
+          "enum": [
+            "idle",
+            "downloading",
+            "verifying",
+            "staging",
+            "awaiting_confirm",
+            "confirmed",
+            "rolled_back",
+            "failed"
+          ]
+        },
+        "ota_target_version": {
+          "description": "Version of the update in progress or last attempted; null when none.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver"
+            }
+          ]
+        },
+        "ota_error": {
+          "description": "Reason for failed or rolled_back; null otherwise.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Short English reason.",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          ]
+        }
+      }
+    },
+    "peripheral": {
+      "type": "object",
+      "description": "Peripheral node as seen by the runtime.",
+      "additionalProperties": false,
+      "required": [
+        "connected",
+        "stop_asserted",
+        "fw_version",
+        "hw_rev",
+        "device_serial",
+        "watchdog_reset",
+        "host_timeout"
+      ],
+      "properties": {
+        "connected": {
+          "type": "boolean",
+          "description": "Link alive."
+        },
+        "stop_asserted": {
+          "type": "boolean",
+          "description": "Effective stop state (true when not connected)."
+        },
+        "fw_version": {
+          "description": "Firmware version, or null when unknown.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "major.minor.patch from HELLO.",
+              "pattern": "^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$"
+            }
+          ]
+        },
+        "hw_rev": {
+          "description": "Hardware revision, or null when unknown.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint8"
+            }
+          ]
+        },
+        "device_serial": {
+          "description": "Serial number of the node, or null when unknown.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32"
+            }
+          ]
+        },
+        "watchdog_reset": {
+          "type": "boolean",
+          "description": "Flag from the last accepted frame."
+        },
+        "host_timeout": {
+          "type": "boolean",
+          "description": "Flag from the last accepted frame."
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "description": "Runtime status.",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "version",
+        "session_id",
+        "active_case"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/runtime_state"
+        },
+        "version": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver",
+          "description": "Version of the edge runtime."
+        },
+        "session_id": {
+          "description": "Session being recorded, or null.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+            }
+          ]
+        },
+        "active_case": {
+          "description": "Case currently loaded, or null.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/case_ref"
+            }
+          ]
+        }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "description": "Local storage.",
+      "additionalProperties": false,
+      "required": [
+        "total_bytes",
+        "free_bytes",
+        "case_store_bytes",
+        "queue_bytes",
+        "queue_messages"
+      ],
+      "properties": {
+        "total_bytes": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "free_bytes": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "case_store_bytes": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Bytes used by the content-addressed case store."
+        },
+        "queue_bytes": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Bytes used by the store-and-forward queue."
+        },
+        "queue_messages": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Messages waiting in the store-and-forward queue."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "case_sync": {
+      "type": "object",
+      "description": "Synchronisation state of one assigned case.",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "case_version",
+        "manifest_sha256",
+        "sync_state",
+        "bytes_done",
+        "bytes_total",
+        "error"
+      ],
+      "properties": {
+        "case_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+        },
+        "case_version": {
+          "type": "integer",
+          "description": "Case version.",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "manifest_sha256": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex"
+        },
+        "sync_state": {
+          "type": "string",
+          "description": "pending: known, nothing downloaded yet. downloading. verifying: checking hashes and signature. ready: verified and loadable. failed: see 'error'. removing: being deleted because it is no longer desired.",
+          "enum": [
+            "pending",
+            "downloading",
+            "verifying",
+            "ready",
+            "failed",
+            "removing"
+          ]
+        },
+        "bytes_done": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Bytes downloaded and stored so far."
+        },
+        "bytes_total": {
+          "description": "Total size in bytes, or null while unknown.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+            }
+          ]
+        },
+        "error": {
+          "description": "Failure code when sync_state is failed; null otherwise.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Failure code.",
+              "enum": [
+                "download_failed",
+                "hash_mismatch",
+                "signature_invalid",
+                "unknown_key",
+                "manifest_invalid",
+                "unsupported_format",
+                "storage_full"
+              ]
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "sync_state": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "sync_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "error": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

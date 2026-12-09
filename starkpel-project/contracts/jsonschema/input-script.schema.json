@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:input-script",
+  "title": "Input script",
+  "description": "Script of synthetic input for demonstrations and tests. The runtime's scripted input adapter turns it into hand frames (using the synthetic hand model of vectors/hand-poses.json), peripheral changes and commands. Semantics are in specs/input-script.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "script_format",
+    "name",
+    "description",
+    "hand_frame_rate_hz",
+    "duration_ms",
+    "steps"
+  ],
+  "properties": {
+    "script_format": {
+      "const": 1,
+      "description": "Format version of this document."
+    },
+    "name": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+    },
+    "description": {
+      "type": "string",
+      "description": "What the script demonstrates.",
+      "maxLength": 500
+    },
+    "hand_frame_rate_hz": {
+      "type": "integer",
+      "description": "Rate at which hand frames are generated.",
+      "minimum": 10,
+      "maximum": 240
+    },
+    "duration_ms": {
+      "type": "integer",
+      "description": "Length of the script, milliseconds. No step may be later; the last hand frame is generated at or before this time.",
+      "minimum": 1,
+      "maximum": 86400000
+    },
+    "steps": {
+      "type": "array",
+      "description": "Steps in non-decreasing t_ms order.",
+      "items": {
+        "description": "One step, discriminated by 'action'.",
+        "oneOf": [
+          {
+            "$ref": "#/$defs/hand_pose"
+          },
+          {
+            "$ref": "#/$defs/hand_remove"
+          },
+          {
+            "$ref": "#/$defs/peripheral"
+          },
+          {
+            "$ref": "#/$defs/command"
+          }
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 100000
+    }
+  },
+  "$defs": {
+    "hand_pose": {
+      "type": "object",
+      "description": "Keyframe of one synthetic hand.",
+      "additionalProperties": false,
+      "required": [
+        "t_ms",
+        "action",
+        "hand",
+        "pose",
+        "position",
+        "interpolation"
+      ],
+      "properties": {
+        "t_ms": {
+          "type": "integer",
+          "description": "Time of the step, milliseconds from the start of the script. Steps are listed in non-decreasing t_ms; steps with equal t_ms apply in list order.",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "action": {
+          "const": "hand_pose",
+          "description": "Step type."
+        },
+        "hand": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/handedness"
+        },
+        "pose": {
+          "type": "string",
+          "description": "Canonical pose from vectors/hand-poses.json.",
+          "enum": [
+            "open",
+            "pinch",
+            "fist",
+            "point",
+            "flat"
+          ]
+        },
+        "position": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Position of the palm joint in the table frame, metres."
+        },
+        "orientation": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/quaternion",
+          "description": "Rotation from the canonical hand frame to the table frame, about the palm joint. Default [0,0,0,1]: palm facing down (-Y), fingers towards -Z."
+        },
+        "interpolation": {
+          "type": "string",
+          "description": "How the hand moves from its previous keyframe to this one: step (hold the previous keyframe, then jump), linear, or smoothstep (3u^2 - 2u^3).",
+          "enum": [
+            "step",
+            "linear",
+            "smoothstep"
+          ]
+        },
+        "confidence": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/unit_interval",
+          "description": "Tracking confidence reported from this keyframe on. Default 1."
+        }
+      }
+    },
+    "hand_remove": {
+      "type": "object",
+      "description": "The hand disappears from the frames from this time on (simulates tracking loss) until its next hand_pose step.",
+      "additionalProperties": false,
+      "required": [
+        "t_ms",
+        "action",
+        "hand"
+      ],
+      "properties": {
+        "t_ms": {
+          "type": "integer",
+          "description": "Time of the step, milliseconds from the start of the script. Steps are listed in non-decreasing t_ms; steps with equal t_ms apply in list order.",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "action": {
+          "const": "hand_remove",
+          "description": "Step type."
+        },
+        "hand": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/handedness"
+        }
+      }
+    },
+    "peripheral": {
+      "type": "object",
+      "description": "Change of the simulated peripheral; members that are absent keep their value. Initial state: connected, clutch released, stop not asserted, aux released.",
+      "additionalProperties": false,
+      "required": [
+        "t_ms",
+        "action"
+      ],
+      "properties": {
+        "t_ms": {
+          "type": "integer",
+          "description": "Time of the step, milliseconds from the start of the script. Steps are listed in non-decreasing t_ms; steps with equal t_ms apply in list order.",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "action": {
+          "const": "peripheral",
+          "description": "Step type."
+        },
+        "clutch": {
+          "type": "boolean",
+          "description": "Clutch pedal pressed."
+        },
+        "stop": {
+          "type": "boolean",
+          "description": "Stop asserted."
+        },
+        "aux": {
+          "type": "boolean",
+          "description": "Auxiliary button pressed."
+        },
+        "connected": {
+          "type": "boolean",
+          "description": "False simulates loss of the peripheral link (the runtime then applies the fail-safe rule)."
+        }
+      },
+      "minProperties": 3
+    },
+    "command": {
+      "type": "object",
+      "description": "Runtime command issued at this time.",
+      "additionalProperties": false,
+      "required": [
+        "t_ms",
+        "action",
+        "command"
+      ],
+      "properties": {
+        "t_ms": {
+          "type": "integer",
+          "description": "Time of the step, milliseconds from the start of the script. Steps are listed in non-decreasing t_ms; steps with equal t_ms apply in list order.",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "action": {
+          "const": "command",
+          "description": "Step type."
+        },
+        "command": {
+          "$ref": "urn:starkpel:contracts:v1:runtime-command"
+        }
+      }
+    }
+  }
+}

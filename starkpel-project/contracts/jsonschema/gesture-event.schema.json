@@ -1,0 +1,393 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:gesture-event",
+  "title": "Gesture event",
+  "description": "One event of a recognised gesture instance. A gesture instance emits exactly one 'start', zero or more 'update' and exactly one 'end' event, all with the same gesture_id. Gestures are recognised regardless of the clutch; 'acting' tells whether the gesture was allowed to act on the scene.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "gesture_id",
+    "gesture",
+    "phase",
+    "hand",
+    "tick",
+    "frame_id",
+    "t_capture_ns",
+    "confidence",
+    "acting",
+    "position",
+    "params"
+  ],
+  "properties": {
+    "gesture_id": {
+      "type": "integer",
+      "description": "Identifier of the gesture instance, unique within a runtime boot, assigned in increasing order starting at 1.",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "gesture": {
+      "type": "string",
+      "description": "Gesture type.",
+      "enum": [
+        "pinch",
+        "grab",
+        "open_palm",
+        "point",
+        "flat_hand",
+        "two_hand_pinch"
+      ]
+    },
+    "phase": {
+      "type": "string",
+      "description": "Life-cycle phase of the gesture instance.",
+      "enum": [
+        "start",
+        "update",
+        "end"
+      ]
+    },
+    "hand": {
+      "type": "string",
+      "description": "Hand that performs the gesture; 'both' only for two_hand_pinch.",
+      "enum": [
+        "left",
+        "right",
+        "both"
+      ]
+    },
+    "tick": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+      "description": "Simulation tick at which the event was produced."
+    },
+    "frame_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+      "description": "frame_id of the hand frame that produced the event."
+    },
+    "t_capture_ns": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+      "description": "Capture time of that hand frame, edge runtime clock."
+    },
+    "confidence": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/unit_interval",
+      "description": "Tracking confidence of the hand (minimum of both hands for two_hand_pinch)."
+    },
+    "acting": {
+      "type": "boolean",
+      "description": "True when the gesture is allowed to act on the scene at this event: clutch pressed, stop not asserted, supervisor state nominal."
+    },
+    "position": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+      "description": "Primary point of the gesture in the table frame, metres. Its meaning depends on 'gesture' (see the parameter definitions)."
+    },
+    "params": {
+      "type": "object",
+      "description": "Gesture-specific magnitudes; the shape is selected by 'gesture'."
+    },
+    "end_reason": {
+      "type": "string",
+      "description": "Why the gesture ended. Present if and only if phase is 'end'.",
+      "enum": [
+        "released",
+        "tracking_lost",
+        "clutch_released",
+        "stop",
+        "superseded",
+        "cancelled"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "gesture": {
+            "const": "pinch"
+          }
+        },
+        "required": [
+          "gesture"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/pinch"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gesture": {
+            "const": "grab"
+          }
+        },
+        "required": [
+          "gesture"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/grab"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gesture": {
+            "const": "open_palm"
+          }
+        },
+        "required": [
+          "gesture"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/open_palm"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gesture": {
+            "const": "point"
+          }
+        },
+        "required": [
+          "gesture"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/point"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gesture": {
+            "const": "flat_hand"
+          }
+        },
+        "required": [
+          "gesture"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/flat_hand"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gesture": {
+            "const": "two_hand_pinch"
+          }
+        },
+        "required": [
+          "gesture"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/two_hand_pinch"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "gesture": {
+            "const": "two_hand_pinch"
+          }
+        },
+        "required": [
+          "gesture"
+        ]
+      },
+      "then": {
+        "properties": {
+          "hand": {
+            "const": "both"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "hand": {
+            "enum": [
+              "left",
+              "right"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "phase": {
+            "const": "end"
+          }
+        },
+        "required": [
+          "phase"
+        ]
+      },
+      "then": {
+        "required": [
+          "end_reason"
+        ]
+      },
+      "else": {
+        "properties": {
+          "end_reason": false
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "pinch": {
+      "type": "object",
+      "description": "Pinch (thumb tip to index tip). 'position' is the midpoint between joints 5 and 10.",
+      "additionalProperties": false,
+      "required": [
+        "aperture_m",
+        "strength"
+      ],
+      "properties": {
+        "aperture_m": {
+          "type": "number",
+          "description": "Distance between thumb tip (joint 5) and index tip (joint 10), metres.",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "strength": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/unit_interval",
+          "description": "0 = fully open, 1 = fully closed."
+        }
+      }
+    },
+    "grab": {
+      "type": "object",
+      "description": "Whole-hand grab (fist). 'position' is the palm joint.",
+      "additionalProperties": false,
+      "required": [
+        "strength"
+      ],
+      "properties": {
+        "strength": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/unit_interval",
+          "description": "0 = open hand, 1 = closed fist."
+        }
+      }
+    },
+    "open_palm": {
+      "type": "object",
+      "description": "Open palm held up as a halt sign. 'position' is the palm joint.",
+      "additionalProperties": false,
+      "required": [
+        "normal"
+      ],
+      "properties": {
+        "normal": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Unit palm normal in the table frame, pointing out of the palm."
+        }
+      }
+    },
+    "point": {
+      "type": "object",
+      "description": "Index finger pointing. 'position' is the index tip (joint 10).",
+      "additionalProperties": false,
+      "required": [
+        "direction"
+      ],
+      "properties": {
+        "direction": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Unit direction from the index proximal joint (7) to the index tip (10), table frame."
+        }
+      }
+    },
+    "flat_hand": {
+      "type": "object",
+      "description": "Flat hand used as a blade; it defines the plane that contains the hand. 'position' is the palm joint, a point of that plane.",
+      "additionalProperties": false,
+      "required": [
+        "normal",
+        "direction"
+      ],
+      "properties": {
+        "normal": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Unit normal of the plane (the palm normal), table frame."
+        },
+        "direction": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Unit in-plane direction from the wrist (1) to the middle tip (15), table frame."
+        }
+      }
+    },
+    "two_hand_pinch": {
+      "type": "object",
+      "description": "Simultaneous pinch with both hands, used to scale and rotate. 'position' is the midpoint between the two pinch points.",
+      "additionalProperties": false,
+      "required": [
+        "left",
+        "right",
+        "separation_m",
+        "scale",
+        "rotation",
+        "translation"
+      ],
+      "properties": {
+        "left": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Pinch point of the left hand, table frame, metres."
+        },
+        "right": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Pinch point of the right hand, table frame, metres."
+        },
+        "separation_m": {
+          "type": "number",
+          "description": "Distance between the two pinch points, metres.",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "scale": {
+          "type": "number",
+          "description": "separation_m divided by separation_m at the start of this gesture. Exactly 1 in the start event.",
+          "maximum": 1000,
+          "exclusiveMinimum": 0
+        },
+        "rotation": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/quaternion",
+          "description": "Rotation of the left-to-right axis since the start of this gesture (shortest arc from the start axis to the current axis). Identity [0,0,0,1] in the start event."
+        },
+        "translation": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Displacement of the midpoint since the start of this gesture, table frame, metres."
+        }
+      }
+    }
+  }
+}

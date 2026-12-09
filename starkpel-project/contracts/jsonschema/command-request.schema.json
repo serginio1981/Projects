@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:command-request",
+  "title": "MQTT command request",
+  "description": "Data of cmd/req/{cmd_id} (schema 'command-request/1'), published by the cloud. Commands are idempotent by cmd_id.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "cmd_id",
+    "name",
+    "params",
+    "issued_at",
+    "expires_at"
+  ],
+  "properties": {
+    "cmd_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
+      "description": "Must equal the {cmd_id} level of the topic."
+    },
+    "name": {
+      "type": "string",
+      "description": "Command name.",
+      "enum": [
+        "ping",
+        "sync_cases",
+        "run_self_test",
+        "collect_diagnostics",
+        "start_ota"
+      ]
+    },
+    "params": {
+      "type": "object",
+      "description": "Parameters; the shape is selected by 'name'."
+    },
+    "issued_at": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "When the cloud issued the command."
+    },
+    "expires_at": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "The device must not start executing the command at or after this time. Later than issued_at."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "name": {
+            "const": "ping"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/params_ping"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "name": {
+            "const": "sync_cases"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/params_sync_cases"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "name": {
+            "const": "run_self_test"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/params_run_self_test"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "name": {
+            "const": "collect_diagnostics"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/params_collect_diagnostics"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "name": {
+            "const": "start_ota"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/params_start_ota"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "params_ping": {
+      "type": "object",
+      "description": "ping: no parameters. The device answers succeeded.",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    },
+    "params_sync_cases": {
+      "type": "object",
+      "description": "sync_cases: re-evaluate the retained desired state now, download and verify missing cases, remove cases no longer desired.",
+      "additionalProperties": false,
+      "required": [
+        "reverify"
+      ],
+      "properties": {
+        "reverify": {
+          "type": "boolean",
+          "description": "True to re-check the hashes and signature of cases already marked ready."
+        }
+      }
+    },
+    "params_run_self_test": {
+      "type": "object",
+      "description": "run_self_test: run the listed checks.",
+      "additionalProperties": false,
+      "required": [
+        "tests"
+      ],
+      "properties": {
+        "tests": {
+          "type": "array",
+          "description": "Checks to run.",
+          "items": {
+            "type": "string",
+            "description": "Check.",
+            "enum": [
+              "peripheral",
+              "storage",
+              "case_store",
+              "clock",
+              "runtime"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "params_collect_diagnostics": {
+      "type": "object",
+      "description": "collect_diagnostics: build a diagnostics archive and upload it to the control plane over HTTPS.",
+      "additionalProperties": false,
+      "required": [
+        "include_logs",
+        "max_bytes"
+      ],
+      "properties": {
+        "include_logs": {
+          "type": "boolean",
+          "description": "Include runtime and agent logs."
+        },
+        "max_bytes": {
+          "type": "integer",
+          "description": "Upper bound for the archive size.",
+          "minimum": 1024,
+          "maximum": 1073741824
+        }
+      }
+    },
+    "params_start_ota": {
+      "type": "object",
+      "description": "start_ota: start the update described by the signed OTA manifest.",
+      "additionalProperties": false,
+      "required": [
+        "manifest"
+      ],
+      "properties": {
+        "manifest": {
+          "$ref": "urn:starkpel:contracts:v1:signed-envelope",
+          "description": "Signed envelope whose payload is an ota-manifest document."
+        }
+      }
+    }
+  }
+}
