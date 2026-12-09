@@ -36,7 +36,7 @@
       "items": {
         "type": "string",
         "description": "Member name.",
-        "pattern": "^[a-z][a-z0-9_]{0,47}$"
+        "pattern": "^[a-z][a-z0-9_]{0,47}(?!\\n)$"
       },
       "maxItems": 32,
       "uniqueItems": true
@@ -221,7 +221,7 @@
             {
               "type": "string",
               "description": "major.minor.patch from HELLO.",
-              "pattern": "^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}$"
+              "pattern": "^[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}(?!\\n)$"
             }
           ]
         },

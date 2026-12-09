@@ -219,9 +219,11 @@ No se repiten en cada caso de uso:
   1. El operador selecciona la herramienta de medida (UC-13).
   2. Con el embrague pisado, el operador señala y confirma un punto. El sistema ayuda con una
      indicación de proximidad y ajusta el punto a la superficie.
-  3. Según el tipo de medida, el operador confirma un segundo punto (distancia), define el eje a
-     lo largo del cual se mide el grosor de pared o elige una marca (distancia a una marca). Las
-     definiciones de medida de la plantilla indican cuáles se esperan para el plan.
+  3. Según el tipo de medida: para una distancia, el operador confirma un segundo punto; para
+     un grosor de pared basta el punto confirmado (el sistema mide desde él, a lo largo de la
+     normal local hacia el interior, hasta la superficie opuesta); para la distancia a una
+     marca, basta el punto y la marca la da la definición de la plantilla. Las definiciones de
+     medida de la plantilla indican cuáles se esperan para el plan.
   4. El sistema crea la medida y la muestra con su unidad, su modo y su fase.
   5. Con la herramienta de anotación, el operador coloca un marcador, un hallazgo o una región;
      la etiqueta se elige del vocabulario de la plantilla y el facilitador puede añadir un texto
@@ -243,6 +245,12 @@ No se repiten en cada caso de uso:
     advierte y su longitud está acotada (RC-15).
   - 6a. *Deshacer.* La última medida o anotación desaparece de la escena; el registro conserva
     su creación y su eliminación (RC-23).
+  - *Límite del contrato v1.* No existe una orden para elegir desde la consola qué definición
+    de medida se está tomando, ni la clase, la etiqueta o el texto de una anotación. En v0.1 el
+    runtime sigue el orden de las definiciones de la plantilla y crea anotaciones de clase
+    marcador con una etiqueta por defecto
+    ([07, sección 7.4](../07-borde-tiempo-real.md#74-embrague-y-máquina-de-interacción)); la
+    elección desde la consola y el texto libre del paso 5 quedan como posteriores.
   - Además: ES-1 a ES-5; `tool_not_enabled` si la plantilla no habilita la herramienta.
 - **Postcondiciones:**
   - Éxito: la medida o la anotación existe en la escena y en el registro, con su contexto.
@@ -327,13 +335,16 @@ No se repiten en cada caso de uso:
   5. Los gestos y los hashes periódicos del estado quedan en el registro de sesión.
 - **Flujos alternativos y de excepción:**
   - 2a. *La pinza se cierra lejos del tejido.* No se crea ningún agarre.
-  - 2b. *Segunda mano.* El estado de la escena informa cuántos agarres hay activos. Agarrar con
-    las dos manos a la vez está previsto; su comportamiento exacto lo fija la documentación de
-    los componentes de gestos y de simulación.
-  - 3a. *El operador suelta el embrague durante un agarre.* Los gestos dejan de actuar. Si el
-    agarre queda sostenido o se libera en ese instante lo fija la documentación del componente
-    de gestos; en ningún caso queda un agarre activo tras una pausa, una parada, un cambio de
-    herramienta, un traspaso o el cierre de la sesión.
+  - 2b. *Segunda mano.* El estado de la escena informa cuántos agarres hay activos. Cada mano
+    puede sostener un agarre independiente (propuesta de
+    [07, sección 7.4](../07-borde-tiempo-real.md#74-embrague-y-máquina-de-interacción), por
+    validar con usuarios).
+  - 3a. *El operador suelta el embrague durante un agarre.* Los gestos dejan de actuar y, en la
+    propuesta de v0.1, el agarre **se libera** en ese instante
+    ([07, sección 7.4](../07-borde-tiempo-real.md#74-embrague-y-máquina-de-interacción)); si
+    conviene una retracción sostenida con el embrague suelto es una pregunta abierta. En ningún
+    caso queda un agarre activo tras una pausa, una parada, un cambio de herramienta, un
+    traspaso o el cierre de la sesión.
   - 3b. *Se pierde el seguimiento de la mano que agarra.* El agarre se suelta y la interacción
     se pausa (UC-17).
   - 3c. *Se pulsa la parada.* Todo se congela y los agarres se sueltan (UC-17).
@@ -426,8 +437,9 @@ No se repiten en cada caso de uso:
 - **Actor principal:** facilitador, a petición del operador.
 - **Actores secundarios:** operador; observadores; runtime.
 - **Disparador:** el equipo quiere corregir una maniobra o comparar dos formas de hacerla.
-- **Precondiciones:** sesión activa; supervisor fuera de los estados detenido y en falla (salvo
-  para reiniciar el ensayo, que se admite en falla).
+- **Precondiciones:** sesión activa; supervisor fuera de los estados detenido y en falla, con
+  dos salvedades del contrato: reiniciar el ensayo se admite en falla, y marcar o cerrar una
+  toma se admite en ambos.
 - **Flujo principal:**
   1. *Deshacer.* El facilitador envía `undo`. Se deshace la última acción confirmada: una
      maniobra, una medida, una anotación o un cambio del plano de corte. Las medidas afectadas

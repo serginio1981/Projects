@@ -55,6 +55,15 @@ es un boleto; el parámetro `manifest` de `start_ota` es un manifiesto OTA).
   `unknown_key`.
 - Puede haber varias claves vigentes por uso (rotación). Un `key_id` desconocido es un rechazo,
   nunca un motivo para aceptar sin verificar.
+- **Claves degeneradas.** Al cargar una clave en el almacén se rechazan las claves públicas que
+  no decodifican como punto de la curva y las de **orden pequeño** (los ocho puntos `P` con
+  `[8]P` = identidad, en cualquiera de sus codificaciones). Una clave rechazada no entra en el
+  almacén: su `key_id` es desconocido (`unknown_key`). Motivo: con una clave de orden pequeño
+  hay firmas que algunas bibliotecas aceptan para **cualquier** mensaje y otras rechazan, de modo
+  que dos verificadores correctos discreparían. `vectors/ed25519-small-order-keys.json` lista
+  esas claves y una firma de ese tipo. Con bibliotecas que no hacen la comprobación al cargar
+  (por ejemplo `cryptography` de Python) hay que hacerla explícitamente; en `ed25519-dalek` es
+  `VerifyingKey::is_weak()`.
 
 ## 5. Verificación de un sobre
 
@@ -63,17 +72,34 @@ Pasos **en orden**; el primero que falla da el código (los mismos de
 
 | Paso | Comprobación | Código |
 |---|---|---|
+| 0 | El sobre valida contra `signed-envelope.schema.json` (tres miembros, alfabeto base64url, sin relleno, forma canónica, `sig` de 86 caracteres) | — (no hay código por documento: se invalida el mensaje que lo contiene) |
 | 1 | `key_id` está en el almacén y tiene el uso requerido | `unknown_key` |
 | 2 | `sig` decodifica a 64 bytes, `payload` decodifica, y la firma verifica sobre los bytes de `payload` | `signature_invalid` |
-| 3 | Los bytes son UTF-8 y JSON, sin claves duplicadas | `payload_invalid` |
+| 3 | Los bytes son UTF-8 (sin BOM) y JSON estricto: sin claves duplicadas en ningún nivel y sin `NaN`/`Infinity` | `payload_invalid` |
 | 4 | El campo de formato (`ticket_format` u `ota_format`) vale 1 | `unsupported_format` |
 | 5 | El documento valida contra su esquema | `payload_invalid` |
 | 6 | Comprobaciones de contexto (secciones 6 y 7) | según el documento |
 
-Un sobre que no valida contra `signed-envelope.schema.json` invalida el mensaje que lo contiene
-(el `desired` completo, o los parámetros de `start_ota`).
+Paso 0: un sobre que no valida contra `signed-envelope.schema.json` invalida el mensaje que lo
+contiene. En `desired.tickets`, el `desired` completo no valida y no se aplica
+(`reported.desired_error`, `specs/mqtt-topics.md`, sección 6.2); en `start_ota`, la petición se
+responde `rejected` con `invalid_params`. En ninguno de los dos casos hay un resultado por
+documento (`reported.tickets[]` no lo lista).
+
+Paso 2: `sig` y `payload` se decodifican con un decodificador **estricto**, que rechaza el
+relleno `=`, los caracteres `+` y `/`, los espacios y saltos de línea, cualquier otro carácter
+fuera del alfabeto, las longitudes imposibles (resto 1 al dividir entre 4) y los bits sobrantes
+distintos de 0. Tras el paso 0 esos fallos ya no pueden darse; quien verifique un sobre sin
+haber validado antes el esquema (una herramienta de línea de órdenes, una prueba) **no puede usar
+un decodificador permisivo**, porque con él un sobre con relleno o con el alfabeto estándar
+verificaría. Un fallo de decodificación en este paso da `signature_invalid`.
 
 Ningún campo del documento se usa antes del paso 2.
+
+Fechas (paso 5 y contexto): los campos RFC 3339 se interpretan como instantes
+(`specs/coordinate-frames.md`, sección 1). Una fecha que cumple el patrón del esquema pero no
+existe en el calendario (30 de febrero, 29 de febrero de un año no bisiesto) hace el documento
+inválido: `payload_invalid`.
 
 ## 6. Boleto de ensayo
 
@@ -96,7 +122,7 @@ La mesa lo verifica localmente, sin conexión.
 
 ### 6.1 Aceptación (al recibir la sombra deseada)
 
-Pasos 1 a 5 de la sección 5 y, como contexto:
+Pasos 0 a 5 de la sección 5 y, como contexto:
 
 | Comprobación | Código |
 |---|---|
@@ -171,11 +197,13 @@ Describe una versión de software para la mesa.
 | `allow_downgrade` | bool | Si es false, `version` debe ser mayor que la instalada. |
 | `issued_at`, `not_after` | RFC 3339 UTC | Emisión; instante a partir del cual no debe iniciarse. |
 
-Comprobaciones al recibir `start_ota`, tras los pasos 1 a 5 de la sección 5 (clave con uso `ota`);
+Comprobaciones al recibir `start_ota`, tras los pasos 0 a 5 de la sección 5 (clave con uso `ota`);
 el primer fallo responde `rejected` con el código indicado:
 
 | Comprobación | Código |
 |---|---|
+| Todas las `artifacts[].url` usan `https://`, o la configuración local de desarrollo admite `http://` | `payload_invalid` |
+| Los `artifacts[].name` no se repiten | `payload_invalid` |
 | `component` es el de esta mesa | `wrong_component` |
 | `target` es el triple de la mesa | `wrong_target` |
 | ahora < `not_after` | `manifest_expired` |
@@ -186,6 +214,13 @@ el primer fallo responde `rejected` con el código indicado:
 
 Las versiones se comparan con la precedencia de Semantic Versioning (los metadatos de
 compilación tras `+` no cuentan).
+
+`artifacts[].url`: el esquema admite `http://` para que las pruebas puedan usar un servidor
+local. Una mesa con la configuración de producción **solo descarga por `https://`**; la
+integridad de lo descargado no depende del transporte (cada artefacto se comprueba contra el
+`sha256` del manifiesto firmado), pero el transporte sin cifrar expone qué versión se instala y
+dónde. La URL solo contiene caracteres ASCII imprimibles sin espacios (`!` a `~`); los demás van
+codificados con `%`.
 
 Después de `accepted`: descarga de cada artefacto, comprobación de `size_bytes` y `sha256`
 (`hash_mismatch` si no coinciden) y entrega al instalador. Estados en `specs/mqtt-topics.md`,
@@ -210,6 +245,11 @@ sección 10.
 - `must_fail`: sobres que **no** deben verificar (campo cambiado tras firmar, mismo JSON
   reserializado, un bit de la firma invertido, clave pública equivocada).
 
+`vectors/ed25519-small-order-keys.json` (determinista, no necesita ninguna clave privada)
+contiene las codificaciones de las claves públicas de orden pequeño que el almacén de confianza
+debe rechazar al cargarlas (sección 4) y, para la clave identidad, una firma que un verificador
+permisivo acepta para cualquier mensaje.
+
 La clave privada se generó en memoria y se descartó. El archivo no es determinista: regenerarlo
 con `tools/gen_vectors.py --renew-signature` produce otra clave y otras firmas, y obliga a
 regenerar los ejemplos que incrustan esos sobres (`tools/gen_examples.py`).
@@ -219,9 +259,14 @@ regenerar los ejemplos que incrustan esos sobres (`tools/gen_examples.py`).
 | Caso | Comportamiento exigido |
 |---|---|
 | Mismo JSON reserializado | `signature_invalid` (vector `payload_reserialised`). |
-| Relleno `=` o alfabeto base64 estándar (`+`, `/`) | El sobre no valida contra el esquema. |
-| base64url no canónico (bits sobrantes ≠ 0) | El sobre no valida contra el esquema. |
+| Relleno `=` o alfabeto base64 estándar (`+`, `/`) | El sobre no valida contra el esquema (paso 0); un decodificador estricto también lo rechaza. |
+| base64url no canónico (bits sobrantes ≠ 0) | El sobre no valida contra el esquema (paso 0); un decodificador estricto también lo rechaza. |
+| `payload` o `sig` con un salto de línea final | El sobre no valida: los patrones no admiten nada tras el último carácter. |
 | Firma de longitud distinta de 64 bytes | El sobre no valida (86 caracteres exactos). |
+| Clave pública de orden pequeño en el almacén | Se rechaza al cargarla; los sobres con ese `key_id` dan `unknown_key`. |
+| Fecha que cumple el patrón pero no existe en el calendario | `payload_invalid`. |
+| `not_before` y `not_after` con distinto número de dígitos fraccionarios | Se comparan como instantes, nunca como texto. |
+| Manifiesto OTA con una URL `http://` en una mesa de producción | `payload_invalid`. |
 | `key_id` desconocido | `unknown_key`; no se intenta con otras claves. |
 | Carga con claves JSON duplicadas | `payload_invalid`. |
 | `ticket_format` u `ota_format` desconocido | `unsupported_format`; no se interpreta el resto. |
@@ -247,14 +292,24 @@ El brief (sección 8.7) no define los puntos siguientes; se fijan aquí:
 7. Una sesión iniciada no se interrumpe por vencimiento, revocación o retirada.
 8. Contenido completo del manifiesto OTA y sus comprobaciones (el brief solo lo nombra).
 9. Los documentos firmados son cerrados: cualquier campo nuevo exige un formato nuevo.
+10. **Paso 0 y decodificador estricto**: la validación del sobre contra su esquema precede a la
+    verificación, y la decodificación base64url es estricta también para quien no valide el
+    esquema.
+11. **Rechazo de claves públicas de orden pequeño** al cargarlas en el almacén de confianza, para
+    que la aceptación de una firma no dependa de la biblioteca.
+12. **Fechas inexistentes** en un documento firmado: `payload_invalid`.
+13. **Transporte de los artefactos OTA**: `https://` salvo configuración local de desarrollo; una
+    URL `http://` en producción se rechaza con `payload_invalid`. Nombres de artefacto repetidos:
+    `payload_invalid`.
 
 ## Límites / no implementado
 
 - No hay comprobación de revocación en línea: la revocación llega por la sombra deseada.
-- Las bibliotecas difieren en cómo tratan firmas no canónicas y claves de orden pequeño. Los
-  vectores solo cubren firmas honestas y manipulaciones simples; el comportamiento ante firmas
-  maliciosamente construidas no se ha evaluado. Se recomienda usar la verificación estricta de
-  la biblioteca cuando exista.
+- Las bibliotecas difieren en cómo tratan firmas no canónicas y claves de orden pequeño. El
+  contrato cierra el caso de las claves de orden pequeño (sección 4) y los vectores cubren
+  firmas honestas, manipulaciones simples y ese caso; el comportamiento ante otras firmas
+  maliciosamente construidas (componente `R` de orden pequeño, `S` no reducido) no se ha
+  evaluado. Se recomienda usar la verificación estricta de la biblioteca cuando exista.
 - La distribución y rotación de claves, y la custodia de las claves privadas, son parte del
   plano de control y de la operación; no las cubre este contrato.
 - La prueba de identidad del operador en la mesa queda fuera del MVP.

@@ -21,8 +21,9 @@ entrada y salida.
   borde» es una propuesta del análisis experto de borde e IoT que este documento adopta; se dice
   expresamente cuando se adopta y cuando se descarta por contradecir al brief o a `contracts/`.
 - Estado de todo lo descrito: **Planificado**, salvo los crates `starkpel-sim` y
-  `starkpel-lightfield`, que ya existen en el repositorio y cuyo README es la referencia de su
-  comportamiento real.
+  `starkpel-lightfield`, que ya existen en el repositorio. La referencia de su comportamiento
+  real es su código y, cuando lo tengan, su README (al revisar este documento,
+  `starkpel-lightfield` lo tenía y `starkpel-sim` aún no).
 
 ## 1. Proceso e hilos
 
@@ -153,7 +154,10 @@ Consecuencias que deben quedar a la vista:
 
 - `rt-loop` solo escribe enteros (nanosegundos) en el anillo Q6. La tarea `telemetry` calcula.
 - Percentiles por **rango más cercano**: el percentil `p` de `N` muestras ordenadas es la muestra
-  de posición `ceil(p × N / 100)`, contando desde 1.
+  de posición `ceil(p × N / 100)`, contando desde 1. Esta definición es la **referencia exacta**.
+  El runtime puede obtener los percentiles de un histograma de cubetas en lugar de ordenar las
+  muestras, siempre que declare el error máximo de cubeta y que una prueba compare su resultado
+  con el cálculo exacto dentro de ese error (RNF-04).
 - Ventana local de 1 s para `latency_report` **[P]**; ventana de `telemetry.period_s` para
   `telemetry/latency`.
 - Las cubetas de histograma propuestas por el análisis de borde (para reagregar ventanas en la
@@ -205,11 +209,18 @@ Decisión adoptada del análisis de borde, recortada a lo que el brief y el cont
 
 | Parámetro | Valor |
 |---|---|
-| Umbral de cómputo por tick | 6,0 ms **[P]** |
-| Condición de degradación | en una ventana deslizante de 240 ticks, p95 > 6,0 ms o al menos 12 ticks por encima **[P]** |
-| Acción | bajar un nivel de calidad (`high` → `medium` → `low`); condición `latency_budget_exceeded`; estado `degraded` |
+| Ventana de evaluación | deslizante, de 240 ticks (2 s) **[P]** |
+| Criterio A: presupuesto de latencia (RNF-02, RNF-08) | el p95 de `ingress_to_frame_emit` en la ventana supera `targets.runtime_p95_us` |
+| Criterio B: protección del tick | el p95 del cómputo del tick en la ventana supera 6,0 ms, o al menos 12 ticks de la ventana lo superan **[P]** |
+| Condición de degradación | se cumple A o B |
+| Acción | bajar un nivel de calidad (`high` → `medium` → `low`); condición `latency_budget_exceeded`; estado `degraded`; alarma `latency_target_exceeded` (`raised`) |
 | Separación mínima entre cambios | 5 s **[P]** |
-| Recuperación | tras 30 s con p95 < 3,0 ms y sin ningún agarre activo, subir un nivel hasta `configured_quality` **[P]** |
+| Recuperación | tras 30 s seguidos sin cumplirse A ni B, con el p95 del cómputo del tick por debajo de 3,0 ms y sin ningún agarre activo, subir un nivel **[P]**. La condición se desactiva, y la alarma pasa a `cleared`, cuando la calidad vuelve a `configured_quality` |
+
+Por qué dos criterios: el objetivo de RNF-02 se mide sobre `ingress_to_frame_emit`, que incluye
+la espera de alineación (sección 3.3) y puede excederse con un cómputo de solo 2 o 3 ms; el
+criterio B protege además contra el atraso del propio lazo, que el criterio A no ve cuando no
+llegan cuadros de manos. El criterio A solo se evalúa en ventanas con muestras.
 
 - La evaluación la hace la tarea `telemetry` (depende del reloj). Su decisión entra al lazo por
   Qx y se convierte en un registro **`sim_config`** antes de tener efecto, de modo que la
@@ -355,10 +366,13 @@ Formato, tipos de registro, cadena de *hashes*, preimagen de `state_hash` y vere
 - **Recuperación tras una caída**: al arrancar, un registro sin `session_end` se conserva tal
   cual; su veredicto será «íntegro e incompleto» o «cadena rota», según el contrato. No se
   reescribe ni se trunca dentro del archivo original.
-- **Volumen** (estimación del análisis de borde, no reproducida aquí): del orden de 2 kB por
-  registro `input_hands` con dos manos, es decir del orden de 0,8 GB por hora a 120 cuadros por
-  segundo. Mientras no se mida con el runtime real es solo una orden de magnitud para dimensionar
-  disco y subida; véase la pregunta abierta sobre compresión y tasa de registro (documento 12).
+- **Volumen: sin medir.** Lo único comprobado es el tamaño de un registro de ejemplo: en
+  `contracts/vectors/session-log-chain.jsonl`, el registro `input_hands` con una mano de 26
+  articulaciones ocupa 908 bytes (medido en este entorno sobre ese archivo). A 120 cuadros por
+  segundo eso serían unos 0,39 GB por hora y por mano seguida **[E: 908 × 120 × 3600]**, y del
+  orden del doble con dos manos. El vector usa pocos decimales, así que un registro real puede
+  ocupar más. Es una orden de magnitud para dimensionar disco y subida, no una medida del
+  runtime (RNF-55); véase la pregunta abierta sobre compresión y tasa de registro (documento 12).
 
 ### 6.2 Reproducción
 
@@ -446,12 +460,16 @@ Umbrales por defecto **[P]**. Se eligieron para separar las cinco poses canónic
 Reglas comunes:
 
 - Un gesto por mano a la vez. Prioridad cuando varios cumplen: `pinch` > `point` > `grab` >
-  `flat_hand` > `open_palm`. Al empezar `two_hand_pinch` los dos `pinch` terminan con
-  `superseded`.
+  `flat_hand` > `open_palm`.
+- `two_hand_pinch` solo se reconoce con la herramienta `navigate` (decisión de arquitectura
+  provisional): al empezar, los dos `pinch` terminan con `superseded`. Con cualquier otra
+  herramienta, dos pinzas simultáneas son dos gestos `pinch` independientes; de otro modo, pinzar
+  con las dos manos en `retract` soltaría los dos agarres.
 - **Inicio nuevo obligatorio.** Un gesto que ya estaba activo cuando `interaction_enabled` pasa a
-  verdadero **no actúa** (`acting` = false) hasta que termina y vuelve a empezar. Así, pisar el
+  verdadero **no produce ninguna acción** hasta que termina y vuelve a empezar. Así, pisar el
   embrague con la mano ya cerrada no agarra nada, y recuperar el seguimiento no reanuda una
-  acción (RC-54).
+  acción (RC-54). Es una condición de la máquina de interacción, igual que el armado: el campo
+  `acting` del contrato `gesture-event` refleja solo `interaction_enabled` y no la incluye.
 - `open_palm` con el embrague pisado activa `user_request` («alto»).
 
 ### 7.4 Embrague y máquina de interacción
@@ -470,16 +488,34 @@ usuarios):
 |---|---|---|---|
 | `navigate` | ambos | `grab`: traslada y rota `model_transform` con la mano. `two_hand_pinch`: escala (razón de distancias entre pinzas) y rota (giro del segmento que las une) | al terminar el gesto |
 | `clip` | ambos | `flat_hand`: el plano de corte sigue la palma (punto = `palm`, normal = normal de la palma), expresado en el marco del caso | al terminar el gesto |
-| `measure` | ambos | `point`: cursor con ajuste a superficie. `pinch` (inicio): fija un punto; dos puntos forman una medida de distancia | en cada `pinch` |
-| `annotate` | ambos | `point`: cursor. `pinch` (inicio): crea una anotación en el cursor con la etiqueta elegida desde la consola | en cada `pinch` |
-| `retract` | `rehearsal` | `grab` o `pinch`: agarre de los nodos dentro de un radio; el objetivo sigue a la mano con `motion_scale` | al soltar (el agarre termina) |
+| `measure` | ambos | `point`: cursor con ajuste a superficie. `pinch` (inicio): fija un punto. Según la clase de la medida en curso: `distance`, dos puntos; `wall_thickness`, un punto (segmento desde él, a lo largo de la normal local hacia el interior, hasta la superficie opuesta); `distance_to_landmark`, un punto (la marca la da la definición) | al completar los puntos de la medida |
+| `annotate` | ambos | `point`: cursor. `pinch` (inicio): crea una anotación de clase `marker` en el cursor | en cada `pinch` |
+| `retract` | `rehearsal` | `grab` o `pinch`: agarre de los nodos dentro de un radio; el objetivo sigue a la mano con `motion_scale`. Cada mano puede sostener un agarre (como máximo dos; `sim.grab_count`) | al soltar (el agarre termina) |
 | `resect` | `rehearsal`, armada | `pinch`: el inicio fija el centro; el arrastre fija el radio de una esfera; al soltar se eliminan los tetraedros cuyo centroide queda dentro | al soltar (`released`) |
 | `incise` | `rehearsal`, armada | `flat_hand`: el borde cubital de la mano es la hoja; el cuadrilátero que barre entre dos ticks consecutivos elimina los tetraedros con una arista que lo cruza | en cada tick mientras actúa |
 
 - Un gesto que termina por `tracking_lost` o `cancelled` **no confirma**: la acción en curso se
   descarta (para `resect`, no se elimina nada).
+- **Embrague suelto a mitad de una acción** (decisión de arquitectura provisional; UC-14 la
+  dejaba abierta). En el tick en que `interaction_enabled` pasa a falso con un gesto actuando:
+  los agarres de `retract` **se sueltan** y cuentan como acción terminada; la región que `resect`
+  estaba marcando **se descarta** sin eliminar nada; `incise` deja de eliminar y conserva lo ya
+  eliminado; `navigate` y `clip` conservan la última posición aplicada. El gesto sigue
+  reconociéndose, pero no vuelve a actuar hasta un inicio nuevo. Si conviene, en cambio, una
+  retracción sostenida mientras la mano se recoloca con el embrague suelto es una pregunta
+  abierta para validar con cirujanos (documento 12).
 - Cada acción confirmada es una entrada de la pila de `undo`.
 - `motion_scale` procede de la plantilla (`rehearsal.motion_scale`).
+- **Qué medida y qué etiqueta (límite del contrato v1).** El contrato define las clases de
+  medida y de anotación y sus campos (`definition_id`, `label`, `text`), pero no tiene ninguna
+  orden para elegir desde la consola la definición de medida en curso ni la clase, la etiqueta
+  o el texto de una anotación. Propuesta para v0.1, que no exige cambiar el contrato: el runtime
+  recorre en orden las `measurement_definitions` de la plantilla que aún no tienen una medida
+  vigente (salvo las de clase `volume`, que no se toman con gestos) y, agotadas, crea medidas
+  `distance` libres con `definition_id` nulo; las anotaciones se crean de clase `marker`, con la
+  primera entrada de esa clase de `annotation_vocabulary` como `label` (o `marker` si no hay
+  ninguna) y sin `text`. Elegir definición, clase, etiqueta o texto desde la consola necesita
+  una orden nueva en una versión posterior del contrato (documento 12).
 
 ### 7.5 Ayudas de precisión y métricas de puntería
 
@@ -488,16 +524,19 @@ usuarios):
   distancia de captura, y avisos visuales de proximidad derivados de las marcas del paquete.
 - **Muestra de error de puntería** (definición que `03-consideraciones-clinicas.md`, sección 8.1,
   delega en este documento). Se registra un `metric` cuando se confirma un punto con `measure` o
-  `annotate`, y en la tarea de calibración de puntería:
-  - `pointing_snap_distance_m`: distancia entre la posición filtrada de la punta del índice y el
+  `annotate`. Los nombres siguen el estilo del contrato (minúsculas separadas por puntos; la
+  unidad va en `unit`, no en el nombre), con `unit` = `m` y el contexto en `attrs`:
+  - `pointing.snap_distance`: distancia entre la posición filtrada de la punta del índice y el
     punto ajustado a la superficie en el tick de la confirmación.
-  - `pointing_target_error_m`: solo cuando existe un objetivo conocido (tarea de calibración):
-    distancia entre el punto confirmado y el objetivo.
-  - `pointing_confirm_jitter_m`: desviación típica de la posición filtrada de la punta en los 12
+  - `pointing.confirm_jitter`: desviación típica de la posición filtrada de la punta en los 12
     ticks anteriores a la confirmación **[P]**.
+  - `pointing.error_norm` (nombre que da de ejemplo el contrato y que usa
+    `03-consideraciones-clinicas.md`): distancia entre el punto confirmado y un objetivo
+    conocido. Solo tiene sentido con una tarea guiada de calibración de puntería, que es
+    posterior a v0.1 (`01-casos-de-uso.md`, sección 5).
 
-  Los nombres son una propuesta: deben añadirse a la lista de nombres de `metric` de
-  `contracts/` antes de usarse.
+  El contrato no tiene una lista cerrada de nombres de `metric`; los dos primeros son una
+  propuesta de este documento.
 
 ## 8. Simulación de tejido
 
@@ -508,8 +547,8 @@ El runtime habla con el modelo de tejido solo a través de la interfaz `TissueMo
 de un paso fijo, selección de calidad, agarre (iniciar, mover, soltar), resección por región,
 incisión por barrido de hoja, triángulos de la superficie y su contador de versión, instantánea y
 restauración, volumen eliminado, consultas geométricas (grosor a lo largo de un rayo, nodo más
-cercano, distancia a la superficie) y `state_hash`. La referencia exacta es el código y el README
-del crate.
+cercano, distancia a la superficie) y `state_hash`. La referencia exacta es el código del crate
+(y su README, cuando lo tenga).
 
 ### 8.2 XPBD con pasos pequeños
 

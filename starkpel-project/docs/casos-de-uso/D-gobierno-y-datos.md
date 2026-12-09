@@ -50,8 +50,10 @@ registra quién observa una sesión y ningún campo está pensado para datos de 
   - 4b. *Se necesita retirar el acceso de inmediato.* Depende de la duración del token, que fija
     el proveedor de identidad; el plano de control de v0.1 no mantiene una lista de tokens
     revocados.
-  - *Directorio de usuarios.* Si el plano de control mantiene además un directorio propio (por
-    ejemplo, para comprobar los usuarios de un boleto) lo fija su documentación.
+  - *Directorio de usuarios.* La propuesta de diseño es una referencia mínima por `user_id`,
+    sin nombres ni correos, creada cuando la persona presenta por primera vez un token válido
+    ([06, sección 2](../06-modelo-de-dominio.md#2-entidades-del-contexto-de-gobierno)).
+    Consecuencia: una persona debe haberse autenticado una vez antes de figurar en un boleto.
 - **Postcondiciones:**
   - Éxito: la persona puede hacer exactamente lo que sus roles permiten, dentro de su *tenant*.
   - Fallo: los permisos no cambian.

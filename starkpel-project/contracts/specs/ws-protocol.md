@@ -36,6 +36,13 @@ El visor no verifica la firma del paquete: la verifica el runtime antes de carga
   | `data` | objeto | Contenido, según `type`. |
 
 - **Binario** (solo servidor → cliente): sección 8. Las tramas binarias no consumen `seq`.
+- Los mensajes de texto son JSON estricto: UTF-8 sin BOM, sin claves duplicadas en ningún nivel
+  y sin `NaN`/`Infinity`. Uno que no lo sea produce `error` `invalid_json`.
+- El servidor **no valida la continuidad** del `seq` del cliente: lo usa solo como referencia
+  (`ref_seq` en `command_result` y en `error`, `ping_seq` en `pong`). Un `seq` repetido o con
+  saltos no es un error; si dos órdenes llevan el mismo `seq`, sus `command_result` llevan el
+  mismo `ref_seq` y el cliente no puede distinguirlos. El `seq` del servidor no tiene huecos
+  dentro de una conexión (sección 4.3); el cliente puede comprobarlo, pero no está obligado.
 - El servidor no usa subprotocolos ni extensiones de WebSocket propias.
 - Tamaño máximo de un mensaje de texto del cliente: 262 144 bytes. Uno mayor produce
   `error` `message_too_large` (fatal).
@@ -100,7 +107,7 @@ sequenceDiagram
 
 | `code` | Causa | Fatal | Código de cierre |
 |---|---|---|---|
-| `invalid_json` | La trama de texto no es JSON. | no | — |
+| `invalid_json` | La trama de texto no es JSON estricto (sección 2: incluye claves duplicadas, `NaN`/`Infinity`, BOM y UTF-8 inválido). | no | — |
 | `invalid_message` | El JSON no cumple el esquema (incluye tramas binarias enviadas por el cliente y `t_capture_ns > t_ns`). | no | — |
 | `unknown_type` | `type` desconocido. | no | — |
 | `unsupported_version` | El cliente no ofrece la versión 1. | sí | 1008 |
@@ -139,6 +146,8 @@ cargado (`case`, o `null`) y `display.view_set`.
 
 - `case.title`, `case.case_version` y `case.manifest_sha256` son lo que la interfaz muestra para
   la confirmación explícita de la identidad del caso (`confirm_case_identity`).
+- `case.has_sim_region` y `case.rest_phase_index` van juntos: con región simulable,
+  `rest_phase_index` es un entero; sin ella, es `null` (el esquema lo impone).
 - `inputs.aux_long_press_ms`: umbral con el que **el runtime** distingue la pulsación larga del
   pedal auxiliar (armar) de la corta (herramienta siguiente). El nodo periférico solo informa el
   nivel `aux_pressed`; véase `specs/pedal-protocol.md`, sección 9.3.
@@ -175,10 +184,14 @@ Estado observable completo en un cuadro emitido. Grupos de campos:
 | `history` | `can_undo` y alternativas A/B guardadas. |
 | `input_ref` | Último cuadro de manos cuyo efecto está incluido. |
 
+Invariantes que el esquema **sí** expresa: `hands` tiene como máximo una mano por lateralidad
+(igual que `hand-frame`); `tool_armed` solo con `resect` o `incise`; la relación entre
+`supervisor.state`, `supervisor.reasons` e `interaction_enabled` (sección 6); una sesión activa
+tiene operador.
+
 Invariantes que el esquema no expresa y el servidor garantiza:
 
 - `playback.phase` < `playback.phase_count`.
-- `hands` tiene como máximo una mano por lateralidad.
 - `sim.particle_count` coincide con `count` de las tramas `PARTICLE_POSITIONS` y
   `sim.topology_version` con el campo `version` de las tramas binarias válidas para ese `tick`.
 - `pending_risks` está ordenada por `risk_id` creciente.
@@ -248,6 +261,24 @@ Reglas:
 - Sin sesión activa el estado es `idle` (falta caso o permiso) o `ready` (caso y permiso), salvo
   `fault`. Con sesión activa, precedencia: `fault` > `stopped` > `paused` > `degraded` > `active`.
 - `reasons` lista **todas** las condiciones activas, no solo la que decide el estado.
+- Sin sesión activa las condiciones del periférico **siguen listándose**: con la parada activa y
+  sin sesión, el estado es `idle` o `ready` y `reasons` contiene `stop_asserted`. Las condiciones
+  que solo tienen sentido durante una sesión (`tracking_lost`, `user_request`,
+  `operator_handover`, `latency_budget_exceeded`) no se activan sin sesión.
+- Con sesión activa, `no_session_permit` puede aparecer en `reasons` (el boleto venció o se
+  revocó: la sesión iniciada no se interrumpe, `specs/signed-documents.md`, sección 6.2) sin
+  que el estado sea `idle`.
+- Relación entre `state` y `reasons` que el esquema impone:
+
+  | `state` | `reasons` |
+  |---|---|
+  | `active` | vacío |
+  | `degraded` | contiene `latency_budget_exceeded` |
+  | `paused` | contiene `tracking_lost`, `user_request` u `operator_handover` |
+  | `stopped` | contiene `stop_asserted` o `peripheral_lost` |
+  | `fault` | contiene `internal_error`, `sim_unstable` o `integrity_incident` |
+  | `idle` | contiene `no_case_loaded` o `no_session_permit` |
+  | `ready` | no contiene `no_case_loaded` ni `no_session_permit` |
 - `user_request` y `operator_handover` son condiciones **con enclavamiento**: se desactivan en el
   primer paso en que el embrague está suelto. Así, para volver a actuar hay que soltar y volver a
   pisar el embrague.
@@ -324,9 +355,20 @@ vigor, sin sesión), `active` (sesión en curso). El **permiso de sesión** proc
 ensayo verificado (`specs/signed-documents.md`) o, si `hello.session.ticket_required` es false,
 de la configuración local de desarrollo.
 
-Las precondiciones se evalúan **en el orden indicado**; el primer incumplimiento da el motivo de
-rechazo. «S/F» indica si la orden se acepta con el supervisor en `stopped` / `fault`; si no se
-acepta, el motivo es `supervisor_blocked` y se evalúa después de las precondiciones de sesión.
+El primer incumplimiento da el motivo de rechazo. Toda orden se evalúa en **tres grupos**, en
+este orden:
+
+1. **Caso y sesión**: las precondiciones de la tabla cuyo motivo es `no_case_loaded`,
+   `session_active`, `no_session` o `not_authorized`, en el orden en que aparecen.
+2. **Supervisor**: «S/F» indica si la orden se acepta con el supervisor en `stopped` / `fault`.
+   Si el estado es uno de esos dos y la columna dice «no», el motivo es `supervisor_blocked`.
+   `arm_tool` es más estricta: solo se acepta en `active` o `degraded` (también se rechaza en
+   `paused`).
+3. **El resto** de las precondiciones de la tabla, en el orden en que aparecen.
+
+Así, `arm_tool` con la parada activa y la herramienta `navigate` se rechaza con
+`supervisor_blocked` (grupo 2), no con `tool_not_destructive` (grupo 3); y `start_session` con
+el supervisor en `fault` y la identidad sin confirmar, con `supervisor_blocked`.
 
 | Orden | Parámetros | Precondiciones → motivo de rechazo | Efecto si se aplica | `result` | S/F |
 |---|---|---|---|---|---|
@@ -342,14 +384,17 @@ acepta, el motivo es `supervisor_blocked` y se evalúa después de las precondic
 | `snapshot` | `action`: `save` \| `restore`; `slot`: `a` \| `b` | sesión activa → `no_session`; para `restore`: la ranura tiene contenido → `unknown_snapshot` | `save`: guarda estado de simulación, transformación, plano de corte, medidas y anotaciones. `restore`: lo hace vigente y desarma. | `save`: `state_sha256` (o `null` sin región simulable) | no / no |
 | `start_recording` | `label` (o `null`) | sesión activa → `no_session`; no hay toma en curso → `already_recording` | Abre una toma con nombre (segmento marcado dentro del registro) | `take_id` | sí / sí |
 | `stop_recording` | — | sesión activa → `no_session`; hay toma en curso → `not_recording` | Cierra la toma | `take_id` | sí / sí |
-| `arm_tool` | `tool`: `resect` \| `incise` | sesión activa → `no_session`; la herramienta activa es destructiva → `tool_not_destructive`; `tool` coincide con la activa → `tool_mismatch`; supervisor en `active` o `degraded` → `supervisor_blocked` | `tool_armed` = true (sin efecto si ya lo estaba); evento y registro `tool_arming` con causa `command` (o `aux_long_press` si el origen es `pedal`) | `null` | no / no |
+| `arm_tool` | `tool`: `resect` \| `incise` | sesión activa → `no_session`; supervisor en `active` o `degraded` → `supervisor_blocked`; la herramienta activa es destructiva → `tool_not_destructive`; `tool` coincide con la activa → `tool_mismatch` | `tool_armed` = true (sin efecto si ya lo estaba); evento y registro `tool_arming` con causa `command` (o `aux_long_press` si el origen es `pedal`) | `null` | no / no |
 | `disarm_tool` | — | sesión activa → `no_session` | `tool_armed` = false; si estaba armada, evento y registro `tool_arming` | `null` | sí / sí |
 | `acknowledge_risk` | `risk_id` | sesión activa → `no_session`; `risk_id` está en `pending_risks` → `unknown_risk` | Quita el riesgo de `pending_risks`; registro `risk_ack`; evento `risk` `acknowledged` con el operador vigente | `null` | sí / sí |
 | `submit_plan` | `stage`: `baseline` \| `final`; `plan` | sesión activa → `no_session`; no se envió ya esa etapa en esta sesión → `already_submitted` | Registro `metric` con nombre `plan_baseline` o `plan_final`; marca `plan_*_submitted` | `null` | sí / sí |
 
 Notas:
 
-- `arm_tool` con el supervisor en `paused` también se rechaza con `supervisor_blocked`.
+- `arm_tool` con el supervisor en `paused` también se rechaza con `supervisor_blocked`, y antes
+  que por la herramienta (grupo 2).
+- Las precondiciones se evalúan con el estado del paso en que se aplica la orden, después de las
+  órdenes anteriores del mismo paso.
 - `internal_error` puede acompañar a cualquier orden que falle por un error interno.
 - El formulario de plan es omitible: `plan.skipped` = true con el resto de campos a `null`. En la
   etapa `baseline`, `plan.changed` es siempre `null`; en `final`, si no se omitió, es booleano.
@@ -404,6 +449,19 @@ Validación en el cliente, en este orden (campo `check_order` de los vectores):
 «Descartar» significa no usar la trama y contar el error; la conexión sigue abierta. Una trama
 con `count` = 0 es válida (solo cabecera).
 
+Contexto de las comprobaciones 8 y 9: el número de partículas de referencia es
+`sim.particle_count` del **último `scene_state` recibido en la conexión**. Las tramas binarias
+llegan antes que el `scene_state` de su mismo `tick` y, al conectar, antes de cualquier
+`scene_state`; mientras no se haya recibido ninguno, las comprobaciones 8 y 9 **se omiten**: el
+visor retiene esas tramas sin dibujarlas y, al llegar el primer `scene_state`, les aplica 8 y 9
+(una `PARTICLE_POSITIONS` cuyo `count` no coincida se descarta entonces como `count_mismatch`).
+`sim.particle_count` no cambia durante una conexión: depende solo del caso cargado, y un cambio
+de caso cierra la conexión (sección 5.1). En `vectors/ws-binary-frames.json` el dato va en
+`context.particle_count`; un caso sin ese miembro significa que 8 y 9 no se evalúan.
+
+El cliente no valida `tick`: un valor ≥ 2^53 es un error del servidor que el cliente no está
+obligado a detectar.
+
 ## 9. `display.view_set`
 
 Objeto `view-set-description` (forma JSON de `ViewSetDescription` del crate
@@ -451,6 +509,11 @@ Los ejemplos de `examples/valid/view-set-description/` se generaron con el propi
 | Reinicio del runtime | Cambia `runtime_boot_id`; `tick`, `frame`, `t_ns` y los identificadores de gesto vuelven a empezar. El cliente debe descartar su estado. |
 | Se cierra la conexión `controller` con entradas simuladas | Periférico simulado perdido (parada activa) y manos ausentes. |
 | Dos órdenes en el mismo paso | Se evalúan en orden de llegada; cada una ve el efecto de la anterior. |
+| Trama binaria recibida antes del primer `scene_state` | Comprobaciones 1 a 7; las 8 y 9 se aplazan hasta el primer `scene_state` (sección 8). |
+| `seq` del cliente repetido o con saltos | No es un error; el servidor no valida la continuidad (sección 2). |
+| Parada activa sin sesión | Estado `idle` o `ready`; `reasons` contiene `stop_asserted`. |
+| `arm_tool` con parada activa y herramienta no destructiva | `supervisor_blocked` (el supervisor se evalúa antes que la herramienta). |
+| Mensaje de texto con claves duplicadas | `error` `invalid_json`. |
 
 ## Decisiones del contrato
 
@@ -472,6 +535,14 @@ El brief (secciones 8.3 y 9) no define los puntos siguientes; se fijan aquí:
     validación de las tramas binarias.
 12. Política de contrapresión (descartar cuadros, nunca eventos).
 13. Órdenes de origen `pedal` para el pedal auxiliar.
+14. **Evaluación de las órdenes en tres grupos** (caso y sesión, supervisor, resto) y, con ella,
+    `supervisor_blocked` antes que `tool_not_destructive` y `tool_mismatch` en `arm_tool`. La
+    redacción anterior admitía dos lecturas que daban motivos distintos.
+15. **Relación `state` ↔ `reasons`** impuesta por el esquema, y condiciones del periférico
+    listadas también sin sesión activa.
+16. **Contexto de las comprobaciones 8 y 9** de las tramas binarias y aplazamiento hasta el
+    primer `scene_state`.
+17. El servidor **no valida la continuidad** del `seq` del cliente.
 
 ## Límites / no implementado
 

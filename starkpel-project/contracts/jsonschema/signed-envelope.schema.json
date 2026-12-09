@@ -23,7 +23,7 @@
     "sig": {
       "type": "string",
       "description": "base64url (no padding, canonical) of the 64-byte Ed25519 signature over the payload bytes: exactly 86 characters.",
-      "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+      "pattern": "^[A-Za-z0-9_-]{85}[AQgw](?!\\n)$"
     },
     "key_id": {
       "$ref": "urn:starkpel:contracts:v1:common#/$defs/key_id",

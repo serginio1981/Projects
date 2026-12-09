@@ -24,6 +24,21 @@ Los números JSON de posición se interpretan como IEEE-754 binary64 al analizar
 binary32 (redondeo al más cercano) donde el consumidor trabaja en `f32`. Todos son finitos: JSON
 no admite NaN ni infinito, y los blobs con valores no finitos se rechazan.
 
+Fechas y horas de pared (`common.rfc3339_utc`):
+
+- Se comparan como **instantes**, nunca como texto: `2026-01-15T14:30:00Z` y
+  `2026-01-15T14:30:00.000Z` son el mismo instante, y el orden lexicográfico de las cadenas no
+  es el orden temporal cuando solo una lleva fracción.
+- Una fecha que cumple el patrón pero **no existe en el calendario** (30 de febrero, 31 de abril,
+  29 de febrero de un año no bisiesto) es inválida: el mensaje o documento que la contiene se
+  trata como si no validara contra su esquema. El patrón no puede expresarlo; el receptor debe
+  comprobarlo al convertir, y no puede apoyarse en un analizador que la normalice en silencio
+  (`Date.parse` de JavaScript convierte el 30 de febrero en el 2 de marzo).
+- El patrón admite de 0 a 9 dígitos fraccionarios. Los emisores escriben **como máximo 6**
+  (recomendado: ninguno o 3). Un receptor puede truncar a microsegundos los dígitos que excedan;
+  por eso ningún límite de validez debe depender de una precisión mayor.
+- No hay segundos intercalares (`:60`) ni desplazamientos distintos de `Z`.
+
 ## 2. Marco de la mesa
 
 - Diestro (regla de la mano derecha): `x̂ × ŷ = ẑ`.

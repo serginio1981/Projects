@@ -68,13 +68,26 @@ Toda carga es un objeto JSON UTF-8 con este sobre (`mqtt-envelope`):
 | `data` | objeto | Contenido; su forma la fija `schema`. |
 
 Reglas del receptor, en orden; un mensaje que incumple cualquiera se **descarta y se cuenta**
-(`telemetry-metrics.mqtt.discarded_total` en la mesa):
+(`telemetry-metrics.mqtt.discarded_total` en la mesa), con las dos excepciones indicadas debajo:
 
-1. La carga es JSON y valida contra `mqtt-envelope` (que incluye la validación de `data`).
+1. La carga es JSON estricto (UTF-8 sin BOM, sin claves duplicadas, sin `NaN`/`Infinity`) y
+   valida contra `mqtt-envelope` (que incluye la validación de `data`).
 2. `schema` es el esperado para el tópico. Un `schema` desconocido (por ejemplo una versión mayor
    futura, `shadow-desired/2`) se descarta: no se intenta interpretar.
 3. `tenant_id` y `device_id` coinciden con el tópico (defensa en profundidad además de la ACL).
 4. En comandos, `data.cmd_id` coincide con el nivel `{cmd_id}` del tópico.
+
+Excepciones a «se descarta» (el mensaje no se aplica, pero **sí** produce una respuesta):
+
+- **Peticiones de comando** (`cmd/req/{cmd_id}`). Si la carga es un objeto JSON cuyos miembros
+  del sobre distintos de `data` son válidos, cumple las reglas 2 y 3, y `data.cmd_id` es un UUID
+  igual al nivel `{cmd_id}` del tópico, pero `data` no valida contra `command-request`, la mesa
+  responde `rejected`: con `unknown_command` si `data.name` no es un nombre definido en v1, y con
+  `invalid_params` en cualquier otro caso (parámetros que no validan, miembros que faltan). La
+  comprobación `expires_at` > `issued_at`, que el esquema no expresa, da también `invalid_params`.
+  Si no se puede obtener ese `cmd_id`, no hay a quién responder: se descarta y se cuenta.
+- **Estado deseado** (`state/desired`). Un `desired` que no valida no se aplica y se informa en
+  `reported.desired_error` (sección 6.2, paso 2), además de contarse.
 
 Duplicados y orden: QoS 1 entrega «al menos una vez». El par (`boot_id`, `seq`) identifica un
 mensaje; un receptor debe tolerar repeticiones y desorden. Cada tipo de mensaje tiene además su
@@ -144,6 +157,22 @@ No hay tópico de diferencias: la nube compara `desired` con `reported`.
 **Punto de extensión.** El nivel superior de `desired` admite miembros desconocidos: la mesa los
 ignora y lista sus nombres en `reported.desired_ignored_fields`. Los objetos anidados son
 cerrados.
+
+**Tamaño.** El mensaje `desired` completo, con su sobre, debe caber en la carga máxima de la
+sección 1 (65 536 bytes). Los máximos del esquema (64 casos, 32 boletos, 1024 revocaciones, 256
+retiradas) son límites **por lista** y no garantizan que el documento quepa: con todas las listas
+llenas ocupa más de 100 000 bytes (unos 40 bytes por revocación, unos 110 por retirada, unos 150
+por caso y más de 1000 por boleto). Mantenerlo dentro del límite es responsabilidad de la nube,
+que poda así:
+
+- quita de `tickets` los boletos cuyo `not_after` ya pasó;
+- quita de `revoked_ticket_ids` un identificador cuando pasó el `not_after` de ese boleto (un
+  boleto vencido no autoriza aunque deje de figurar como revocado);
+- quita de `withdrawn_cases` una versión cuando ya no queda ningún boleto sin vencer emitido para
+  ella en esta mesa (sin boleto no hay permiso de sesión, y la versión tampoco está en `cases`).
+
+Si aun así no cabe, la nube no publica el documento: reduce la emisión de boletos para esa mesa.
+La mesa nunca recibe un `desired` partido en varios mensajes.
 
 ### 6.2 Aplicación en la mesa
 
@@ -262,8 +291,9 @@ stateDiagram-v2
   últimos, en disco) con sus respuestas. Una petición reentregada con un `cmd_id` conocido **no se
   vuelve a ejecutar**: se republica la última respuesta. La nube puede reemitir una petición con
   el mismo `cmd_id` antes de `expires_at` si no obtuvo respuesta terminal.
-- **Nombre desconocido**: la petición no valida contra el esquema, así que la mesa debe leer
-  `cmd_id` antes de validar el resto y responder `rejected` con código `unknown_command`.
+- **Nombre desconocido o parámetros inválidos**: la petición no valida contra el esquema, así que
+  la mesa debe leer `cmd_id` antes de validar el resto y responder `rejected` con código
+  `unknown_command` o `invalid_params` (excepción de la sección 3).
 - Una actualización que reinicia el agente responde con el `boot_id` nuevo; por eso las respuestas
   se correlacionan por `cmd_id`, no por el sobre.
 
@@ -304,7 +334,7 @@ Estados de `reported.software.ota_state`:
 | `rolled_back` | Aplicada y revertida. | `downloading` (nueva actualización) |
 
 Antes de `accepted`, la mesa verifica el sobre firmado y el manifiesto (`specs/signed-documents.md`,
-sección 6). El comando termina `succeeded` cuando la versión nueva queda confirmada (`idle`), y
+secciones 5 y 7). El comando termina `succeeded` cuando la versión nueva queda confirmada (`idle`), y
 `failed` en `failed` o `rolled_back`.
 
 El mecanismo real de particiones A/B queda fuera: el instalador es una interfaz con una
@@ -321,6 +351,10 @@ implementación simulada.
 | `tenant_id` / `device_id` no coinciden con el tópico | Descartar y contar. |
 | Comando recibido tras `expires_at` | `expired`, sin ejecutar. |
 | Comando con `expires_at` ≤ `issued_at` | `rejected` con `invalid_params`. |
+| Comando con `name` desconocido | `rejected` con `unknown_command` (no se descarta en silencio: excepción de la sección 3). |
+| Comando con `params` que no validan | `rejected` con `invalid_params`. |
+| Petición de comando sin un `cmd_id` legible, o distinto del nivel del tópico | Descartar y contar; no hay respuesta. |
+| `desired` que con sus listas no cabe en 65 536 bytes | La nube poda (sección 6.1) y, si no basta, no lo publica. |
 | Comando reentregado tras reiniciar la mesa | Se republica la respuesta guardada; no se reejecuta. |
 | Carga mayor de 65 536 bytes | El emisor no la envía; el receptor la descarta. |
 | `boot_id` nuevo con `seq` 0 | Reinicio del emisor: los contadores `_total` vuelven a 0. |
@@ -345,6 +379,10 @@ El brief (sección 8.6) no define los puntos siguientes; se fijan aquí:
 8. Estados de OTA y su correspondencia con el resultado de `start_ota`.
 9. Fila de ACL del puente del plano de control.
 10. Una sesión en curso no se interrumpe al retirar su caso (la retirada bloquea sesiones nuevas).
+11. **Las peticiones de comando malformadas se responden** (`unknown_command`, `invalid_params`)
+    en lugar de descartarse, siempre que se pueda leer un `cmd_id` que coincida con el tópico. Sin
+    esta excepción la regla general de descarte de la sección 3 contradecía a la sección 9.1.
+12. **Reglas de poda de `desired`** para que quepa en la carga máxima (sección 6.1).
 
 ## Límites / no implementado
 

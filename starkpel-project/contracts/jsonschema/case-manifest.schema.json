@@ -191,7 +191,7 @@
       "description": "Map from blob name to blob descriptor. Every blob named anywhere in the manifest must be present here, and every entry must be named somewhere.",
       "$comment": "map: keys are blob names, values are closed blob descriptors.",
       "propertyNames": {
-        "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+        "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
       },
       "required": [],
       "additionalProperties": {
@@ -286,12 +286,12 @@
         "positions": {
           "type": "string",
           "description": "Blob with vertex positions, dtype f32, shape [phase_count, vertex_count, 3], case frame, metres. Key of the 'blobs' map.",
-          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
         },
         "indices": {
           "type": "string",
           "description": "Blob with triangles, dtype u32, shape [triangle_count, 3], indices into the vertices; counter-clockwise when seen from outside. Key of the 'blobs' map.",
-          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
         },
         "display": {
           "type": "object",
@@ -334,17 +334,17 @@
         "nodes": {
           "type": "string",
           "description": "Blob with node positions, dtype f32, shape [node_count, 3], case frame, metres, at the rest phase. Key of the 'blobs' map.",
-          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
         },
         "tetrahedra": {
           "type": "string",
           "description": "Blob with tetrahedra, dtype u32, shape [tet_count, 4], indices into the nodes; positively oriented (see specs/case-bundle.md). Key of the 'blobs' map.",
-          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
         },
         "fixed_nodes": {
           "type": "string",
           "description": "Blob with the indices of anchored nodes, dtype u32, shape [fixed_count], strictly increasing. Key of the 'blobs' map.",
-          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
         },
         "rest_phase_index": {
           "type": "integer",
@@ -444,7 +444,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "advisory: entering its margin raises a warning. hard_limit: in addition, a removal of tissue that enters its geometry raises a risk event (hard_limit_violated) that must be acknowledged.",
+          "description": "advisory: entering its margin raises a warning. hard_limit: in addition, a removal of tissue that enters its geometry raises a risk event (hard_limit_violated) that must be acknowledged. In v1 a hard_limit landmark must be a sphere: 'inside its geometry' has no meaning for a point or a polyline.",
           "enum": [
             "advisory",
             "hard_limit"
@@ -484,7 +484,32 @@
           "type": "boolean",
           "description": "True when position and margin have no clinical meaning (always true for synthetic phantoms)."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "hard_limit"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "geometry": {
+                "properties": {
+                  "type": {
+                    "const": "sphere"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "blob": {
       "type": "object",
@@ -501,7 +526,7 @@
         "path": {
           "type": "string",
           "description": "Path relative to the bundle root. Must equal 'blobs/' + map key + '.bin'.",
-          "pattern": "^blobs/[a-z0-9][a-z0-9_.-]{0,63}\\.bin$"
+          "pattern": "^blobs/[a-z0-9][a-z0-9_.-]{0,63}\\.bin(?!\\n)$"
         },
         "dtype": {
           "type": "string",

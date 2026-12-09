@@ -38,5 +38,29 @@
   "risk-raised-with-acknowledger.json": {
     "pointer": "/data/acknowledged_by",
     "keyword": "type"
+  },
+  "paused-without-pausing-condition.json": {
+    "pointer": "/data/supervisor/reasons",
+    "keyword": "contains"
+  },
+  "ready-with-no-case-loaded.json": {
+    "pointer": "/data/supervisor/reasons",
+    "keyword": "not"
+  },
+  "idle-without-missing-case-or-permit.json": {
+    "pointer": "/data/supervisor/reasons",
+    "keyword": "contains"
+  },
+  "scene-state-two-right-hands.json": {
+    "pointer": "/data/hands",
+    "keyword": "maxContains"
+  },
+  "hello-sim-region-without-rest-phase.json": {
+    "pointer": "/data/case/rest_phase_index",
+    "keyword": "type"
+  },
+  "hello-rest-phase-without-sim-region.json": {
+    "pointer": "/data/case/rest_phase_index",
+    "keyword": "type"
   }
 }

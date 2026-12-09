@@ -7,19 +7,19 @@
     "uuid": {
       "type": "string",
       "description": "UUID in canonical lowercase hyphenated form (8-4-4-4-12). Uppercase is not accepted so that identifiers compare byte for byte.",
-      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?!\\n)$"
     },
     "rfc3339_utc": {
       "type": "string",
-      "description": "RFC 3339 timestamp in UTC with the literal 'T' separator and the literal 'Z' suffix, with 0 to 9 fractional digits. Offsets such as +00:00 and leap seconds (:60) are not accepted.",
-      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$",
+      "description": "RFC 3339 timestamp in UTC with the literal 'T' separator and the literal 'Z' suffix, with 0 to 9 fractional digits. Offsets such as +00:00 and leap seconds (:60) are not accepted. The pattern cannot exclude dates that do not exist in the calendar (30 February): a receiver must reject them when it converts the value. Emitters write at most 6 fractional digits; timestamps are compared as instants, never as strings.",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z(?!\\n)$",
       "minLength": 20,
       "maxLength": 30
     },
     "sha256_hex": {
       "type": "string",
       "description": "SHA-256 digest as 64 lowercase hexadecimal characters.",
-      "pattern": "^[0-9a-f]{64}$"
+      "pattern": "^[0-9a-f]{64}(?!\\n)$"
     },
     "vec3": {
       "type": "array",
@@ -88,33 +88,33 @@
     "slug": {
       "type": "string",
       "description": "Lowercase identifier: starts with a letter or digit, then letters, digits, '_', '.' or '-'. At most 64 characters.",
-      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
     },
     "topic_id": {
       "type": "string",
       "description": "Tenant or device identifier. Safe as a single MQTT topic level and as a path segment: letters, digits, '_' and '-', 1 to 64 characters, starting with a letter or digit. A canonical UUID is a valid topic_id.",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?!\\n)$"
     },
     "user_id": {
       "type": "string",
       "description": "Opaque user identifier (for instance the subject claim of the identity provider). Never a personal name or an e-mail address.",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:|-]{0,127}$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:|-]{0,127}(?!\\n)$"
     },
     "key_id": {
       "type": "string",
       "description": "Identifier of a signing key in the verifier's trust store.",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}(?!\\n)$"
     },
     "semver": {
       "type": "string",
       "description": "Semantic version MAJOR.MINOR.PATCH with optional pre-release and build metadata.",
-      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(?!\\n)$",
       "maxLength": 64
     },
     "base64url": {
       "type": "string",
       "description": "Base64 with the URL-safe alphabet (A-Z a-z 0-9 - _), without padding, in canonical form (unused trailing bits are zero). Not empty.",
-      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{4}|[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])$",
+      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{4}|[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])(?!\\n)$",
       "minLength": 2
     },
     "role": {

@@ -8,6 +8,10 @@ validador informa la violación (vacío = raíz del documento) y «Palabra clave
 `tools/validate.py` comprueba ambas cosas con `expectations.json`. La palabra clave `false` indica un miembro prohibido
 con un subesquema `false`; la biblioteca de referencia informa esa violación en el objeto que contiene el miembro.
 
+«Ubicación» y «Palabra clave» son las que informa `python-jsonschema`. Otro validador puede atribuir el mismo fallo a
+otra palabra clave o a otro puntero (ajv informa `maxContains` y `minContains` como `contains`, y un subesquema `false`
+en el miembro prohibido). Lo vinculante para cualquier implementación es que el documento **se rechaza**.
+
 Generado por `tools/gen_examples.py`; no editar a mano.
 
 | Archivo | Restricción violada | Ubicación | Palabra clave |
@@ -20,3 +24,4 @@ Generado por `tools/gen_examples.py`; no editar a mano.
 | `bundle-format-2.json` | Formato de paquete desconocido. | `/bundle_format` | `const` |
 | `material-claims-validated.json` | Los parámetros de material no están validados. | `/sim_region/material/validated` | `const` |
 | `blob-dtype-f64.json` | Solo existen los tipos `f32` y `u32`. | `/blobs/sim_nodes/dtype` | `enum` |
+| `hard-limit-landmark-not-a-sphere.json` | Una marca `hard_limit` necesita un volumen: su geometría es una esfera, no un punto ni una polilínea. | `/landmarks/2/geometry/type` | `const` |

@@ -442,7 +442,35 @@
                     }
                   ]
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "has_sim_region": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "has_sim_region"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "rest_phase_index": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "rest_phase_index": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                }
+              ]
             }
           ]
         },
@@ -570,7 +598,7 @@
             },
             "reasons": {
               "type": "array",
-              "description": "Conditions active right now, without duplicates. Empty when state is active.",
+              "description": "Every condition active right now (not only the one that decides the state), without duplicates. Empty when state is active. Without an active session the state is idle or ready (or fault) whatever the peripheral conditions are: stop_asserted and peripheral_lost are still listed here.",
               "items": {
                 "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_reason"
               },
@@ -679,6 +707,106 @@
                   }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "paused"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reasons": {
+                    "contains": {
+                      "enum": [
+                        "tracking_lost",
+                        "user_request",
+                        "operator_handover"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "fault"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reasons": {
+                    "contains": {
+                      "enum": [
+                        "internal_error",
+                        "sim_unstable",
+                        "integrity_incident"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "idle"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reasons": {
+                    "contains": {
+                      "enum": [
+                        "no_case_loaded",
+                        "no_session_permit"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "ready"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reasons": {
+                    "not": {
+                      "contains": {
+                        "enum": [
+                          "no_case_loaded",
+                          "no_session_permit"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
             }
           ]
         },
@@ -695,7 +823,39 @@
           "items": {
             "$ref": "urn:starkpel:contracts:v1:hand-frame#/$defs/hand"
           },
-          "maxItems": 2
+          "maxItems": 2,
+          "allOf": [
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "handedness": {
+                    "const": "left"
+                  }
+                },
+                "required": [
+                  "handedness"
+                ]
+              },
+              "minContains": 0,
+              "maxContains": 1
+            },
+            {
+              "contains": {
+                "type": "object",
+                "properties": {
+                  "handedness": {
+                    "const": "right"
+                  }
+                },
+                "required": [
+                  "handedness"
+                ]
+              },
+              "minContains": 0,
+              "maxContains": 1
+            }
+          ]
         },
         "gestures": {
           "type": "array",

@@ -1258,6 +1258,45 @@
       "note": "The stream ends in the middle of a frame: nothing is reported for the unfinished tail."
     },
     {
+      "name": "overflow_without_delimiter",
+      "receiver": "host",
+      "bytes_hex": "55555555555555555555555555555555555555555555555555555555555555555555555555555555",
+      "expected": [],
+      "note": "Overflow pending: the 32-byte limit was exceeded but no delimiter has arrived yet, so nothing is reported. The single 'overflow' reject is counted when the next delimiter arrives (see overflow_then_recovery)."
+    },
+    {
+      "name": "overflow_exactly_33_bytes_then_delimiter",
+      "receiver": "host",
+      "bytes_hex": "5555555555555555555555555555555555555555555555555555555555555555550004010102022801010101020103ccd700",
+      "expected": [
+        {
+          "result": "reject",
+          "reason": "overflow"
+        },
+        {
+          "result": "frame",
+          "name": "status_idle_session"
+        }
+      ],
+      "note": "33 bytes between delimiters: one 'overflow' reject, counted at the delimiter; the next frame is accepted."
+    },
+    {
+      "name": "long_overflow_counts_once",
+      "receiver": "host",
+      "bytes_hex": "5555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555500000401016403d007010201020203908600",
+      "expected": [
+        {
+          "result": "reject",
+          "reason": "overflow"
+        },
+        {
+          "result": "frame",
+          "name": "status_clutch_pressed_engaged"
+        }
+      ],
+      "note": "100 bytes of noise are ONE overflow, however long the run is; the empty frame after it is ignored."
+    },
+    {
       "name": "host_to_node",
       "receiver": "node",
       "bytes_hex": "03011001010103ea4f00040111030374d300040110010201036f0a00",
@@ -1462,6 +1501,70 @@
       "expected_frames_lost": 0,
       "expected_seq_anomalies": 1,
       "note": "Delta 32768: anomaly."
+    },
+    {
+      "name": "anomaly_then_consecutive",
+      "frames": [
+        {
+          "frame_type_name": "STATUS",
+          "seq": 100
+        },
+        {
+          "frame_type_name": "STATUS",
+          "seq": 50
+        },
+        {
+          "frame_type_name": "STATUS",
+          "seq": 51
+        },
+        {
+          "frame_type_name": "STATUS",
+          "seq": 52
+        }
+      ],
+      "expected_frames_lost": 0,
+      "expected_seq_anomalies": 1,
+      "note": "After an anomaly the tracking continues from the seq of the frame that caused it: 51 and 52 are consecutive to 50, so exactly one anomaly and no loss (keeping 100 as reference would count three anomalies)."
+    },
+    {
+      "name": "repeated_then_next",
+      "frames": [
+        {
+          "frame_type_name": "STATUS",
+          "seq": 5
+        },
+        {
+          "frame_type_name": "STATUS",
+          "seq": 5
+        },
+        {
+          "frame_type_name": "STATUS",
+          "seq": 6
+        }
+      ],
+      "expected_frames_lost": 0,
+      "expected_seq_anomalies": 1,
+      "note": "One anomaly for the repetition; 6 follows 5 normally."
+    },
+    {
+      "name": "loss_after_anomaly",
+      "frames": [
+        {
+          "frame_type_name": "STATUS",
+          "seq": 100
+        },
+        {
+          "frame_type_name": "STATUS",
+          "seq": 50
+        },
+        {
+          "frame_type_name": "STATUS",
+          "seq": 53
+        }
+      ],
+      "expected_frames_lost": 2,
+      "expected_seq_anomalies": 1,
+      "note": "One anomaly (100 -> 50), then frames 51 and 52 are missing: the loss is measured from 50."
     }
   ],
   "uptime_elapsed": [

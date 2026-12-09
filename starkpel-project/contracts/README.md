@@ -19,7 +19,7 @@ generan con código. No hay datos de personas ni de pacientes.
 | `specs/` | Especificaciones en español: tablas de bytes, tipos, unidades, comportamiento exigido y casos límite. |
 | `examples/valid/<esquema>/` | Documentos que deben validar contra `jsonschema/<esquema>.schema.json`. |
 | `examples/invalid/<esquema>/` | Documentos que deben ser rechazados, con `README.md` (qué restricción viola cada uno) y `expectations.json` (lo mismo, legible por máquina). |
-| `vectors/` | Vectores de prueba generados con código: CRC, COBS, tramas del periférico, tramas binarias del WebSocket, poses de mano, *hash* de estado, cadena del registro de sesión y firmas. |
+| `vectors/` | Vectores de prueba generados con código: CRC, COBS, tramas del periférico, tramas binarias del WebSocket, poses de mano, *hash* de estado, cadena y veredictos del registro de sesión, firmas y claves públicas que deben rechazarse. |
 | `tools/` | `gen_vectors.py`, `gen_examples.py`, `validate.py` y `requirements.txt`. |
 
 ### Especificaciones
@@ -32,7 +32,7 @@ generan con código. No hay datos de personas ni de pacientes.
 | `specs/case-bundle.md` | Paquete de caso: `manifest.json`, `manifest.sig`, blobs, verificación al cargar. | `signed-envelope.json` (firma separada) |
 | `specs/session-log.md` | Registro de sesión en JSON Lines con cadena de *hashes*, tipos de registro, `state_hash`, reproducción y veredictos. | `session-log-chain.*`, `state-hash.json` |
 | `specs/mqtt-topics.md` | Tópicos MQTT, sobre, reglas de ACL, presencia, sombra del dispositivo, telemetría, eventos, comandos y OTA. | — |
-| `specs/signed-documents.md` | Documentos firmados con Ed25519: sobre, boleto de ensayo, manifiesto OTA, firma separada. | `signed-envelope.json` |
+| `specs/signed-documents.md` | Documentos firmados con Ed25519: sobre, almacén de confianza, boleto de ensayo, manifiesto OTA, firma separada. | `signed-envelope.json`, `ed25519-small-order-keys.json` |
 | `specs/input-script.md` | Guion de entradas sintéticas para pruebas deterministas del runtime. | `hand-poses.json` |
 
 Cada especificación termina con dos secciones: «Decisiones del contrato» (lo que el encargo no
@@ -77,7 +77,47 @@ Draft202012Validator(schema, registry=registry).validate(instance)
 ```
 
 En otros lenguajes el procedimiento es el mismo: registrar todos los documentos por `$id` y
-compilar después el esquema deseado.
+compilar después el esquema deseado. En JavaScript, con ajv (comprobado en este entorno con ajv
+8.20.0 y Node 22):
+
+```js
+import Ajv2020 from "ajv/dist/2020.js";
+const ajv = new Ajv2020({ strict: true, strictTypes: false, strictRequired: false, allowUnionTypes: true });
+for (const doc of docs) ajv.addSchema(doc);              // los 25 documentos, registrados por su $id
+const validate = ajv.getSchema("urn:starkpel:contracts:v1:hand-frame");
+```
+
+Los esquemas no usan `format`, así que no hace falta `ajv-formats`. Con `strict: true` sin más
+opciones ajv solo compila 14 de los 25 esquemas: varios subesquemas de `if` / `then` / `else`
+usan `required`, `properties`, `maxItems` o `contains` sin repetir `type`, y un `metric` admite
+un tipo unión. Son esquemas válidos según el metaesquema 2020-12; las tres opciones indicadas
+desactivan solo esos avisos de estilo.
+
+### Reglas para que todos los validadores coincidan
+
+1. **Patrones.** Todos los `pattern` terminan en `(?!\n)$` en lugar de `$`. En el motor `re` de
+   Python, `$` también coincide justo antes de un salto de línea final, de modo que con `$` una
+   cadena como `<sha256>\n` validaba en Python y no en JavaScript ni en Rust. Con el sufijo
+   actual los tres motores rechazan cualquier carácter tras el último. Un patrón nuevo debe
+   terminar igual y no usar clases cuyo significado cambia entre motores (`\s`, `\w`, `\d`): se
+   escriben los rangos (`[0-9]`, `[!-~]`).
+2. **JSON estricto.** Todo documento JSON de estos contratos (mensajes, líneas del registro de
+   sesión, manifiestos, cargas firmadas) es UTF-8 **sin BOM**, **sin claves duplicadas** en ningún
+   nivel y sin `NaN` ni `Infinity`. Los analizadores habituales aceptan parte de eso por defecto
+   y lo resuelven de forma distinta, así que el receptor debe configurarlo: en Python,
+   `json.loads(texto, object_pairs_hook=…, parse_constant=…)` rechazando duplicados y constantes
+   (función `strict_json_loads` de `tools/validate.py`); en Rust, un visitante de `serde` que
+   detecte claves repetidas; en JavaScript, `JSON.parse` ya rechaza `NaN` y el BOM (si los bytes
+   se decodifican con `TextDecoder`, hay que crearlo con `ignoreBOM: true` y `fatal: true` para
+   que no elimine el BOM ni sustituya los bytes inválidos antes de analizar), pero **conserva la
+   última** clave duplicada sin avisar, por lo que hace falta un analizador que las detecte.
+3. **Enteros.** Los enteros de 64 bits no viajan en JSON: todo entero está en 0..2^53−1 (o en un
+   rango menor). Donde un contrato exige un *literal* entero (`seq` y `t_ns` del registro de
+   sesión), `12.0` y `1.2e1` no lo son aunque JSON Schema los considere enteros.
+4. **Fechas.** Se comparan como instantes y se rechazan las que no existen en el calendario
+   (`specs/coordinate-frames.md`, sección 1).
+5. **base64url.** Se decodifica con un decodificador estricto (`specs/signed-documents.md`,
+   sección 5).
 
 Lo que un esquema no puede expresar (coherencia entre campos, tamaños de blobs, orden temporal)
 está en la sección «Restricciones que el esquema no expresa» de la especificación correspondiente
@@ -102,35 +142,42 @@ uv pip install --python .venv/bin/python -r tools/requirements.txt
    `expectations.json` (puntero JSON y palabra clave) y aparece en el `README.md` de su carpeta;
    hay al menos dos válidos y dos inválidos por esquema.
 3. **Coherencia de los ejemplos** más allá del esquema: tamaños y nombres de blobs en los
-   manifiestos, y la fórmula de los rectángulos del mosaico en los conjuntos de vistas.
+   manifiestos, la fórmula de los rectángulos del mosaico en los conjuntos de vistas, y que el
+   valor de cada medida es la distancia entre sus dos puntos (una `distance_to_landmark` termina
+   en el punto más cercano de la geometría de la marca).
 4. **Vectores**: se recalculan todos con implementaciones de referencia escritas en `validate.py`
    de forma independiente de `gen_vectors.py` (CRC bit a bit, COBS byte a byte, receptor de tramas
-   en flujo, cinemática de la mano, *hash* de estado, cadena del registro).
+   en flujo, cinemática de la mano, *hash* de estado, verificador del registro de sesión con sus
+   veredictos y motivos, aritmética de la curva para las claves de orden pequeño).
 5. **Firmas**: las firmas Ed25519 de prueba verifican con la clave pública de prueba, los casos
-   que deben fallar fallan, y los sobres firmados incrustados en los ejemplos verifican.
+   que deben fallar fallan, el decodificador base64url estricto rechaza las variantes no
+   canónicas, y los sobres firmados incrustados en los ejemplos verifican.
 6. **Generadores**: `gen_vectors.py --check` y `gen_examples.py --check` no encuentran diferencias
    con lo que hay en disco.
 
-Resultado medido en este entorno con los tres comandos anteriores (Linux x86_64, Python 3.13.18,
-`jsonschema` 4.26.0, `referencing` 0.37.0, `cryptography` 51.0.1):
+Resultado medido en este entorno (Linux x86_64, Python 3.13.18, `jsonschema` 4.26.0,
+`referencing` 0.37.0, `cryptography` 51.0.1) con `tools/validate.py` y un entorno virtual creado
+fuera del repositorio:
 
 ```text
 section                             passed  failed
 schemas                                844       0
-examples                              1170       0
-example-consistency                     51       0
+examples                              1215       0
+example-consistency                     55       0
 vectors/crc16-ccitt-false               25       0
-vectors/cobs                            36       0
-vectors/pedal-frames                    92       0
+vectors/cobs                            38       0
+vectors/pedal-frames                   101       0
 vectors/ws-binary-frames                20       0
 vectors/hand-poses                      18       0
 vectors/state-hash                       5       0
-vectors/session-log-chain               20       0
-vectors/signed-envelope                 18       0
+vectors/session-log-chain               48       0
+vectors/signed-envelope                 34       0
+vectors/ed25519-small-order-keys        35       0
 examples/embedded-signatures             8       0
 generators                               4       0
-TOTAL                                 2311       0
+TOTAL                                 2450       0
 CRC-16/CCITT-FALSE check value for ASCII '123456789': 0x29B1
+NOTE: lenient_signature with the installed 'cryptography' library, key not rejected first: accepted for 3 of 3 messages (informative; the contract rejects the key at load)
 RESULT: OK
 ```
 
@@ -138,6 +185,9 @@ El valor de comprobación del CRC-16/CCITT-FALSE (polinomio 0x1021, valor inicia
 reflexión, sin XOR final) para la cadena ASCII `123456789` es **0x29B1**. Se obtuvo en este entorno
 con tres implementaciones: la de tabla de `gen_vectors.py`, la de bit a bit de `validate.py` y
 `binascii.crc_hqx` de la biblioteca estándar de Python.
+
+La línea `NOTE` no es una comprobación: informa de lo que hace la biblioteca instalada con una
+clave de orden pequeño si no se rechaza antes (`specs/signed-documents.md`, sección 4).
 
 Opciones: `--skip-generators` omite el punto 6; `-v` imprime cada comprobación.
 
@@ -147,9 +197,13 @@ Opciones: `--skip-generators` omite el punto 6; `-v` imprime cada comprobación.
 - En la carpeta `common` el nombre del archivo indica la definición que se valida:
   `<definición>.<caso>.json` se valida contra `common#/$defs/<definición>`.
 - Cada inválido es un ejemplo válido con **un** cambio. `expectations.json` dice dónde y por qué
-  palabra clave debe fallar según la biblioteca de referencia; otras bibliotecas pueden informar
-  el mismo fallo con otro puntero u otra palabra clave, así que para una implementación en otro
-  lenguaje lo exigible es que el documento se rechace.
+  palabra clave debe fallar según la biblioteca de referencia (`python-jsonschema`); otras
+  bibliotecas pueden informar el mismo fallo con otro puntero u otra palabra clave, así que para
+  una implementación en otro lenguaje lo exigible es que el documento **se rechace**. Medido en
+  este entorno con ajv 8.20.0: los 150 válidos se aceptan, los 148 inválidos se rechazan y 145
+  de las 148 parejas (puntero, palabra clave) coinciden; las 3 restantes son solo de atribución
+  (ajv informa `maxContains` como `contains`, y un subesquema `false` en el miembro prohibido en
+  lugar de en el objeto que lo contiene).
 - Los ejemplos se generan con `tools/gen_examples.py`; no se editan a mano. Las articulaciones de
   las manos, los sobres firmados y los registros de sesión que aparecen en ellos se toman de
   `vectors/`, de modo que ejemplos y vectores describen la misma sesión ficticia.
@@ -172,14 +226,15 @@ Opciones: `--skip-generators` omite el punto 6; `-v` imprime cada comprobación.
 | Archivo | Contenido |
 |---|---|
 | `crc16-ccitt-false.json` | CRC de entradas conocidas, incluido el valor de comprobación. |
-| `cobs.json` | Codificación y decodificación COBS, con casos de error. |
-| `pedal-frames.json` | Tramas del periférico válidas e inválidas, en crudo y codificadas, con el motivo de rechazo esperado; flujos con tramas truncadas y vueltas de `seq` y `uptime_ms`. |
+| `cobs.json` | Codificación y decodificación COBS, con casos de error (incluida la precedencia cuando una entrada tiene dos defectos). |
+| `pedal-frames.json` | Tramas del periférico válidas e inválidas, en crudo y codificadas, con el motivo de rechazo esperado; flujos con tramas truncadas, ruido con y sin delimitador (`overflow`), seguimiento de `seq` (vueltas, pérdidas, anomalías y continuación tras una anomalía) y vueltas de `uptime_ms`. |
 | `ws-binary-frames.json` | Tramas binarias `SPK1` válidas e inválidas, con el orden de validación. |
 | `hand-poses.json` | Las 26 articulaciones de cada pose de la mano sintética canónica. |
 | `state-hash.json` | Preimagen y SHA-256 del *hash* de estado de la simulación. |
-| `session-log-chain.jsonl` y `.expected.json` | Registro de sesión mínimo y los *hashes* esperados de cada línea. |
-| `session-log-chain.truncated.jsonl`, `session-log-chain.tampered.jsonl` | El mismo registro truncado y alterado; el veredicto esperado de cada uno está en `session-log-chain.expected.json`. |
+| `session-log-chain.jsonl` y `.expected.json` | Registro de sesión mínimo, los *hashes* esperados de cada línea y el resultado completo de la verificación (`expected`). `cases` contiene 22 archivos pequeños (en `content_hex`) con su resultado: los cuatro veredictos, los ocho motivos de `invalid` y los casos en que el esquema falla sin cambiar el veredicto. |
+| `session-log-chain.truncated.jsonl`, `session-log-chain.tampered.jsonl` | El mismo registro truncado y alterado; el resultado esperado de cada uno está en `negative.*.expected` de `session-log-chain.expected.json`. |
 | `signed-envelope.json` | Boleto de ensayo y manifiesto OTA firmados, firma separada, clave **pública** de prueba y casos que deben fallar. |
+| `ed25519-small-order-keys.json` | Las 14 codificaciones de las 8 claves públicas de orden pequeño, que el almacén de confianza rechaza al cargarlas, una codificación que no es un punto de la curva, una clave que sí debe aceptarse y una firma que un verificador permisivo acepta para cualquier mensaje. Determinista; no interviene ninguna clave privada. |
 
 `tools/gen_vectors.py` genera todos los vectores. Es determinista salvo en la firma: la clave
 privada de prueba se crea en memoria, se usa y se descarta; **no está en el repositorio**. Por
@@ -236,7 +291,7 @@ de extensión:
 |---|---|
 | `type` de un mensaje del servidor WebSocket, `kind` de un `event` | El cliente lo ignora y sigue. |
 | `msg_type` de una trama binaria | Se ignora sin contar error. |
-| `kind` de un registro de sesión | El lector verifica la cadena con él y no lo interpreta. Un tipo nuevo de **entrada** exige `log_format` 2. |
+| `kind` de un registro de sesión | El lector verifica la cadena con él, lo lista en `schema_errors` y no lo interpreta. Un tipo nuevo de **entrada** exige `log_format` 2. |
 | Miembros de nivel superior de la sombra `desired` | La mesa aplica lo que conoce y lista el resto en `desired_ignored_fields`. |
 | `name` de un comando MQTT | La mesa responde `rejected` con `unknown_command`. |
 | `detail.code` de una respuesta de comando | Un código desconocido se trata como error genérico. |
@@ -285,17 +340,35 @@ contrato». Las que afectan a varios componentes:
    comprobaciones, que solo `STATUS` renueva la vigencia de 100 ms y que `HELLO` reinicia el
    seguimiento de `seq`.
 9. El WebSocket fija los roles `controller` y `observer`, el catálogo de errores, el orden de las
-   precondiciones de cada orden y la semántica del supervisor.
+   precondiciones de cada orden (caso y sesión, supervisor, resto) y la semántica del supervisor,
+   incluida la relación entre `state` y `reasons`.
+10. La verificación del registro de sesión es una función de los bytes del archivo con cuatro
+    veredictos (`complete`, `incomplete`, `broken`, `invalid`), ocho motivos de `invalid` y un
+    orden de comprobación fijo; el esquema no participa en el veredicto.
+11. JSON estricto en todos los contratos, patrones terminados en `(?!\n)$` y decodificación
+    base64url estricta (sección 2).
+12. El almacén de confianza rechaza las claves públicas Ed25519 de orden pequeño al cargarlas.
+13. Una marca `hard_limit` es una esfera; la distancia a una marca y la condición de violación
+    están definidas en `specs/case-bundle.md`, sección 4.
+14. El rechazo `overflow` del periférico se cuenta al llegar el delimitador; `último_seq` se
+    actualiza con toda trama aceptada; el primer defecto en orden de bytes decide el error COBS.
+15. Una petición de comando MQTT malformada se responde (`unknown_command`, `invalid_params`) si
+    su `cmd_id` es legible; la nube poda la sombra `desired` para que quepa en una carga MQTT.
 
 ## 8. Límites / no implementado
 
-- La descripción OpenAPI del plano de control no está en esta carpeta.
+- La descripción OpenAPI del plano de control (`contracts/openapi.json`) la genera y exporta el
+  propio plano de control; todavía no está en esta carpeta y `tools/validate.py` no la comprueba.
 - No hay enlaces generados para ningún lenguaje: cada componente escribe sus tipos a partir de los
   esquemas y los comprueba con los ejemplos y vectores.
-- `tools/validate.py` usa una sola biblioteca de validación (Python). Que otra biblioteca acepte y
-  rechace los mismos documentos debe comprobarse en las pruebas de cada componente.
+- `tools/validate.py` usa una sola biblioteca de validación (Python). La comparación con ajv de
+  la sección 4 se hizo una vez, a mano, y no forma parte de `validate.py`; que otra biblioteca
+  acepte y rechace los mismos documentos debe comprobarse en las pruebas de cada componente.
 - Las restricciones que los esquemas no expresan solo se comprueban aquí para los ejemplos de
-  manifiesto y de conjunto de vistas; el resto corresponde a las pruebas de cada componente.
+  manifiesto, de conjunto de vistas y de medida; el resto corresponde a las pruebas de cada
+  componente.
+- No hay vectores para las reglas de fechas (fechas inexistentes, comparación como instantes) ni
+  para el orden de evaluación de las órdenes del runtime: están solo en las especificaciones.
 - Los parámetros de la UART del periférico no están fijados por el contrato (se asume 115200 8N1).
 - Los archivos de `jsonschema/` son la fuente y se editan directamente; no hay generador de
   esquemas en el repositorio.

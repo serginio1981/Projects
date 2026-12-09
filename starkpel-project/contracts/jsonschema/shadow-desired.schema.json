@@ -7,7 +7,7 @@
   "$comment": "extension-point: unknown top-level members are allowed, ignored by the device and reported in shadow-reported desired_ignored_fields.",
   "additionalProperties": true,
   "propertyNames": {
-    "pattern": "^[a-z][a-z0-9_]{0,47}$"
+    "pattern": "^[a-z][a-z0-9_]{0,47}(?!\\n)$"
   },
   "maxProperties": 32,
   "required": [

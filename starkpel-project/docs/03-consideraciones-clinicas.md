@@ -91,7 +91,9 @@ Antecedentes publicados de ensayo de miectomía sobre modelos físicos: reportes
 con modelos de hidrogel resecables, con volúmenes de resección congruentes entre modelo y
 paciente `[R 4]`; modelos impresos con la porción a resecar recortada `[R 3]`; modelos con el
 volumen planificado sustituido por silicona en cinco pacientes `[R 5]`; y un método para
-fabricar modelos con textura más parecida al tejido `[R 10]`. En una serie retrospectiva, las
+fabricar modelos con un material de gel que sus autores consideran, de forma subjetiva, más
+parecido al tejido, aunque su fuerza de corte y su firmeza medidas difirieron de las del tejido
+porcino de comparación `[R 10]`. En una serie retrospectiva, las
 dimensiones de una «miectomía virtual» se correlacionaron con las de la resección real `[R 7]`.
 Todos son estudios pequeños o descriptivos, y ninguno evalúa una mesa de campo de luz con gestos
 (véase la sección 10.4).
@@ -213,7 +215,8 @@ nota de alcance (`scope_note`), no las respuestas punto por punto (extensión po
 10. Las regiones suavizadas, interpoladas o extrapoladas están señaladas y son aceptables.
 
 **D. Estructuras de riesgo**
-11. Cada marca está donde el aprobador espera.
+11. Cada marca está donde el aprobador espera, y la orientación y la lateralidad del modelo son
+    las del origen: el modelo no aparece invertido en espejo.
 12. La clase de origen (vista, inferida, sintética) y el margen de cada una son razonables.
 13. Los umbrales de aviso de la plantilla están fijados o confirmados para este caso.
 
@@ -469,14 +472,20 @@ Las referencias de esta sección las verificó el análisis clínico con la herr
 9 de diciembre de 2026. Se consultaron los metadatos y el resumen; **no** el texto completo.
 Título, revista y año figuran tal como los devolvió la herramienta. Se omiten autores y
 afiliaciones por las reglas del repositorio. Las descripciones son deliberadamente prudentes.
-Las tablas se copiaron sin cambios del análisis clínico; no se añadió ninguna referencia. La
-numeración R n es la original (R 35 figura en la segunda tabla).
+Las tablas proceden del análisis clínico; no se añadió ninguna referencia. La numeración R n es
+la original (R 35 figura en la segunda tabla).
+
+La revisión final de estos documentos repitió la verificación ese mismo día, de forma
+independiente y con la misma herramienta: los 35 identificadores existen en PubMed y su título,
+revista, año y DOI coinciden con los de las tablas. El uso de cada cita en el texto se contrastó
+con el resumen; se ajustaron dos descripciones (R 1 y R 10) para no decir más de lo que dice el
+resumen. Sigue sin haberse leído el texto completo de ninguna.
 
 ### 10.1 Miectomía septal y miocardiopatía hipertrófica
 
 | N.º | PMID | Título | Revista, año | Tipo de estudio y hallazgo |
 |---|---|---|---|---|
-| R 1 | 39226213 | Impact of three-dimensional imaging and printing on septal myectomy results-single centre's experience. | Interdisciplinary cardiovascular and thoracic surgery, 2024 | Comparación retrospectiva de un solo centro con emparejamiento por puntaje de propensión (77 frente a 77). El grupo con modelos 3D tuvo mayor masa resecada, ningún caso de comunicación interventricular iatrogénica y menos complicaciones mayores. Observacional. [DOI](https://doi.org/10.1093/icvts/ivae151) |
+| R 1 | 39226213 | Impact of three-dimensional imaging and printing on septal myectomy results-single centre's experience. | Interdisciplinary cardiovascular and thoracic surgery, 2024 | Comparación no aleatorizada de un solo centro (268 pacientes consecutivos; miectomía convencional frente a miectomía con modelado 3D) con emparejamiento por puntaje de propensión (77 frente a 77). El grupo con modelos 3D tuvo mayor masa resecada, ningún caso de comunicación interventricular iatrogénica y menos complicaciones mayores. Observacional. [DOI](https://doi.org/10.1093/icvts/ivae151) |
 | R 2 | 31410094 | Early results of optimal septal myectomy using 3-dimensional printed models. | Kardiochirurgia i torakochirurgia polska = Polish journal of cardio-thoracic surgery, 2019 | Serie de 30 pacientes sin grupo de control. Miectomía virtual y modelos impresos para guiar la resección. [DOI](https://doi.org/10.5114/kitp.2019.86359) |
 | R 3 | 29281016 | Virtual and real septal myectomy using 3-dimensional printed models. | Interactive cardiovascular and thoracic surgery, 2018 | Reporte de 2 casos. [DOI](https://doi.org/10.1093/icvts/ivx410) |
 | R 4 | 27650000 | Scan, plan, print, practice, perform: Development and use of a patient-specific 3-dimensional printed model in adult cardiac surgery. | The Journal of thoracic and cardiovascular surgery, 2017 | Reporte de 2 pacientes. Modelos de hidrogel sobre los que se ensayó la miectomía; volúmenes de resección congruentes entre modelo y paciente. [DOI](https://doi.org/10.1016/j.jtcvs.2016.08.007) |
@@ -485,7 +494,7 @@ numeración R n es la original (R 35 figura en la segunda tabla).
 | R 7 | 41050746 | Use of the novel virtual myectomy in guiding thoracoscopic myectomy for patients with hypertrophic obstructive cardiomyopathy. | International journal of cardiology. Heart & vasculature, 2025 | Análisis retrospectivo de 37 pacientes. Correlación entre dimensiones de la resección virtual y la real. [DOI](https://doi.org/10.1016/j.ijcha.2025.101795) |
 | R 8 | 38060425 | Tailored Planning of Surgical Myectomy in Obstructive Hypertrophic Cardiomyopathy. | Radiographics : a review publication of the Radiological Society of North America, Inc, 2024 | Revisión. TC multifase para planificar; vista transaórtica en telediástole; complicaciones a evitar. [DOI](https://doi.org/10.1148/rg.230050) |
 | R 9 | 41817303 | Diagnosis and Treatment Guided by 3D Imaging and Modeling: A W-shaped Interventricular Septal Phenotype in Hypertrophic Obstructive Cardiomyopathy. | Radiology. Cardiothoracic imaging, 2026 | Reporte de un caso. Modelado 3D y miectomía virtual; abordaje combinado. [DOI](https://doi.org/10.1148/ryct.250471) |
-| R 10 | 42000983 | A novel method for the creation of a patient-specific realistic model of hypertrophic cardiomyopathy for surgical myectomy simulation. | 3D printing in medicine, 2026 | Informe metodológico de fabricación de un modelo para ensayo. [DOI](https://doi.org/10.1186/s41205-026-00321-1) |
+| R 10 | 42000983 | A novel method for the creation of a patient-specific realistic model of hypertrophic cardiomyopathy for surgical myectomy simulation. | 3D printing in medicine, 2026 | Informe metodológico de fabricación de un modelo para ensayo. La mejora de textura es una valoración subjetiva; la fuerza de corte y la firmeza medidas difirieron de las del tejido porcino. [DOI](https://doi.org/10.1186/s41205-026-00321-1) |
 | R 11 | 43078730 | Radiology-led 3D printing in adult cardiothoracic care: a narrative review and implementation roadmap. | Current problems in diagnostic radiology, 2026 | Revisión narrativa. Para la miectomía septal, evidencia mayormente retrospectiva y de un solo centro. [DOI](https://doi.org/10.1067/j.cpradiol.2026.11.013) |
 | R 12 | 37914148 | Contemporary Surgical Management of Hypertrophic Cardiomyopathy. | The Annals of thoracic surgery, 2024 | Revisión. Fenotipos de obstrucción y manejo quirúrgico. [DOI](https://doi.org/10.1016/j.athoracsur.2023.10.026) |
 | R 13 | 28944183 | Transaortic septal myectomy: techniques and pitfalls. | Annals of cardiothoracic surgery, 2017 | Revisión de técnica. Se cita como lectura para validar los supuestos SC-05, SC-06 y SC-14; su resumen no los detalla. [DOI](https://doi.org/10.21037/acs.2017.07.08) |

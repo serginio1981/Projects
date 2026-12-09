@@ -34,5 +34,13 @@
   "session_user.device_role.json": {
     "pointer": "/role",
     "keyword": "enum"
+  },
+  "sha256_hex.trailing_newline.json": {
+    "pointer": "",
+    "keyword": "pattern"
+  },
+  "base64url.trailing_newline.json": {
+    "pointer": "",
+    "keyword": "pattern"
   }
 }

@@ -141,13 +141,15 @@ un sensor real: todos están por validar (hipótesis H3).
 
 ## 9. Requisitos sin cifra pendientes de decisión
 
-Estos puntos necesitan una decisión que este documento no toma; se resuelven en la
-documentación de arquitectura o con una validación.
+Estos puntos necesitaban una decisión que este documento no toma. La columna de la derecha indica
+dónde quedó cada uno; lo resuelto son **propuestas de diseño** sin validar, reunidas en
+[12-supuestos-y-limites.md](12-supuestos-y-limites.md).
 
-| Tema | Qué falta decidir |
-|---|---|
-| Instante exacto que cierra el tramo de RNF-02 | Si «estado de escena emitido» es la entrega al canal de salida o la escritura en el socket. La sonda del contrato es `ingress_to_frame_emit`; su definición precisa corresponde a la documentación del runtime. |
-| Vigencia del certificado de dispositivo y política de renovación | Los análisis de nube y de borde proponían plazos distintos; ninguno está validado (UC-29). |
-| Mecanismo de autenticación HTTPS de la mesa | Certificado de cliente o credencial de corta duración a cambio de una prueba de posesión de la clave; lo fija la documentación del plano de control (UC-24, UC-31). |
-| Aviso al operador cuando el boleto vence, se revoca o el caso se retira durante una sesión en curso | El contrato de documentos firmados ya fija que la sesión iniciada no se interrumpe. Falta decidir si la mesa lo avisa en ese momento y cómo (UC-08, UC-09). |
-| Dimensionamiento de un despliegue | No hay datos de uso. Cualquier cifra de *tenants*, mesas o sesiones sería un supuesto de dimensionamiento para pruebas de carga, no un dato. |
+| Tema | Qué faltaba decidir | Dónde quedó |
+|---|---|---|
+| Instante exacto que cierra el tramo de RNF-02 | Si «estado de escena emitido» es la entrega al canal de salida o la escritura en el socket. La sonda del contrato es `ingress_to_frame_emit`. | Propuesta: la entrega de la instantánea al canal de salida ([07, sección 3.1](07-borde-tiempo-real.md#31-instantes-y-etapas)). El retardo posterior hasta el envío no se mide en v1 (límite declarado). |
+| Vigencia del certificado de dispositivo y política de renovación | Los análisis de nube y de borde proponían plazos distintos; ninguno está validado (UC-29). | Propuesta: valor configurable, sin renovación automática en v0.1 ([08, sección 2.1](08-iot-dispositivo-y-flota.md#21-identidad)). |
+| Mecanismo de autenticación HTTPS de la mesa | Certificado de cliente o credencial de corta duración a cambio de una prueba de posesión de la clave (UC-24, UC-31). | Propuesta: token de dispositivo de vida corta ([08, sección 2.3](08-iot-dispositivo-y-flota.md#23-autenticación-de-la-mesa-por-https)). |
+| Aviso al operador cuando el boleto vence, se revoca o el caso se retira durante una sesión en curso | El contrato de documentos firmados ya fija que la sesión iniciada no se interrumpe. Falta decidir si la mesa lo avisa en ese momento y cómo (UC-08, UC-09). | **Sigue abierto** ([12, sección 11](12-supuestos-y-limites.md#11-preguntas-abiertas)). |
+| Vigencia por defecto y máxima del boleto (RNF-45) | Los valores de RNF-45 son provisionales; el análisis de arquitectura sugería una ventana más corta. | **Sigue abierto**: por decidir con cirujanos y con quien opere la flota ([12, sección 11](12-supuestos-y-limites.md#11-preguntas-abiertas)). |
+| Dimensionamiento de un despliegue | No hay datos de uso. Cualquier cifra de *tenants*, mesas o sesiones sería un supuesto de dimensionamiento para pruebas de carga, no un dato. | **Sigue abierto**. |

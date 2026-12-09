@@ -531,7 +531,7 @@ gana el brief y, en formatos y protocolos, gana `contracts/`.
 | D3 | Nota de alcance de la aprobación | La nota (`scope_note`) se copia al boleto al emitirlo y la mesa la muestra al iniciar la sesión. Es texto informativo; lo que el software hace cumplir es la plantilla (`tools_enabled`, `rehearsal.allowed`). | El análisis de borde advirtió que la nota no tenía por dónde llegar a la mesa. Lo fija el contrato de documentos firmados. |
 | D4 | Protección de las maniobras destructivas | Armado explícito de la herramienta, con desarmado automático. No hay confirmación en dos pasos por maniobra. Una perforación no se bloquea: produce un evento de riesgo que exige reconocimiento. | El análisis clínico proponía vista previa y confirmación en dos pasos. Gana el brief (9.3). |
 | D5 | Formato del boleto de ensayo | Un boleto por mesa, con ventana de validez, caso, versión, hash y usuarios autorizados, dentro de un sobre firmado. No hay boletos «de revisión». | El análisis de nube proponía boletos con propósito y con varias mesas. Gana el contrato. |
-| D6 | Revisión del modelo antes de aprobarlo | El control de calidad y la aprobación revisan el modelo en el simulador con un runtime en configuración de desarrollo, sin boleto. | Consecuencia de D5. **Supuesto**: el mecanismo exacto de esa revisión lo fija la documentación de arquitectura. |
+| D6 | Revisión del modelo antes de aprobarlo | El control de calidad y la aprobación revisan el modelo en el simulador con un runtime en configuración de desarrollo, sin boleto. | Consecuencia de D5. **Supuesto**: el mecanismo propuesto está en [05, sección 8.2](05-arquitectura.md#82-iniciar-una-sesión-con-boleto-uc-10). |
 | D7 | Catálogo de comandos remotos | Los cinco del MVP: `ping`, `sync_cases`, `run_self_test`, `collect_diagnostics` y `start_ota`. Ningún comando actúa sobre la sesión. | El análisis de nube incluía además reinicio remoto del runtime y purga de casos. Gana el brief (8.6). |
 | D8 | Nombres de estados, etapas, eventos y motivos | Los de `contracts/`, sin sinónimos. | Los análisis no usaban siempre los mismos nombres para lo mismo. |
 | D9 | Cómo llegan boletos y revocaciones a la mesa | Por la sombra deseada, como almacén completo. Una mesa sin conexión no conoce una revocación hasta reconectar: riesgo residual declarado, acotado con vigencias cortas. | Contrato de mensajería. |
@@ -545,18 +545,20 @@ gana el brief y, en formatos y protocolos, gana `contracts/`.
 | D17 | Sesión en curso cuando el boleto vence, se revoca o el caso se retira | La sesión ya iniciada no se interrumpe; no se puede iniciar otra. La copia local de un caso retirado se borra al terminar la sesión. | Contrato de documentos firmados y de mensajería. |
 | D18 | Cifras de los análisis | Se conservan como «objetivo de diseño provisional» solo las que tienen método de verificación. Se omitieron las cifras de dimensionamiento (número de *tenants*, mesas o sesiones) y una estimación del tamaño del registro de sesión, por no tener entorno ni comando reproducibles. | Regla de veracidad del proyecto. |
 | D19 | Técnico de campo | No tiene rol propio en v0.1. | Los roles los fija el brief (9.1). **Supuesto** de estos documentos sobre cómo actúa. |
-| D20 | Paquete nuevo sobre un caso publicado | Un caso `published` no admite un paquete nuevo sin retirarlo antes. | **Supuesto** de estos documentos; el brief solo fija el camino desde `withdrawn`. Por confirmar en la matriz de permisos del plano de control. |
+| D20 | Paquete nuevo sobre un caso publicado | Un caso `published` no admite un paquete nuevo sin retirarlo antes. | **Supuesto** de estos documentos; el brief solo fija el camino desde `withdrawn`. [06, sección 4.1](06-modelo-de-dominio.md#41-caso) lo adopta; por confirmar en la matriz de permisos del plano de control. |
 
 ## 8. Puntos abiertos que estos documentos no resuelven
 
-Los resuelve la documentación de arquitectura o una validación con usuarios.
+Los resuelve la documentación de arquitectura o una validación con usuarios. La columna de la
+derecha indica dónde quedó cada uno; las resoluciones son **propuestas de diseño**, reunidas en
+[12-supuestos-y-limites.md, sección 9](12-supuestos-y-limites.md#9-puntos-abiertos-de-los-documentos-01-y-02-que-esta-arquitectura-resuelve).
 
-| Punto | Casos afectados |
-|---|---|
-| Mecanismo de autenticación de la mesa en sus peticiones HTTPS (descarga de paquetes y subida de registros) | UC-24, UC-31 |
-| Vigencia del certificado de dispositivo y su renovación | UC-20, UC-29 |
-| Distribución a las mesas de claves públicas nuevas o revocadas | UC-36 |
-| Aviso al operador cuando el boleto deja de valer o el caso se retira durante la sesión | UC-08, UC-09 |
-| Quién puede emitir boletos y quién puede publicar: matriz de permisos definitiva | UC-07, UC-08 |
-| Si el plano de control mantiene un directorio de usuarios propio | UC-08, UC-30 |
-| Validación clínica de todo el contenido clínico, de los supuestos SC-xx y de las reglas RC-xx | Todos los del bloque B; UC-05, UC-06 |
+| Punto | Casos afectados | Dónde quedó |
+|---|---|---|
+| Mecanismo de autenticación de la mesa en sus peticiones HTTPS (descarga de paquetes y subida de registros) | UC-24, UC-31 | Propuesta: token de dispositivo de vida corta ([08, sección 2.3](08-iot-dispositivo-y-flota.md#23-autenticación-de-la-mesa-por-https)) |
+| Vigencia del certificado de dispositivo y su renovación | UC-20, UC-29 | Propuesta: vigencia configurable, sin renovación automática en v0.1 ([08, sección 2.1](08-iot-dispositivo-y-flota.md#21-identidad)) |
+| Distribución a las mesas de claves públicas nuevas o revocadas | UC-36 | En v0.1, repitiendo el alta ([08, sección 2.2](08-iot-dispositivo-y-flota.md#22-alta-uc-20)) |
+| Aviso al operador cuando el boleto deja de valer o el caso se retira durante la sesión | UC-08, UC-09 | **Sigue abierto**: el contrato v1 no tiene un código de aviso para ello ([12, sección 11](12-supuestos-y-limites.md#11-preguntas-abiertas)) |
+| Quién puede emitir boletos y quién puede publicar: matriz de permisos definitiva | UC-07, UC-08 | Propuesta de matriz en [09, sección 3](09-nube.md#3-superficie-de-la-api); la definitiva es la declarada en el código del plano de control |
+| Si el plano de control mantiene un directorio de usuarios propio | UC-08, UC-30 | Propuesta: referencia mínima por `user_id`, sin nombres ([06, sección 2](06-modelo-de-dominio.md#2-entidades-del-contexto-de-gobierno)) |
+| Validación clínica de todo el contenido clínico, de los supuestos SC-xx y de las reglas RC-xx | Todos los del bloque B; UC-05, UC-06 | **Sigue abierto**: requiere sesiones con cirujanos |

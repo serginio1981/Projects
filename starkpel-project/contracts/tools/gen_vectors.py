@@ -4,6 +4,8 @@
 Everything is deterministic except vectors/signed-envelope.json: its Ed25519 key pair is
 created in memory on every (re)generation and only the PUBLIC key is written. That file is
 therefore only written when it is missing or when --renew-signature is given.
+vectors/ed25519-small-order-keys.json is deterministic: it lists public keys that must be
+rejected and involves no private key.
 
 Usage:
     gen_vectors.py                    write the deterministic vectors (and the signature
@@ -111,10 +113,12 @@ def cobs_decode(encoded: bytes) -> bytes:
         if code == 0:
             raise ValueError("zero_in_data")
         block = encoded[i + 1:i + code]
-        if len(block) != code - 1:
-            raise ValueError("truncated_block")
+        # The decoder reports the FIRST error in byte order: a zero byte is reported as zero_in_data even when the
+        # block that contains it also announces more bytes than remain (specs/pedal-protocol.md, section 3.2).
         if 0 in block:
             raise ValueError("zero_in_data")
+        if len(block) != code - 1:
+            raise ValueError("truncated_block")
         out += block
         i += code
         if code != 0xFF and i < len(encoded):
@@ -235,6 +239,8 @@ def gen_cobs() -> dict:
         ("block_longer_than_input", b"\x05\x11\x22", "truncated_block"),
         ("second_block_longer_than_input", b"\x02\x11\x04\x22", "truncated_block"),
         ("full_block_code_with_short_input", b"\xff" + nonzero_run(100), "truncated_block"),
+        ("zero_inside_truncated_block", b"\x05\x11\x00", "zero_in_data"),
+        ("zero_inside_truncated_full_block", b"\xff\x11\x22\x00\x33", "zero_in_data"),
     ]:
         try:
             cobs_decode(enc)
@@ -513,6 +519,13 @@ def gen_pedal() -> dict:
                "40 bytes of noise without delimiter overflow the receive limit; the next frame is accepted."),
         stream("unfinished_tail", "host", wire(status_idle) + wire(status_clutch)[:-4],
                "The stream ends in the middle of a frame: nothing is reported for the unfinished tail."),
+        stream("overflow_without_delimiter", "host", bytes([0x55] * 40),
+               "Overflow pending: the 32-byte limit was exceeded but no delimiter has arrived yet, so nothing is reported. "
+               "The single 'overflow' reject is counted when the next delimiter arrives (see overflow_then_recovery)."),
+        stream("overflow_exactly_33_bytes_then_delimiter", "host", bytes([0x55] * 33) + b"\x00" + wire(status_idle),
+               "33 bytes between delimiters: one 'overflow' reject, counted at the delimiter; the next frame is accepted."),
+        stream("long_overflow_counts_once", "host", bytes([0x55] * 100) + b"\x00\x00" + wire(status_clutch),
+               "100 bytes of noise are ONE overflow, however long the run is; the empty frame after it is ignored."),
         stream("host_to_node", "node", wire(hb_idle) + wire(hello_req) + wire(hb_active), "Frames as received by the node."),
     ]
 
@@ -529,6 +542,12 @@ def gen_pedal() -> dict:
          "HELLO restarts the tracking: no loss and no anomaly are counted for it."),
         ("largest_forward_gap", [("STATUS", 0), ("STATUS", 32767)], "Delta 32767: 32766 frames lost."),
         ("smallest_backward_jump", [("STATUS", 0), ("STATUS", 32768)], "Delta 32768: anomaly."),
+        ("anomaly_then_consecutive", [("STATUS", 100), ("STATUS", 50), ("STATUS", 51), ("STATUS", 52)],
+         "After an anomaly the tracking continues from the seq of the frame that caused it: 51 and 52 are consecutive "
+         "to 50, so exactly one anomaly and no loss (keeping 100 as reference would count three anomalies)."),
+        ("repeated_then_next", [("STATUS", 5), ("STATUS", 5), ("STATUS", 6)], "One anomaly for the repetition; 6 follows 5 normally."),
+        ("loss_after_anomaly", [("STATUS", 100), ("STATUS", 50), ("STATUS", 53)],
+         "One anomaly (100 -> 50), then frames 51 and 52 are missing: the loss is measured from 50."),
     ]:
         lost, anomalies, last = 0, 0, None
         for ftype, seq in seqs:
@@ -867,6 +886,155 @@ DEMO_USERS = [{"user_id": "user-0001", "role": "surgeon"}, {"user_id": "user-000
 DEMO_SCOPE_NOTE = "Modelo válido para ensayar la resección septal; no usar para medir el anillo."
 
 
+RESULT_FIELDS_NOTE = (
+    "Result of verifying a log file (specs/session-log.md, section 7). verdict: complete | incomplete | broken | invalid. "
+    "records: number of leading complete lines that passed every check. last_record_sha256: SHA-256 of the last of those "
+    "lines, null when records is 0. truncated_tail_bytes: bytes after the last line feed. first_broken_seq: only for "
+    "'broken'. line (zero-based index of the offending complete line, null for empty_file and no_complete_record) and "
+    "reason: only for 'invalid'. schema_errors: seq of the verified records that do not validate against "
+    "session-log-record.schema.json; it never changes the verdict.")
+INVALID_REASONS = ["empty_file", "no_complete_record", "record_after_session_end", "line_too_long", "not_json", "seq", "t_ns",
+                   "first_not_session_start"]
+
+
+def _log_result(verdict, records, last_sha, tail=0, first_broken_seq=None, line=None, reason=None, schema_errors=()):
+    assert verdict in ("complete", "incomplete", "broken", "invalid")
+    assert (first_broken_seq is not None) == (verdict == "broken")
+    assert (reason is not None) == (verdict == "invalid") and (reason is None or reason in INVALID_REASONS)
+    return {"verdict": verdict, "records": records, "last_record_sha256": last_sha, "truncated_tail_bytes": tail,
+            "first_broken_seq": first_broken_seq, "line": line, "reason": reason, "schema_errors": list(schema_errors)}
+
+
+def _chain_lines(items) -> list:
+    """Builds log lines. An item is a dict (seq, t_ns, kind, data and optionally prev), bytes (a verbatim line) or a
+    function prev -> bytes. Unless overridden, 'prev' is the SHA-256 of the previous line exactly as written."""
+    lines, prev = [], GENESIS
+    for item in items:
+        if isinstance(item, bytes):
+            line = item
+        elif callable(item):
+            line = item(prev)
+        else:
+            line = json.dumps({"seq": item["seq"], "t_ns": item["t_ns"], "kind": item["kind"], "data": item["data"],
+                               "prev": item.get("prev", prev)}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        assert b"\n" not in line
+        lines.append(line)
+        prev = hashlib.sha256(line).hexdigest()
+    return lines
+
+
+def gen_session_log_cases(sh: dict) -> list:
+    """Small log files (four short records) and the exact verification result expected for each. The expectations are
+    written by hand here, case by case; tools/validate.py recomputes them with its own verifier."""
+    def rec(seq, t_ns, kind, data, **extra):
+        return {"seq": seq, "t_ns": t_ns, "kind": kind, "data": data, **extra}
+
+    start = {"log_format": 1, "session_id": "9d2f7c40-1a6b-4e9d-8c11-52b0a7e3f6d4", "started_at": "2026-01-15T15:00:00Z",
+             "runtime": {"name": "starkpel-edge", "version": "0.1.0", "target": "x86_64-unknown-linux-gnu"},
+             "device": None, "tick_rate_hz": 120, "start_tick": 1200, "sim": {"quality": "medium", "substeps": 4},
+             "mode": "function", "tool": "navigate",
+             "case": {"case_id": DEMO_CASE_ID, "case_version": 1, "manifest_sha256": DEMO_MANIFEST_SHA256},
+             "case_signature_verified": True, "case_identity_confirmed": True, "hands_source": "sim.script",
+             "peripheral_source": "sim_script", "operator": DEMO_USERS[0]["user_id"], "authorized_users": DEMO_USERS,
+             "ticket_id": None, "scope_note": None}
+    inputs = {"tick": 1200, "inputs": {"connected": True, "clutch_pressed": False, "stop_asserted": False, "aux_pressed": False}}
+    command = {"tick": 1202, "origin": "script", "command": {"name": "set_tool", "params": {"tool": "measure"}},
+               "status": "applied", "reason": None}
+
+    def end(count):
+        return {"tick": 1320, "reason": "completed", "ended_at": "2026-01-15T15:00:01Z", "record_count": count,
+                "final_state_sha256": sh["sha256"]}
+
+    r0 = rec(0, 10000000000, "session_start", start)
+    r1 = rec(1, 10000000000, "input_peripheral", inputs)
+    r2 = rec(2, 10016666667, "command", command)
+    r3 = rec(3, 11000000000, "session_end", end(4))
+    good = _chain_lines([r0, r1, r2, r3])
+    sha = lambda line: hashlib.sha256(line).hexdigest()
+    join = lambda lines: b"".join(line + b"\n" for line in lines)
+    compact = lambda obj: json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
+    cases = []
+
+    def case(name, why, content, expected):
+        cases.append({"name": name, "why": why, "content_length": len(content), "content_hex": content.hex(), "expected": expected})
+
+    case("complete_minimal", "Four records with a correct chain, closed by session_end.", join(good),
+         _log_result("complete", 4, sha(good[3])))
+    case("incomplete_no_session_end", "The file ends right after a line feed and has no session_end (power cut between records).",
+         join(good[:3]), _log_result("incomplete", 3, sha(good[2])))
+    case("incomplete_tail_after_session_end", "A complete log followed by bytes without a final line feed: the tail is not part "
+         "of the chain, and its presence makes the log incomplete.", join(good) + b'{"seq":4', _log_result("incomplete", 4, sha(good[3]), tail=8))
+    case("empty_file", "Zero bytes.", b"", _log_result("invalid", 0, None, reason="empty_file"))
+    case("only_truncated_tail", "The first record has no line feed: there is no complete line, however complete the JSON looks.",
+         good[0], _log_result("invalid", 0, None, tail=len(good[0]), reason="no_complete_record"))
+    lines = _chain_lines([rec(0, 10000000000, "input_peripheral", inputs), rec(1, 10016666667, "command", command)])
+    case("first_not_session_start", "The chain is correct but record 0 is not session_start.", join(lines),
+         _log_result("invalid", 0, None, line=0, reason="first_not_session_start"))
+    lines = _chain_lines([r0, r2, r3])
+    case("seq_gap", "Record 1 was removed and the chain recomputed: line 1 carries seq 2.", join(lines),
+         _log_result("invalid", 1, sha(lines[0]), line=1, reason="seq"))
+    lines = _chain_lines([r0, lambda prev: ('{"seq":1.0,"t_ns":10000000000,"kind":"input_peripheral","data":%s,"prev":"%s"}'
+                                           % (compact(inputs), prev)).encode("utf-8"), r2, r3])
+    case("seq_written_as_float", "seq of line 1 is written 1.0. seq and t_ns must be JSON integer literals (no fraction, no "
+         "exponent): parsers disagree on such numbers, so the line is invalid.", join(lines),
+         _log_result("invalid", 1, sha(lines[0]), line=1, reason="seq"))
+    lines = _chain_lines([r0, r1, rec(2, 9999999999, "command", command), r3])
+    case("t_ns_decreasing", "t_ns of record 2 is lower than t_ns of record 1; the chain is correct.", join(lines),
+         _log_result("invalid", 2, sha(lines[1]), line=2, reason="t_ns"))
+    lines = _chain_lines([r0, r1, b'{"seq":2,"t_ns":10016666667,"kind":"command","data":{', r3])
+    case("not_json_line", "Line 2 is not JSON (cut and then terminated by a line feed).", join(lines),
+         _log_result("invalid", 2, sha(lines[1]), line=2, reason="not_json"))
+    lines = _chain_lines([r0, b"[1,2,3]"])
+    case("line_is_not_an_object", "Line 1 is valid JSON but not an object.", join(lines),
+         _log_result("invalid", 1, sha(lines[0]), line=1, reason="not_json"))
+    lines = _chain_lines([r0, lambda prev: ('{"seq":7,"seq":1,"t_ns":10000000000,"kind":"input_peripheral","data":%s,"prev":"%s"}'
+                                           % (compact(inputs), prev)).encode("utf-8"), r2, r3])
+    case("duplicate_key", "Line 1 has the key 'seq' twice (7, then 1). Parsers resolve duplicates differently (first wins, last "
+         "wins, error): a line with duplicate keys at any level is invalid.", join(lines),
+         _log_result("invalid", 1, sha(lines[0]), line=1, reason="not_json"))
+    lines = _chain_lines([r0, lambda prev: (compact({"seq": 1, "t_ns": 10000000000, "kind": "input_peripheral", "data": inputs,
+                                                     "prev": prev}).replace('"tick":1200', '"tick":NaN')).encode("utf-8")])
+    case("nan_literal", "Line 1 contains the literal NaN, which is not JSON even though some parsers accept it.", join(lines),
+         _log_result("invalid", 1, sha(lines[0]), line=1, reason="not_json"))
+    lines = _chain_lines([r0, lambda prev: (compact({"seq": 1, "t_ns": 10000000000, "kind": "input_peripheral", "data": inputs,
+                                                     "prev": prev}).encode("utf-8").replace(b"input_peripheral", b"input_\xffperipheral"))])
+    case("invalid_utf8", "Line 1 contains the byte 0xFF inside a string: the line is not UTF-8.", join(lines),
+         _log_result("invalid", 1, sha(lines[0]), line=1, reason="not_json"))
+    case("bom_at_start", "A UTF-8 byte order mark precedes the first record: line 0 is not strict JSON.", b"\xef\xbb\xbf" + join(good),
+         _log_result("invalid", 0, None, line=0, reason="not_json"))
+    lines = _chain_lines([r0, r1, r2, r3, rec(4, 11000000001, "input_peripheral", inputs)])
+    case("record_after_session_end", "A record follows session_end; seq, t_ns and chain are otherwise correct.", join(lines),
+         _log_result("invalid", 4, sha(lines[3]), line=4, reason="record_after_session_end"))
+    tampered = list(good)
+    assert b'"tool":"measure"' in tampered[2]
+    tampered[2] = tampered[2].replace(b'"tool":"measure"', b'"tool":"incise"')
+    case("tampered_without_rechaining", "Record 2 was edited (tool measure -> incise) and the chain was not recomputed: the "
+         "break shows at record 3.", join(tampered), _log_result("broken", 3, sha(tampered[2]), first_broken_seq=3))
+    lines = [good[0], good[1].replace(b'"clutch_pressed":false', b'"clutch_pressed":true'), good[2], b"not json at all"]
+    case("tampered_then_not_json", "Record 1 was edited without recomputing the chain and line 3 is garbage. Checks run in "
+         "file order and stop at the first failure: the verdict is 'broken' at record 2, not 'invalid'.", join(lines),
+         _log_result("broken", 2, sha(lines[1]), first_broken_seq=2))
+    crlf = b"".join(line + b"\r\n" for line in good)
+    case("crlf_line_endings", "The file was converted to CR LF. The carriage return is part of each line and of its hash, so "
+         "the prev of record 1 no longer matches.", crlf, _log_result("broken", 1, sha(good[0] + b"\r"), first_broken_seq=1))
+    lines = _chain_lines([r0, lambda prev: compact({"seq": 1, "t_ns": 10000000000, "kind": "input_peripheral", "data": inputs,
+                                                    "prev": prev.upper()}).encode("utf-8"), r2, r3])
+    assert lines[1] != good[1]
+    case("prev_in_uppercase_hex", "prev of record 1 is the right hash written in upper case. prev is compared as an exact "
+         "lower-case string.", join(lines), _log_result("broken", 1, sha(lines[0]), first_broken_seq=1))
+    lines = _chain_lines([r0, r1, rec(2, 10016666667, "future_kind", {"tick": 1202, "anything": True}), r3])
+    case("unknown_kind_valid_chain", "Record 2 has a kind that log_format 1 does not define. The chain is verified with it; "
+         "the record is reported in schema_errors and the log cannot be replayed.", join(lines),
+         _log_result("complete", 4, sha(lines[3]), schema_errors=[2]))
+    lines = _chain_lines([r0, r1, r2, rec(3, 11000000000, "session_end", end(9))])
+    case("record_count_mismatch_valid_chain", "session_end declares record_count 9 in a 4-record file. The chain verdict does "
+         "not depend on the content: it is 'complete'. The mismatch violates structure rule 3 of section 3 and must be "
+         "reported by whoever interprets the log (replayer, control plane).", join(lines), _log_result("complete", 4, sha(lines[3])))
+    names = [c["name"] for c in cases]
+    assert len(names) == len(set(names))
+    return cases
+
+
 def gen_session_log(hand_poses: dict, state_hash: dict) -> dict:
     open_hand = hand_poses["right"]["open"]["joints"]
     hand_in_table = [[round(p[0] + 0.05, 6), round(p[1] + 0.20, 6), round(p[2] + 0.10, 6)] for p in open_hand]
@@ -914,14 +1082,19 @@ def gen_session_log(hand_poses: dict, state_hash: dict) -> dict:
         "records": [{"seq": i, "kind": bodies[i][1], "line_length": len(lines[i]), "prev": GENESIS if i == 0 else hashes[i - 1],
                      "line_sha256": hashes[i]} for i in range(len(lines))],
         "last_record_sha256": hashes[-1],
+        "result_fields": RESULT_FIELDS_NOTE,
+        "expected": _log_result("complete", 6, hashes[5]),
         "negative": {
             "truncated": {"file": "session-log-chain.truncated.jsonl", "why": "The file ends in the middle of the last record (no line feed), as after a crash.",
                           "expected_complete_records": 5, "expected_truncated_tail_bytes": cut, "expected_last_record_sha256": hashes[4],
-                          "expected_verdict": "chain valid for the 5 complete records; log incomplete (truncated tail, no session_end)"},
+                          "expected_verdict": "chain valid for the 5 complete records; log incomplete (truncated tail, no session_end)",
+                          "expected": _log_result("incomplete", 5, hashes[4], tail=cut)},
             "tampered": {"file": "session-log-chain.tampered.jsonl", "why": "Record 3 was edited after the fact (mode rehearsal -> function) without recomputing the chain.",
                          "tampered_seq": 3, "expected_first_broken_seq": 4,
-                         "expected_verdict": "chain broken at record 4: its prev does not equal the SHA-256 of line 3; records 0..3 cannot be told apart from an honest prefix"},
+                         "expected_verdict": "chain broken at record 4: its prev does not equal the SHA-256 of line 3; records 0..3 cannot be told apart from an honest prefix",
+                         "expected": _log_result("broken", 4, hashlib.sha256(tampered_lines[3]).hexdigest(), first_broken_seq=4)},
         },
+        "cases": gen_session_log_cases(sh),
     })
     return {"session-log-chain.jsonl": chain_bytes, "session-log-chain.truncated.jsonl": truncated,
             "session-log-chain.tampered.jsonl": tampered, "session-log-chain.expected.json": dump(expected).encode("utf-8")}
@@ -998,6 +1171,109 @@ def gen_signed_envelope() -> dict:
 # --------------------------------------------------------------------------------------
 
 
+# --------------------------------------------------------------------------------------
+# Ed25519 small-order public keys (deterministic; no private key involved)
+# --------------------------------------------------------------------------------------
+ED_P = 2**255 - 19
+ED_D = (-121665 * pow(121666, -1, ED_P)) % ED_P
+ED_L = 2**252 + 27742317777372353535851937790883648493
+ED_IDENTITY = (0, 1)
+
+
+def ed_add(a, b):
+    """Affine addition on the twisted Edwards curve -x^2 + y^2 = 1 + d x^2 y^2 (complete formula)."""
+    (x1, y1), (x2, y2) = a, b
+    t = ED_D * x1 * x2 * y1 * y2 % ED_P
+    return ((x1 * y2 + x2 * y1) * pow(1 + t, -1, ED_P) % ED_P, (y1 * y2 + x1 * x2) * pow(1 - t, -1, ED_P) % ED_P)
+
+
+def ed_mul(k: int, point):
+    result = ED_IDENTITY
+    while k:
+        if k & 1:
+            result = ed_add(result, point)
+        point = ed_add(point, point)
+        k >>= 1
+    return result
+
+
+def ed_x_from_y(y: int):
+    """The x with even parity for this y, or None when y is not the ordinate of a curve point."""
+    x2 = (y * y - 1) * pow(ED_D * y * y + 1, -1, ED_P) % ED_P
+    x = pow(x2, (ED_P + 3) // 8, ED_P)
+    if (x * x - x2) % ED_P:
+        x = x * pow(2, (ED_P - 1) // 4, ED_P) % ED_P
+    if (x * x - x2) % ED_P:
+        return None
+    return x if x % 2 == 0 else ED_P - x
+
+
+def ed_encode(y_field: int, sign: int) -> bytes:
+    return (y_field | (sign << 255)).to_bytes(32, "little")
+
+
+def ed_order(point) -> int:
+    for order in (1, 2, 4, 8):
+        if ed_mul(order, point) == ED_IDENTITY:
+            return order
+    raise AssertionError("not a small-order point")
+
+
+def gen_small_order_keys() -> dict:
+    # A point of order 8: [L]Q removes the prime-order component of Q; the first Q whose torsion part has order 8 is used.
+    y = 2
+    while True:
+        x = ed_x_from_y(y)
+        if x is not None:
+            torsion = ed_mul(ED_L, (x, y))
+            if ed_mul(4, torsion) != ED_IDENTITY:
+                break
+        y += 1
+    points = [ed_mul(k, torsion) for k in range(8)]
+    assert len(set(points)) == 8
+    keys = []
+    for px, py in sorted(points, key=lambda q: (ed_order(q), q[1], q[0])):
+        order = ed_order((px, py))
+        encodings = [(py, px & 1, True)]
+        if px == 0:
+            encodings.append((py, 1, False))            # x = 0 with the sign bit set
+        if py + ED_P < 2**255:
+            signs = (0, 1) if px == 0 else (px & 1,)
+            encodings += [(py + ED_P, sgn, False) for sgn in signs]   # ordinate not reduced modulo p
+        for y_field, sign, canonical in encodings:
+            keys.append({"public_key_hex": ed_encode(y_field, sign).hex(), "order": order, "canonical_encoding": canonical})
+    keys.sort(key=lambda k: (k["order"], not k["canonical_encoding"], k["public_key_hex"]))
+    for i, key in enumerate(keys):
+        key["name"] = f"order_{key['order']}_{'canonical' if key['canonical_encoding'] else 'non_canonical'}_{i}"
+    assert len(keys) == 14 and len({k["public_key_hex"] for k in keys}) == 14
+    not_on_curve_y = next(v for v in range(2, 100) if ed_x_from_y(v) is None)
+    base_y = 4 * pow(5, -1, ED_P) % ED_P
+    identity_hex = ed_encode(1, 0).hex()
+    doc = header("Ed25519 public keys that a trust store must reject when it loads them (specs/signed-documents.md, section 4): "
+                 "every encoding of the eight points of small order, plus one encoding that is not a curve point. Deterministic: "
+                 "no private key is involved.")
+    doc.update({
+        "curve": {"name": "edwards25519", "p": "2^255 - 19", "equation": "-x^2 + y^2 = 1 + d x^2 y^2", "d": "-121665/121666 mod p",
+                  "encoding": "32 bytes little-endian: bits 0..254 hold y, bit 255 holds the parity of x"},
+        "rule": "Reject a public key P when it does not decode to a curve point or when [8]P is the identity. A decoder that also "
+                "rejects non-canonical encodings (y >= p, or x = 0 with the sign bit set) satisfies the rule for those entries.",
+        "must_reject": keys,
+        "must_reject_not_on_curve": [{"name": "y_without_x", "public_key_hex": ed_encode(not_on_curve_y, 0).hex(),
+                                      "note": f"y = {not_on_curve_y} is not the ordinate of any curve point."}],
+        "must_accept": [{"name": "base_point", "public_key_hex": ed_encode(base_y, 0).hex(),
+                         "note": "The standard base point (y = 4/5): prime order, a valid public key as far as this rule goes."}],
+        "lenient_signature": {
+            "public_key_hex": identity_hex,
+            "signature_hex": identity_hex + "00" * 32,
+            "messages_hex": ["", "00", b"any message".hex()],
+            "note": "R is the identity and S is 0. A verifier that only checks [S]B = R + [k]A accepts this signature for EVERY "
+                    "message when A is the identity, because [0]B = identity + [k]identity. Strict verifiers reject it. Under "
+                    "this contract the key is rejected when it is loaded, so the signature is never evaluated.",
+        },
+    })
+    return doc
+
+
 def build_deterministic() -> dict:
     hand_poses = gen_hand_poses()
     state_hash = gen_state_hash()
@@ -1008,6 +1284,7 @@ def build_deterministic() -> dict:
         "ws-binary-frames.json": dump(gen_ws_binary()).encode("utf-8"),
         "hand-poses.json": dump(hand_poses).encode("utf-8"),
         "state-hash.json": dump(state_hash).encode("utf-8"),
+        "ed25519-small-order-keys.json": dump(gen_small_order_keys()).encode("utf-8"),
     }
     files.update(gen_session_log(hand_poses, state_hash))
     return files

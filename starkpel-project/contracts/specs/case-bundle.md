@@ -102,6 +102,34 @@ reposo), `uncertainty_margin_m`, `origin` (`synthetic`, `imaged`, `inferred`, `d
 - En un fantoma sintético, posiciones y márgenes no tienen significado clínico (`demo_value` =
   true, `origin` = `synthetic`).
 
+Distancia de un punto `p` (marco del caso, metros) a la geometría de una marca, y punto más
+cercano de la geometría:
+
+| `geometry.type` | Distancia `d(p)` | Punto más cercano |
+|---|---|---|
+| `point` | \|p − `position`\| | `position` |
+| `polyline` | La menor distancia a sus segmentos (incluido el que une el último punto con el primero si `closed` es true) | El punto de ese segmento |
+| `sphere` | max(0, \|p − `center`\| − `radius_m`): la esfera es **sólida** | El punto de la superficie sobre el segmento de `p` a `center`; el propio `p` si está dentro |
+
+Reglas de evaluación (el brief no las define; decisión del contrato, por validar con usuarios):
+
+- **Medida `distance_to_landmark`**: `points` = [punto elegido, punto más cercano de la
+  geometría] y `value` = 1000 × `d(p)`. Para una esfera el segundo punto está en su superficie,
+  no en su centro.
+- **Aviso `landmark_margin_violated`** (marcas `advisory` y `hard_limit`): activo mientras
+  `d(a)` ≤ `uncertainty_margin_m`, donde `a` es el punto de acción de la herramienta activa
+  llevado al marco del caso en la fase de reposo; `warning.subject` es el `id` de la marca. Con
+  margen 0 el aviso solo se activa sobre la geometría misma. Cómo se obtiene `a` a partir de la
+  mano es asunto del runtime (`docs/07-borde-tiempo-real.md`), no de este contrato.
+- **Riesgo `hard_limit_violated`**: una marca `hard_limit` es siempre una **esfera** (el esquema
+  lo impone): un punto o una polilínea no tienen interior, y «dentro de su geometría» no
+  significaría nada. Una eliminación viola el límite cuando el centroide, **en posiciones de
+  reposo** (`sim_region.nodes`), de al menos uno de los tetraedros eliminados en ese paso cumple
+  \|c − `center`\| ≤ `radius_m`. Se emite un evento por marca y por paso, con `landmark_id` = `id`
+  de la marca. El margen `uncertainty_margin_m` **no** amplía el límite: solo adelanta el aviso.
+  Evaluar en posiciones de reposo hace que el resultado no dependa de la deformación del tejido
+  en ese instante y sea el mismo al reproducir el registro.
+
 ## 5. Firma
 
 - Algoritmo: Ed25519 puro (sin *pre-hash* ni contexto) sobre los **bytes exactos** de
@@ -158,6 +186,10 @@ Grupo A (solo manifiesto):
     `distance_to_landmark`, y nombra una marca existente.
 12. `procedure_template.steps[].tool` pertenece a `tools_enabled`.
 
+El esquema sí expresa (y por tanto dan `manifest_invalid` en el paso de validación): una marca
+`hard_limit` con geometría distinta de `sphere`; `synthetic` incoherente con `source.kind`;
+`deid_attestation` ausente en un estudio desidentificado.
+
 Grupo B (contenido de los blobs):
 
 1. Todos los valores `f32` son finitos.
@@ -180,6 +212,9 @@ Grupo B (contenido de los blobs):
 | `fixed_count` = 0 | Válido; archivo de 0 bytes cuyo SHA-256 es el de la entrada vacía. |
 | Claves JSON duplicadas en el manifiesto | `manifest_invalid`: los analizadores de distintos lenguajes las resuelven de forma diferente. |
 | `bundle_format` desconocido | `unsupported_format`; no se intenta interpretar nada más. |
+| Marca `hard_limit` con geometría `point` o `polyline` | `manifest_invalid`: el manifiesto no valida contra el esquema. |
+| Marca con `uncertainty_margin_m` = 0 | Válida; el aviso solo se activa sobre la geometría. |
+| Punto de medida dentro de una esfera | `distance_to_landmark` vale 0 y los dos puntos coinciden. |
 | `manifest.sig` con longitud distinta de 64 | `signature_invalid`. |
 | Mismo `case_id` y `case_version` con otro `manifest_sha256` | Son paquetes distintos; manda el *hash*. El plano de control no debe reutilizar una versión. |
 
@@ -208,6 +243,11 @@ Grupo B (contenido de los blobs):
 5. **`kind` de marca** (`advisory` \| `hard_limit`) y campos `origin`, `demo_value`,
    `uncertainty_margin_m`, que el brief no detalla.
 6. El manifiesto **no** lleva la aprobación clínica ni la retirada (se firman antes).
+7. **Distancia a una marca** (esfera sólida, polilínea por segmentos), punto final de
+   `distance_to_landmark` y condición del aviso de margen (sección 4).
+8. **Una marca `hard_limit` es una esfera**, y la violación se evalúa con los centroides en
+   reposo de los tetraedros eliminados (sección 4). Por validar con usuarios clínicos; un volumen
+   de otra forma exigiría un tipo de geometría nuevo y, con él, `bundle_format` 2.
 
 ## Límites / no implementado
 

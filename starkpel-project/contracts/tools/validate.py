@@ -10,11 +10,13 @@ Checks performed (exit code 1 if any of them fails):
                least two valid and two invalid examples; every invalid example is listed in README.md.
   3. vectors   every file in vectors/ is recomputed with the reference implementations in this
                file, which are written independently from tools/gen_vectors.py (bitwise CRC,
-               byte-by-byte COBS, streaming frame receiver, forward kinematics of the hand model).
-  4. signatures the Ed25519 test signatures verify with the public test key and the must-fail
-               cases fail.
-  5. hash chain the session-log vector chain is recomputed; the truncated and tampered variants
-               give the expected verdicts.
+               byte-by-byte COBS, streaming frame receiver, forward kinematics of the hand model,
+               Edwards-curve arithmetic for the small-order public keys).
+  4. signatures the Ed25519 test signatures verify with the public test key, the must-fail
+               cases fail, and the strict base64url decoder rejects the non-canonical forms.
+  5. hash chain the session-log verifier of specs/session-log.md section 7 is run on the vector
+               log, on its truncated and tampered variants and on every file of 'cases'; the
+               whole result (verdict, reason, line, counts) must match, field by field.
   6. generators tools/gen_vectors.py --check and tools/gen_examples.py --check report no difference.
 
 Usage:  validate.py [--skip-generators] [-v]
@@ -49,6 +51,7 @@ class Report:
         self.verbose = verbose
         self.sections: list[tuple[str, int, int]] = []
         self.failures: list[str] = []
+        self.notes: list[str] = []
         self._name = ""
         self._ok = 0
         self._bad = 0
@@ -278,41 +281,107 @@ def ws_binary_classify(frame: bytes, particle_count: int | None) -> tuple[str, s
     return "accept", None
 
 
+LOG_GENESIS = "0" * 64
+LOG_MAX_LINE = 1_048_576
+MAX_SAFE_INTEGER = (1 << 53) - 1
+
+
+class _DuplicateKey(ValueError):
+    pass
+
+
+def _no_duplicates(pairs: list) -> dict:
+    out: dict = {}
+    for key, value in pairs:
+        if key in out:
+            raise _DuplicateKey(key)
+        out[key] = value
+    return out
+
+
+def _no_constant(name: str):
+    raise ValueError(f"{name} is not JSON")
+
+
+def strict_json_loads(raw: bytes):
+    """Strict JSON as required by the contracts: UTF-8 without BOM, no duplicate keys at any level, no NaN/Infinity.
+    Raises ValueError (UnicodeDecodeError and json.JSONDecodeError are subclasses of it)."""
+    text = raw.decode("utf-8")  # a leading BOM survives the decoding and is then rejected by json.loads(str)
+    return json.loads(text, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+
+
+def _is_plain_integer(value) -> bool:
+    # json.loads yields int only for integer literals without fraction or exponent; bool is a subclass of int.
+    return type(value) is int
+
+
 def verify_log(data: bytes) -> dict:
-    """Session-log verification of specs/session-log.md section 7."""
+    """Session-log verification of specs/session-log.md section 7. Checks run line by line in file order and, within a
+    line, in the order of the specification; the first failing check decides the verdict and stops the verification."""
+    result = {"verdict": None, "records": 0, "last_record_sha256": None, "truncated_tail_bytes": 0,
+              "first_broken_seq": None, "line": None, "reason": None, "hashes": [], "kinds": [], "parsed": []}
+
+    def invalid(reason: str, line: int | None) -> dict:
+        result.update(verdict="invalid", reason=reason, line=line)
+        return result
+
+    if len(data) == 0:
+        return invalid("empty_file", None)
     parts = data.split(b"\n")
-    tail = parts.pop()  # bytes after the last line feed (empty when the file ends with LF)
-    hashes: list[str] = []
-    kinds: list[str] = []
-    prev = "0" * 64
-    broken_at = None
-    invalid = None
-    last_t = -1
+    tail = parts.pop()  # bytes after the last line feed (empty when the file ends with LF): never part of the chain
+    result["truncated_tail_bytes"] = len(tail)
+    if not parts:
+        return invalid("no_complete_record", None)
+    prev = LOG_GENESIS
+    last_t = 0
+    ended = False
     for n, line in enumerate(parts):
+        if ended:
+            return invalid("record_after_session_end", n)
+        if len(line) > LOG_MAX_LINE:
+            return invalid("line_too_long", n)
         try:
-            record = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            invalid = f"line {n} is not JSON"
-            break
-        if record.get("seq") != n:
-            invalid = f"line {n} has seq {record.get('seq')}"
-            break
-        if record.get("t_ns", -1) < last_t:
-            invalid = f"line {n}: t_ns decreases"
-            break
-        last_t = record["t_ns"]
-        if record.get("prev") != prev and broken_at is None:
-            broken_at = n
+            record = strict_json_loads(line)
+        except ValueError:
+            return invalid("not_json", n)
+        if not isinstance(record, dict):
+            return invalid("not_json", n)
+        if not _is_plain_integer(record.get("seq")) or record["seq"] != n:
+            return invalid("seq", n)
+        t_ns = record.get("t_ns")
+        if not _is_plain_integer(t_ns) or not 0 <= t_ns <= MAX_SAFE_INTEGER or t_ns < last_t:
+            return invalid("t_ns", n)
+        if n == 0 and record.get("kind") != "session_start":
+            return invalid("first_not_session_start", n)
+        if record.get("prev") != prev:
+            result.update(verdict="broken", first_broken_seq=n)
+            return result
+        last_t = t_ns
         prev = hashlib.sha256(line).hexdigest()
-        hashes.append(prev)
-        kinds.append(record.get("kind"))
-    complete = bool(kinds) and kinds[-1] == "session_end" and not tail
-    return {"records": len(hashes), "hashes": hashes, "kinds": kinds, "tail_bytes": len(tail),
-            "broken_at": broken_at, "invalid": invalid, "complete": complete}
+        result["hashes"].append(prev)
+        result["kinds"].append(record.get("kind"))
+        result["parsed"].append(record)
+        result["records"] = n + 1
+        result["last_record_sha256"] = prev
+        ended = record.get("kind") == "session_end"
+    result["verdict"] = "complete" if ended and not tail else "incomplete"
+    return result
+
+
+_B64URL_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
 
 def b64url_decode(text: str) -> bytes:
-    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    """Strict decoder (specs/signed-documents.md, section 3): base64url alphabet only, no padding, canonical form.
+    The permissive decoders of the standard library accept '=', '+', '/', stray characters and non-zero spare bits."""
+    if not isinstance(text, str) or any(ch not in _B64URL_ALPHABET for ch in text):
+        raise ValueError("not base64url: character outside A-Z a-z 0-9 - _")
+    if len(text) % 4 == 1:
+        raise ValueError("not base64url: impossible length")
+    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != text:
+        raise ValueError("not canonical base64url: spare bits are not zero")
+    return raw
 
 
 def ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
@@ -415,6 +484,28 @@ def keyword_of(error) -> str:
     return error.validator if error.validator is not None else "false"
 
 
+def _closest_on_segment(p, a, b):
+    ab = [y - x for x, y in zip(a, b)]
+    denom = sum(c * c for c in ab)
+    t = 0.0 if denom == 0.0 else max(0.0, min(1.0, sum((x - y) * c for x, y, c in zip(p, a, ab)) / denom))
+    return [x + t * c for x, c in zip(a, ab)]
+
+
+def closest_point_on_landmark(p, geometry) -> list:
+    """Closest point of a landmark geometry to p (specs/case-bundle.md, section 4). A sphere is solid: a point inside
+    it is its own closest point."""
+    if geometry["type"] == "point":
+        return list(geometry["position"])
+    if geometry["type"] == "sphere":
+        d = math.dist(p, geometry["center"])
+        if d <= geometry["radius_m"]:
+            return list(p)
+        return [c + (x - c) * geometry["radius_m"] / d for x, c in zip(p, geometry["center"])]
+    points = geometry["points"]
+    segments = list(zip(points, points[1:])) + ([(points[-1], points[0])] if geometry["closed"] else [])
+    return min((_closest_on_segment(p, a, b) for a, b in segments), key=lambda q: math.dist(p, q))
+
+
 def check_examples(rep: Report, docs: dict, registry: Registry) -> None:
     rep.start("examples")
     seen_valid = {name: 0 for name in docs}
@@ -491,6 +582,23 @@ def check_examples(rep: Report, docs: dict, registry: Registry) -> None:
         for name, blob in blobs.items():
             rep.check(blob["path"] == f"blobs/{name}.bin", f"{path.name}: blob {name} path")
             rep.check(blob["byte_length"] == 4 * math.prod(blob["shape"]), f"{path.name}: blob {name} byte_length == 4 * prod(shape)")
+    # Measurements: the value is the length of the segment between the two points, and a distance_to_landmark ends
+    # at the closest point of the landmark geometry (specs/case-bundle.md, section 4).
+    landmarks = {}
+    phantom = EXAMPLES / "valid" / "case-manifest" / "synthetic-phantom.json"
+    if phantom.is_file():
+        landmarks = {lm["id"]: lm for lm in json.loads(phantom.read_text(encoding="utf-8"))["landmarks"]}
+    for path in sorted((EXAMPLES / "valid" / "common").glob("measurement.*.json")):
+        m = json.loads(path.read_text(encoding="utf-8"))
+        if m["kind"] == "volume":
+            continue
+        start, end = m["points"]
+        rep.check(abs(m["value"] - 1000.0 * math.dist(start, end)) <= 1e-3, f"{path.name}: value (mm) is the distance between its two points")
+        if m["kind"] == "distance_to_landmark":
+            lm = landmarks.get(m["landmark_id"])
+            if rep.check(lm is not None, f"{path.name}: landmark {m['landmark_id']} exists in the synthetic-phantom example"):
+                closest = closest_point_on_landmark(start, lm["geometry"])
+                rep.check(math.dist(end, closest) <= 2e-6, f"{path.name}: ends at the closest point of the landmark geometry")
     for path in sorted((EXAMPLES / "valid" / "view-set-description").glob("*.json")):
         vs = json.loads(path.read_text(encoding="utf-8"))
         n = vs["params"]["view_count"]
@@ -610,6 +718,16 @@ def check_pedal_vectors(rep: Report) -> None:
         got = pedal_receive_stream(bytes.fromhex(v["bytes_hex"]), v["receiver"])
         normal = [{"result": "frame", "name": by_raw.get(x)} if k == "frame" else {"result": "reject", "reason": x} for k, x in got]
         rep.check(normal == v["expected"], f"pedal stream {v['name']}")
+    stream_by_name = {v["name"]: v for v in doc["streams"]}
+    pending = stream_by_name.get("overflow_without_delimiter")
+    rep.check(pending is not None and pending["expected"] == [] and len(bytes.fromhex(pending["bytes_hex"])) > PEDAL_RX_LIMIT
+              and 0 not in bytes.fromhex(pending["bytes_hex"]), "an overflow without delimiter reports nothing (it is counted at the delimiter)")
+    once = stream_by_name.get("long_overflow_counts_once")
+    rep.check(once is not None and [e for e in once["expected"] if e["result"] == "reject"] == [{"result": "reject", "reason": "overflow"}],
+              "a long run without delimiter is one overflow")
+    seq_names = {v["name"] for v in doc["seq_tracking"]}
+    rep.check({"anomaly_then_consecutive", "repeated_then_next", "loss_after_anomaly"} <= seq_names,
+              "seq tracking covers the frame that follows an anomaly")
     for v in doc["seq_tracking"]:
         lost = anomalies = 0
         last = None
@@ -753,16 +871,28 @@ def check_state_hash_vectors(rep: Report) -> dict:
     return doc
 
 
+LOG_RESULT_KEYS = ("verdict", "records", "last_record_sha256", "truncated_tail_bytes", "first_broken_seq", "line", "reason")
+
+
+def log_result(data: bytes, validator: Draft202012Validator) -> dict:
+    """verify_log plus schema_errors, in the shape of 'expected' in vectors/session-log-chain.expected.json."""
+    result = verify_log(data)
+    out = {key: result[key] for key in LOG_RESULT_KEYS}
+    out["schema_errors"] = [n for n, record in enumerate(result["parsed"]) if next(validator.iter_errors(record), None) is not None]
+    return out
+
+
 def check_session_log_vectors(rep: Report, docs: dict, registry: Registry) -> None:
     rep.start("vectors/session-log-chain")
     expected = load_vector("session-log-chain.expected.json")
     data = (VECTORS / "session-log-chain.jsonl").read_bytes()
+    validator = Draft202012Validator(docs["session-log-record"], registry=registry)
     result = verify_log(data)
-    rep.check(result["invalid"] is None and result["broken_at"] is None and result["complete"] and result["tail_bytes"] == 0, "chain is intact and complete")
+    rep.check(result["verdict"] == "complete" and result["truncated_tail_bytes"] == 0, "chain is intact and complete")
+    rep.check(log_result(data, validator) == expected["expected"], "main file: result object as expected")
     rep.check(result["records"] == 6 == len(expected["records"]), "6 records")
     rep.check(hashlib.sha256(data).hexdigest() == expected["file_sha256"] and len(data) == expected["file_length"], "file hash and length")
     lines = data.split(b"\n")[:-1]
-    validator = Draft202012Validator(docs["session-log-record"], registry=registry)
     for n, exp in enumerate(expected["records"]):
         record = json.loads(lines[n])
         errors = list(validator.iter_errors(record))
@@ -775,13 +905,36 @@ def check_session_log_vectors(rep: Report, docs: dict, registry: Registry) -> No
     sh = [json.loads(l)["data"]["sha256"] for l in lines if json.loads(l)["kind"] == "state_hash"]
     rep.check(bool(sh) and set(sh) <= state_hashes, "state_hash records use a hash from vectors/state-hash.json")
     neg = expected["negative"]
-    truncated = verify_log((VECTORS / neg["truncated"]["file"]).read_bytes())
-    rep.check(truncated["invalid"] is None and truncated["broken_at"] is None and not truncated["complete"]
+    truncated_bytes = (VECTORS / neg["truncated"]["file"]).read_bytes()
+    truncated = verify_log(truncated_bytes)
+    rep.check(truncated["verdict"] == "incomplete"
               and truncated["records"] == neg["truncated"]["expected_complete_records"]
-              and truncated["tail_bytes"] == neg["truncated"]["expected_truncated_tail_bytes"]
+              and truncated["truncated_tail_bytes"] == neg["truncated"]["expected_truncated_tail_bytes"]
               and truncated["hashes"][-1] == neg["truncated"]["expected_last_record_sha256"], "truncated variant: intact, incomplete, 5 complete records")
-    tampered = verify_log((VECTORS / neg["tampered"]["file"]).read_bytes())
-    rep.check(tampered["invalid"] is None and tampered["broken_at"] == neg["tampered"]["expected_first_broken_seq"], "tampered variant: chain broken at the expected record")
+    rep.check(log_result(truncated_bytes, validator) == neg["truncated"]["expected"], "truncated variant: result object as expected")
+    tampered_bytes = (VECTORS / neg["tampered"]["file"]).read_bytes()
+    tampered = verify_log(tampered_bytes)
+    rep.check(tampered["verdict"] == "broken" and tampered["first_broken_seq"] == neg["tampered"]["expected_first_broken_seq"],
+              "tampered variant: chain broken at the expected record")
+    rep.check(log_result(tampered_bytes, validator) == neg["tampered"]["expected"], "tampered variant: result object as expected")
+    verdicts, reasons = set(), set()
+    for case in expected["cases"]:
+        content = bytes.fromhex(case["content_hex"])
+        got = log_result(content, validator)
+        verdicts.add(got["verdict"])
+        reasons.add(got["reason"])
+        rep.check(len(content) == case["content_length"] and got == case["expected"],
+                  f"log case {case['name']}: expected {case['expected']['verdict']}/{case['expected']['reason']}, got {got}")
+    rep.check(verdicts == {"complete", "incomplete", "broken", "invalid"}, "log cases cover the four verdicts")
+    covered = {"empty_file", "no_complete_record", "record_after_session_end", "not_json", "seq", "t_ns", "first_not_session_start"}
+    rep.check(covered <= reasons, "log cases cover every 'invalid' reason except line_too_long")
+    # line_too_long has no stored vector (it would add more than 1 MiB to the repository): built in memory instead.
+    first = lines[0]
+    padded = json.dumps({"seq": 1, "t_ns": json.loads(first)["t_ns"], "kind": "metric", "data": {"pad": "x" * LOG_MAX_LINE},
+                         "prev": hashlib.sha256(first).hexdigest()}, separators=(",", ":")).encode("utf-8")
+    long_result = verify_log(first + b"\n" + padded + b"\n")
+    rep.check(len(padded) > LOG_MAX_LINE and (long_result["verdict"], long_result["reason"], long_result["line"], long_result["records"])
+              == ("invalid", "line_too_long", 1, 1), "a line longer than 1 048 576 bytes makes the log invalid (line_too_long)")
     rep.end()
 
 
@@ -812,12 +965,134 @@ def check_signature_vectors(rep: Report, docs: dict, registry: Registry) -> dict
     rep.check(message.decode("utf-8") == det["message_utf8"] and len(bytes.fromhex(det["signature_hex"])) == 64
               and ed25519_verify(public_key, message, bytes.fromhex(det["signature_hex"])), "detached signature verifies")
     rep.check(not ed25519_verify(public_key, message.rstrip(b"\n"), bytes.fromhex(det["signature_hex"])), "detached signature fails without the trailing line feed")
+    base64_schema = Draft202012Validator({"$ref": URN + "common#/$defs/base64url"}, registry=registry)
+    for bad_text, why in [("AA==", "padding"), ("AA=", "padding"), ("ab+/", "standard alphabet"), ("AB", "non-zero spare bits"),
+                          ("AAB", "non-zero spare bits"), ("A", "impossible length"), ("AAAAA", "impossible length"),
+                          ("AA AA", "white space"), ("AAAA\n", "trailing line feed"), ("", "empty")]:
+        try:
+            b64url_decode(bad_text)
+            decoded = True
+        except ValueError:
+            decoded = False
+        schema_ok = next(base64_schema.iter_errors(bad_text), None) is None
+        if bad_text == "":
+            rep.check(decoded and not schema_ok, "base64url: the empty string decodes to zero bytes but the schema requires at least 2 characters")
+        else:
+            rep.check(not decoded and not schema_ok, f"base64url: {bad_text!r} ({why}) is rejected by the strict decoder and by the schema")
+    for good_text in ("AA", "AAA", "AAAA", "-_-_", "AQ", "AAE"):
+        rep.check(b64url_decode(good_text) is not None and next(base64_schema.iter_errors(good_text), None) is None,
+                  f"base64url: {good_text!r} is accepted by the strict decoder and by the schema")
     for bad in doc["must_fail"]:
         env = bad["envelope"]
         rep.check(not ed25519_verify(bytes.fromhex(bad["public_key_hex"]), b64url_decode(env["payload"]), b64url_decode(env["sig"])),
                   f"must fail: {bad['name']}")
     rep.end()
     return doc
+
+
+# Edwards25519 in extended homogeneous coordinates (X : Y : Z : T), written independently of tools/gen_vectors.py
+# (which uses affine coordinates): only what is needed to tell whether a public key has small order.
+_ED_P = (1 << 255) - 19
+_ED_D = (-121665 * pow(121666, _ED_P - 2, _ED_P)) % _ED_P
+_ED_SQRT_M1 = pow(2, (_ED_P - 1) // 4, _ED_P)
+
+
+def ed25519_decode_point(encoded: bytes, strict: bool):
+    """Decode a 32-byte Ed25519 point. Returns (X, Y, Z, T) or None. With strict=False the non-canonical encodings
+    (y >= p, or x = 0 with the sign bit set) are decoded too, so that their order can be examined."""
+    if len(encoded) != 32:
+        return None
+    value = int.from_bytes(encoded, "little")
+    sign, y = value >> 255, value & ((1 << 255) - 1)
+    if y >= _ED_P:
+        if strict:
+            return None
+        y -= _ED_P
+    u, v = (y * y - 1) % _ED_P, (_ED_D * y * y + 1) % _ED_P
+    x = u * pow(v, 3, _ED_P) * pow(u * pow(v, 7, _ED_P), (_ED_P - 5) // 8, _ED_P) % _ED_P   # RFC 8032, section 5.1.3
+    if (v * x * x - u) % _ED_P:
+        x = x * _ED_SQRT_M1 % _ED_P
+    if (v * x * x - u) % _ED_P:
+        return None
+    if x == 0 and sign:
+        if strict:
+            return None
+    elif x & 1 != sign:
+        x = _ED_P - x
+    return x, y, 1, x * y % _ED_P
+
+
+def _ed25519_double(point):
+    x, y, z, _t = point                      # dbl-2008-hwcd with a = -1
+    a, b, c = x * x % _ED_P, y * y % _ED_P, 2 * z * z % _ED_P
+    h = (a + b) % _ED_P
+    e = (h - (x + y) * (x + y)) % _ED_P
+    g = (a - b) % _ED_P
+    f = (c + g) % _ED_P
+    return e * f % _ED_P, g * h % _ED_P, f * g % _ED_P, e * h % _ED_P
+
+
+def _ed25519_is_identity(point) -> bool:
+    x, y, z, _t = point
+    return x % _ED_P == 0 and (y - z) % _ED_P == 0
+
+
+def ed25519_small_order(encoded: bytes) -> int | None:
+    """Order (1, 2, 4 or 8) of a small-order point, or None when the point does not decode or has a larger order."""
+    point = ed25519_decode_point(encoded, strict=False)
+    if point is None:
+        return None
+    order = 1
+    for _ in range(4):
+        if _ed25519_is_identity(point):
+            return order
+        point = _ed25519_double(point)
+        order *= 2
+    return None
+
+
+def check_small_order_keys(rep: Report, signature_doc: dict) -> None:
+    rep.start("vectors/ed25519-small-order-keys")
+    doc = load_vector("ed25519-small-order-keys.json")
+    keys = doc["must_reject"]
+    rep.check(len(keys) == 14 and len({k["public_key_hex"] for k in keys}) == 14 and len({k["name"] for k in keys}) == 14,
+              "14 distinct encodings with distinct names")
+    points = set()
+    for key in keys:
+        raw = bytes.fromhex(key["public_key_hex"])
+        order = ed25519_small_order(raw)
+        rep.check(order == key["order"], f"{key['name']}: [8]P is the identity and the order is {key['order']} (computed {order})")
+        rep.check((ed25519_decode_point(raw, strict=True) is not None) == key["canonical_encoding"],
+                  f"{key['name']}: canonical_encoding flag matches a strict decoder")
+        decoded = ed25519_decode_point(raw, strict=False)
+        if decoded is not None:
+            points.add((decoded[0], decoded[1]))
+    rep.check(len(points) == 8, f"the encodings cover the 8 points of small order (found {len(points)})")
+    rep.check(sorted(k["order"] for k in keys if k["canonical_encoding"]) == [1, 2, 4, 4, 8, 8, 8, 8],
+              "canonical encodings: one point of order 1, one of order 2, two of order 4, four of order 8")
+    for key in doc["must_reject_not_on_curve"]:
+        raw = bytes.fromhex(key["public_key_hex"])
+        rep.check(len(raw) == 32 and ed25519_decode_point(raw, strict=False) is None, f"{key['name']}: does not decode to a curve point")
+    for key in doc["must_accept"]:
+        raw = bytes.fromhex(key["public_key_hex"])
+        rep.check(ed25519_decode_point(raw, strict=True) is not None and ed25519_small_order(raw) is None,
+                  f"{key['name']}: decodes and does not have small order")
+    test_key = bytes.fromhex(signature_doc["public_key_hex"]) if signature_doc.get("public_key_hex") else b""
+    rep.check(ed25519_decode_point(test_key, strict=True) is not None and ed25519_small_order(test_key) is None,
+              "the public test key of signed-envelope.json decodes and does not have small order")
+    lenient = doc["lenient_signature"]
+    signature = bytes.fromhex(lenient["signature_hex"])
+    rep.check(ed25519_small_order(bytes.fromhex(lenient["public_key_hex"])) == 1 and len(signature) == 64
+              and ed25519_small_order(signature[:32]) == 1 and signature[32:] == bytes(32) and len(lenient["messages_hex"]) >= 2,
+              "lenient_signature: identity key, R = identity, S = 0")
+    # Not a check (it depends on the library): what the installed verifier does when the key is NOT rejected first.
+    try:
+        accepted = [ed25519_verify(bytes.fromhex(lenient["public_key_hex"]), bytes.fromhex(m), signature) for m in lenient["messages_hex"]]
+        rep.notes.append(f"lenient_signature with the installed 'cryptography' library, key not rejected first: "
+                         f"accepted for {sum(accepted)} of {len(accepted)} messages (informative; the contract rejects the key at load)")
+    except Exception as exc:  # the library may refuse to load the key at all
+        rep.notes.append(f"lenient_signature: the installed 'cryptography' library refused the key ({type(exc).__name__}) (informative)")
+    rep.end()
 
 
 def check_embedded_envelopes(rep: Report, signature_doc: dict) -> None:
@@ -872,6 +1147,7 @@ def main() -> int:
     check_state_hash_vectors(rep)
     check_session_log_vectors(rep, docs, registry)
     signature_doc = check_signature_vectors(rep, docs, registry)
+    check_small_order_keys(rep, signature_doc)
     check_embedded_envelopes(rep, signature_doc)
     if not args.skip_generators:
         check_generators(rep)
@@ -884,6 +1160,8 @@ def main() -> int:
         total_bad += bad
     print(f"{'TOTAL':<34}{total_ok:>8}{total_bad:>8}")
     print(f"CRC-16/CCITT-FALSE check value for ASCII '123456789': 0x{crc16_bitwise(b'123456789'):04X}")
+    for note in rep.notes:
+        print("NOTE:", note)
     print("RESULT:", "OK" if total_bad == 0 else f"FAILED ({total_bad} check(s))")
     return 0 if total_bad == 0 else 1
 

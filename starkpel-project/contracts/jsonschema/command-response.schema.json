@@ -39,7 +39,7 @@
         "code": {
           "type": "string",
           "description": "Machine-readable code; 'ok' when there is nothing to report. The codes defined in v1 are listed in specs/mqtt-topics.md; new codes may be added without a version change, so a receiver must accept any value that matches the pattern.",
-          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          "pattern": "^[a-z][a-z0-9_]{0,63}(?!\\n)$"
         },
         "message": {
           "type": "string",

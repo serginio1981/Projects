@@ -30,5 +30,9 @@
   "blob-dtype-f64.json": {
     "pointer": "/blobs/sim_nodes/dtype",
     "keyword": "enum"
+  },
+  "hard-limit-landmark-not-a-sphere.json": {
+    "pointer": "/landmarks/2/geometry/type",
+    "keyword": "const"
   }
 }

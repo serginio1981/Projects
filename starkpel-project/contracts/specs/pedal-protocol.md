@@ -98,6 +98,15 @@ Errores de decodificación (`decode_errors` en `vectors/cobs.json`): entrada vac
 `0x00` dentro de la trama (`zero_in_data`), bloque que anuncia más bytes de los que quedan
 (`truncated_block`).
 
+Si una entrada tiene más de un defecto, el identificador es el del **primer defecto en orden de
+bytes**: el decodificador recorre los bloques de izquierda a derecha y, dentro de un bloque,
+examina los bytes disponibles antes de comprobar si faltan. Por eso `05 11 00` y `FF 11 22 00 33`
+dan `zero_in_data` y no `truncated_block` (vectores `zero_inside_truncated_block` y
+`zero_inside_truncated_full_block`). En el enlace serie este caso no puede darse (el delimitador
+`0x00` ya partió la trama) y ambos identificadores acaban en el mismo rechazo `cobs_error`; la
+regla existe para que dos decodificadores COBS independientes den el mismo resultado con los
+vectores.
+
 ### 3.3 Delimitación
 
 - El emisor envía `COBS(trama cruda)` seguido de un `0x00`.
@@ -108,8 +117,15 @@ Errores de decodificación (`decode_errors` en `vectors/cobs.json`): entrada vac
   receptor descarta lo acumulado, sigue descartando hasta el siguiente delimitador y cuenta **un**
   rechazo `overflow`. El límite es deliberadamente mayor que cualquier trama válida para que una
   trama demasiado larga pero íntegra se clasifique por su contenido.
+- El rechazo `overflow` se **informa y se cuenta cuando llega el delimitador** que cierra el
+  tramo demasiado largo, no al recibir el byte 33: es un rechazo por tramo, sea cual sea su
+  longitud (33 bytes o 300). Exactamente 32 bytes entre delimitadores **no** es `overflow`: ese
+  tramo se clasifica por su contenido.
 - Los bytes posteriores al último delimitador recibido son una trama inacabada: no se informa
-  nada hasta que llegue su delimitador.
+  nada hasta que llegue su delimitador. Esto vale también para un tramo que ya superó los 32
+  bytes: si el flujo termina sin delimitador, no se informa ni se cuenta ningún rechazo
+  (vectores `overflow_without_delimiter`, `overflow_exactly_33_bytes_then_delimiter` y
+  `long_overflow_counts_once` en `streams`).
 
 ## 4. Cargas útiles
 
@@ -229,10 +245,17 @@ aceptadas y rechazos (resincronización tras empezar a mitad de trama, ruido, co
 | 2 ≤ `delta` ≤ 32767 | `frames_lost` += `delta` − 1. |
 | `delta` = 0 o `delta` ≥ 32768 | `seq_anomalies` += 1 (repetición o salto hacia atrás). |
 
-En todos los casos la trama **se procesa**: `seq` solo alimenta contadores. Casos de prueba en
-`seq_tracking` de `vectors/pedal-frames.json` (desborde sin pérdida, pérdida a través del
-desborde, repetición, salto atrás, reinicio anunciado por `HELLO`, el mayor salto adelante y el
-menor salto atrás).
+En todos los casos la trama **se procesa**: `seq` solo alimenta contadores.
+
+`último_seq` pasa a valer el `seq` de **cada trama aceptada**, también cuando esa trama se contó
+como anomalía. Tras un salto atrás, el seguimiento continúa desde el nuevo valor: la secuencia
+100, 50, 51, 52 cuenta una anomalía y ninguna pérdida; 100, 50, 53 cuenta una anomalía y dos
+tramas perdidas. Las tramas rechazadas (sección 5) no tocan el seguimiento.
+
+Casos de prueba en `seq_tracking` de `vectors/pedal-frames.json` (desborde sin pérdida, pérdida a
+través del desborde, repetición, salto atrás, reinicio anunciado por `HELLO`, el mayor salto
+adelante, el menor salto atrás, y continuación tras una anomalía: `anomaly_then_consecutive`,
+`repeated_then_next`, `loss_after_anomaly`).
 
 El nodo no está obligado a seguir el `seq` del borde.
 
@@ -367,7 +390,10 @@ WebSocket o guion de entrada).
 | `uptime_ms` pasa de `0xFFFFFFFF` a 0 | Normal; el tiempo transcurrido se calcula módulo 2^32. |
 | Trama truncada (se pierde la cola y el delimitador de la siguiente la cierra) | Rechazo `cobs_error`, `too_short` o `crc_mismatch` según los bytes; la siguiente trama completa se acepta. |
 | El receptor empieza a escuchar a mitad de trama | El fragmento se rechaza; se resincroniza en el siguiente delimitador. |
-| Ruido sin delimitador | Un único rechazo `overflow` al superar 32 bytes; se resincroniza en el siguiente delimitador. |
+| Ruido sin delimitador | Mientras no llegue un delimitador no se informa nada. Al llegar, un único rechazo `overflow` si el tramo superó 32 bytes (sea cual sea su longitud); se resincroniza ahí. |
+| Exactamente 32 bytes entre delimitadores | No es `overflow`; se clasifica por su contenido (vector `garbage_32_bytes`: `crc_mismatch`). |
+| Trama COBS con un `0x00` y además un bloque incompleto | Solo fuera del enlace serie (el delimitador parte la trama): `zero_in_data`, el primer defecto en orden de bytes. |
+| Trama aceptada tras una anomalía de `seq` | El seguimiento continúa desde el `seq` de la trama que causó la anomalía. |
 | Un byte del CRC vale `0x00` | Caso normal: COBS lo elimina del cable (vectores `status_crc_low_byte_zero` y `status_crc_high_byte_zero`). |
 | CRC en orden *big-endian* o calculado con valor inicial 0 | `crc_mismatch` (vectores `status_crc_stored_big_endian`, `status_crc_computed_with_zero_init`). |
 | Versión desconocida con CRC válido | `unknown_version`; el contenido no se interpreta. |
@@ -406,6 +432,12 @@ segura y se registran aquí para que firmware y borde coincidan:
    cancelación por parada o pérdida, y origen `pedal` de las órdenes generadas.
 10. **Parámetros de UART**: el contrato no los fija. Supuesto para el puerto de referencia:
     115200 baudios, 8N1, sin control de flujo (por validar con el hardware elegido).
+11. **El rechazo `overflow` se cuenta al llegar el delimitador** que cierra el tramo, una vez por
+    tramo; un tramo sin delimitador no produce ningún rechazo (sección 3.3). Un receptor que
+    contara al recibir el byte 33 daría otro resultado con un flujo que termina sin delimitador.
+12. **Precedencia de errores COBS**: primer defecto en orden de bytes (sección 3.2).
+13. **`último_seq` se actualiza con toda trama aceptada**, incluida la que causó una anomalía
+    (sección 6).
 
 ## Límites / no implementado
 

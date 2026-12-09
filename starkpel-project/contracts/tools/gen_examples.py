@@ -134,8 +134,13 @@ MEAS_WALL = {"id": 1, "kind": "wall_thickness", "label": "Basal septum", "defini
              "topology_version": 0, "tick": 1500, "stale": False}
 MEAS_VOLUME = {"id": 2, "kind": "volume", "label": "Resected volume", "definition_id": "resected_volume", "landmark_id": None, "points": [],
                "value": 2150.0, "unit": "mm3", "mode": "rehearsal", "phase": 0.0, "topology_version": 3, "tick": 2040, "stale": False}
+# distance_to_landmark ends at the closest point of the landmark geometry (specs/case-bundle.md, section 4): for the
+# sphere 'conduction_zone' that is the point of its surface on the segment towards the centre, not the centre.
+CZ_CENTER, CZ_RADIUS = [0.024, 0.001, -0.026], 0.004
+ML_FROM = [0.02, 0.005, -0.02]
+ML_TO = [round(a + (c - a) * (1 - CZ_RADIUS / math.dist(ML_FROM, CZ_CENTER)), 6) for a, c in zip(ML_FROM, CZ_CENTER)]
 MEAS_LANDMARK = {"id": 3, "kind": "distance_to_landmark", "label": None, "definition_id": None, "landmark_id": "conduction_zone",
-                 "points": [[0.02, 0.005, -0.02], [0.024, 0.001, -0.026]], "value": 8.246, "unit": "mm", "mode": "rehearsal", "phase": 0.0,
+                 "points": [ML_FROM, ML_TO], "value": round(1000 * math.dist(ML_FROM, ML_TO), 3), "unit": "mm", "mode": "rehearsal", "phase": 0.0,
                  "topology_version": 3, "tick": 2100, "stale": True}
 ANNOT_MARKER = {"id": 1, "kind": "marker", "label": "planned_entry", "text": None, "position": [0.015, 0.004, -0.02], "points": [],
                 "mode": "function", "phase": 3.25, "topology_version": 0, "tick": 900, "visible": True}
@@ -182,6 +187,8 @@ invalid("common", "measurement.length_in_mm3", edit(MEAS_WALL, "/unit", "mm3"), 
 invalid("common", "risk_event.perforation_with_landmark", edit(RISK, "/landmark_id", "conduction_zone"), "/landmark_id", "type", "`landmark_id` debe ser `null` en una perforación.")
 invalid("common", "plan.skipped_with_values", edit(PLAN_SKIPPED, "/depth_mm", 10.0), "/depth_mm", "type", "Un formulario omitido (`skipped` = true) no lleva valores.")
 invalid("common", "session_user.device_role", {"user_id": "user-0003", "role": "device"}, "/role", "enum", "El rol `device` no es una persona: no puede autorizarse para una sesión.")
+invalid("common", "sha256_hex.trailing_newline", sha("trailing newline") + "\n", "", "pattern", "64 dígitos hexadecimales seguidos de un salto de línea: los patrones del contrato no admiten nada después del último carácter.")
+invalid("common", "base64url.trailing_newline", "AAAA\n", "", "pattern", "Base64url seguido de un salto de línea; el decodificador estricto y el patrón lo rechazan.")
 
 # --------------------------------------------------------------------------------------
 # hand-frame
@@ -384,6 +391,13 @@ invalid("ws-server-message", "event-with-unknown-kind", s_event(5, {"kind": "too
 invalid("ws-server-message", "rejected-command-without-reason", edit(SERVER["event-command-result-rejected"], "/data/reason", None), "/data/reason", "type", "Una orden rechazada lleva `reason`.")
 invalid("ws-server-message", "negative-seq", edit(SERVER["pong"], "/seq", -1), "/seq", "minimum", "`seq` no es negativo.")
 invalid("ws-server-message", "risk-raised-with-acknowledger", edit(SERVER["event-risk-raised"], "/data/acknowledged_by", OPERATOR), "/data/acknowledged_by", "type", "Un riesgo recién emitido aún no tiene quien lo reconozca.")
+SCENE_PAUSED_BAD = edit(edit(SCENE_STOPPED, "/data/supervisor/state", "paused"), "/data/supervisor/reasons", ["latency_budget_exceeded"])
+invalid("ws-server-message", "paused-without-pausing-condition", SCENE_PAUSED_BAD, "/data/supervisor/reasons", "contains", "En `paused`, `reasons` contiene al menos una de `tracking_lost`, `user_request` u `operator_handover`.")
+invalid("ws-server-message", "ready-with-no-case-loaded", edit(SCENE_IDLE, "/data/supervisor/reasons", ["no_case_loaded"]), "/data/supervisor/reasons", "not", "`ready` significa caso y permiso presentes: `reasons` no puede contener `no_case_loaded` ni `no_session_permit`.")
+invalid("ws-server-message", "idle-without-missing-case-or-permit", edit(SCENE_IDLE, "/data/supervisor/state", "idle"), "/data/supervisor/reasons", "contains", "En `idle`, `reasons` contiene `no_case_loaded` o `no_session_permit`.")
+invalid("ws-server-message", "scene-state-two-right-hands", edit(SCENE, "/data/hands/0/handedness", "right"), "/data/hands", "maxContains", "Como máximo una mano por lateralidad también en `scene_state.hands`.")
+invalid("ws-server-message", "hello-sim-region-without-rest-phase", edit(edit(S_HELLO, "/data/case/has_sim_region", True), "/data/case/rest_phase_index", None), "/data/case/rest_phase_index", "type", "Con `has_sim_region` = true, `rest_phase_index` es un entero.")
+invalid("ws-server-message", "hello-rest-phase-without-sim-region", edit(edit(S_HELLO, "/data/case/has_sim_region", False), "/data/case/rest_phase_index", 0), "/data/case/rest_phase_index", "type", "Sin región simulable, `rest_phase_index` es `null`.")
 
 C_HELLO = {"type": "hello", "seq": 0, "t_ns": 1200000000, "data": {"protocol": "starkpel-ws", "protocol_versions": [1],
            "client": {"name": "starkpel-simulator", "version": "0.1.0"}, "role": "controller", "binary": {"particle_positions": True, "surface_topology": True}}}
@@ -472,7 +486,7 @@ MANIFEST = valid("case-manifest", "synthetic-phantom", {
          "geometry": {"type": "polyline", "points": [[0.012, 0.03, 0.0], [0.0, 0.03, 0.012], [-0.012, 0.03, 0.0], [0.0, 0.03, -0.012]], "closed": True},
          "uncertainty_margin_m": 0.0, "origin": "synthetic", "demo_value": True},
         {"id": "conduction_zone", "label": "Conduction tissue risk zone", "role": "risk_structure", "kind": "hard_limit",
-         "geometry": {"type": "sphere", "center": [0.024, 0.001, -0.026], "radius_m": 0.004}, "uncertainty_margin_m": 0.003, "origin": "synthetic", "demo_value": True},
+         "geometry": {"type": "sphere", "center": CZ_CENTER, "radius_m": CZ_RADIUS}, "uncertainty_margin_m": 0.003, "origin": "synthetic", "demo_value": True},
         {"id": "mitral_apparatus", "label": "Mitral apparatus region", "role": "risk_structure", "kind": "advisory",
          "geometry": {"type": "point", "position": [-0.01, -0.005, 0.015]}, "uncertainty_margin_m": 0.008, "origin": "synthetic", "demo_value": True}],
     "procedure_template": TEMPLATE,
@@ -498,6 +512,7 @@ invalid("case-manifest", "blob-path-traversal", edit(MANIFEST, "/blobs/sim_nodes
 invalid("case-manifest", "bundle-format-2", edit(MANIFEST, "/bundle_format", 2), "/bundle_format", "const", "Formato de paquete desconocido.")
 invalid("case-manifest", "material-claims-validated", edit(MANIFEST, "/sim_region/material/validated", True), "/sim_region/material/validated", "const", "Los parámetros de material no están validados.")
 invalid("case-manifest", "blob-dtype-f64", edit(MANIFEST, "/blobs/sim_nodes/dtype", "f64"), "/blobs/sim_nodes/dtype", "enum", "Solo existen los tipos `f32` y `u32`.")
+invalid("case-manifest", "hard-limit-landmark-not-a-sphere", edit(MANIFEST, "/landmarks/2/kind", "hard_limit"), "/landmarks/2/geometry/type", "const", "Una marca `hard_limit` necesita un volumen: su geometría es una esfera, no un punto ni una polilínea.")
 
 # --------------------------------------------------------------------------------------
 # session-log-record
@@ -783,7 +798,10 @@ def readme(schema: str, entries: list) -> bytes:
              "válido y viola **una** restricción concreta. La columna «Ubicación» es el puntero JSON de la instancia donde el",
              "validador informa la violación (vacío = raíz del documento) y «Palabra clave» es la de JSON Schema que la detecta.",
              "`tools/validate.py` comprueba ambas cosas con `expectations.json`. La palabra clave `false` indica un miembro prohibido",
-             "con un subesquema `false`; la biblioteca de referencia informa esa violación en el objeto que contiene el miembro.", ""]
+             "con un subesquema `false`; la biblioteca de referencia informa esa violación en el objeto que contiene el miembro.", "",
+             "«Ubicación» y «Palabra clave» son las que informa `python-jsonschema`. Otro validador puede atribuir el mismo fallo a",
+             "otra palabra clave o a otro puntero (ajv informa `maxContains` y `minContains` como `contains`, y un subesquema `false`",
+             "en el miembro prohibido). Lo vinculante para cualquier implementación es que el documento **se rechaza**.", ""]
     if schema == "common":
         lines += ["En esta carpeta el nombre del archivo indica la definición que se valida: `<definición>.<caso>.json` se valida contra",
                   "`common#/$defs/<definición>`.", ""]

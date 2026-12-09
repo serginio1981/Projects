@@ -49,7 +49,7 @@
     "target": {
       "type": "string",
       "description": "Build target triple the artifacts are for; the device rejects a manifest for another target.",
-      "pattern": "^[a-z0-9_]+(-[a-z0-9_.]+){1,4}$",
+      "pattern": "^[a-z0-9_]+(-[a-z0-9_.]+){1,4}(?!\\n)$",
       "maxLength": 64
     },
     "artifacts": {
@@ -69,12 +69,12 @@
           "name": {
             "type": "string",
             "description": "File name without directories.",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?!\\n)$"
           },
           "url": {
             "type": "string",
             "description": "HTTP(S) URL. Production deployments use https; plain http is accepted so that tests can run against a local server.",
-            "pattern": "^https?://[^\\s]+$",
+            "pattern": "^https?://[!-~]+(?!\\n)$",
             "maxLength": 2048
           },
           "size_bytes": {

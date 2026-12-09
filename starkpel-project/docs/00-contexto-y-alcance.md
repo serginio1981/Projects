@@ -81,8 +81,9 @@ flowchart LR
 - En v0.1 el **simulador web** sustituye a la pantalla y a los sensores, y hace de consola del
   facilitador.
 
-La arquitectura detallada se describe en los documentos de arquitectura de `docs/` y en
-`docs/adr/`, que se redactan por separado.
+La arquitectura detallada está en los documentos [05](05-arquitectura.md) a
+[12](12-supuestos-y-limites.md) y en las decisiones registradas en `docs/adr/` (véase el mapa de
+la sección 9).
 
 ## 4. Alcance
 
@@ -232,3 +233,12 @@ Consecuencias que el lector debe tener presentes:
 | [02-requisitos-no-funcionales.md](02-requisitos-no-funcionales.md) | Requisitos RNF-xx con método de verificación |
 | [03-consideraciones-clinicas.md](03-consideraciones-clinicas.md) | Escenario clínico, reglas RC-xx, métricas, supuestos y referencias |
 | [04-glosario.md](04-glosario.md) | Términos español–inglés |
+| [05-arquitectura.md](05-arquitectura.md) | Vista de conjunto: contexto, contenedores, componentes, flujos de datos y secuencias de los casos de uso clave |
+| [06-modelo-de-dominio.md](06-modelo-de-dominio.md) | Entidades, máquinas de estado e invariantes INV-xx |
+| [07-borde-tiempo-real.md](07-borde-tiempo-real.md) | Lazo de tiempo real, sondas de latencia, supervisor, gestos, simulación de tejido y adaptadores |
+| [08-iot-dispositivo-y-flota.md](08-iot-dispositivo-y-flota.md) | Identidad y alta de la mesa, MQTT, sombra, comandos, operación sin conexión, nodo periférico y modos de falla |
+| [09-nube.md](09-nube.md) | Plano de control, puente MQTT, pipeline de preparación y despliegue de referencia |
+| [10-seguridad-y-privacidad.md](10-seguridad-y-privacidad.md) | Modelo de amenazas, controles, gestión de claves, privacidad, auditoría y retención |
+| [11-trazabilidad.md](11-trazabilidad.md) | Matriz caso de uso → reglas, requisitos, componentes y pruebas planificadas |
+| [12-supuestos-y-limites.md](12-supuestos-y-limites.md) | Lista única de supuestos, límites, cifras provisionales y preguntas abiertas |
+| [adr/](adr/) | Registros de decisiones de arquitectura ADR-001 a ADR-011 |

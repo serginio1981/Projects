@@ -307,8 +307,9 @@ administrador del *tenant* (supuesto de este documento).
   - 3b. *Apagado abrupto mientras se escribe en la cola.* Al arrancar, el último registro
     corrupto se ignora y el resto se conserva.
   - 3c. *El disco se llena de registros de sesión sin subir.* La mesa avisa de almacenamiento
-    bajo. Qué hace cuando ya no cabe una sesión nueva está por definir; en ningún caso borra un
-    registro que no se ha subido.
+    bajo. La propuesta de [08, sección 10](../08-iot-dispositivo-y-flota.md#10-almacenar-y-reenviar)
+    es no iniciar sesiones nuevas por debajo de un mínimo de espacio libre; con qué código se
+    rechaza sigue abierto. En ningún caso borra un registro que no se ha subido.
   - 5a. *Llegan comandos emitidos durante la desconexión.* Los vencidos no se ejecutan (UC-27).
   - 5b. *El plano de control rechaza un registro de sesión subido.* La mesa conserva el archivo
     y lo informa; no lo da por subido (UC-31).

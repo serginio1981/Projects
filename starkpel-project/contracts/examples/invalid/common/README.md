@@ -8,6 +8,10 @@ validador informa la violación (vacío = raíz del documento) y «Palabra clave
 `tools/validate.py` comprueba ambas cosas con `expectations.json`. La palabra clave `false` indica un miembro prohibido
 con un subesquema `false`; la biblioteca de referencia informa esa violación en el objeto que contiene el miembro.
 
+«Ubicación» y «Palabra clave» son las que informa `python-jsonschema`. Otro validador puede atribuir el mismo fallo a
+otra palabra clave o a otro puntero (ajv informa `maxContains` y `minContains` como `contains`, y un subesquema `false`
+en el miembro prohibido). Lo vinculante para cualquier implementación es que el documento **se rechaza**.
+
 En esta carpeta el nombre del archivo indica la definición que se valida: `<definición>.<caso>.json` se valida contra
 `common#/$defs/<definición>`.
 
@@ -24,3 +28,5 @@ Generado por `tools/gen_examples.py`; no editar a mano.
 | `risk_event.perforation_with_landmark.json` | `landmark_id` debe ser `null` en una perforación. | `/landmark_id` | `type` |
 | `plan.skipped_with_values.json` | Un formulario omitido (`skipped` = true) no lleva valores. | `/depth_mm` | `type` |
 | `session_user.device_role.json` | El rol `device` no es una persona: no puede autorizarse para una sesión. | `/role` | `enum` |
+| `sha256_hex.trailing_newline.json` | 64 dígitos hexadecimales seguidos de un salto de línea: los patrones del contrato no admiten nada después del último carácter. | `(raíz)` | `pattern` |
+| `base64url.trailing_newline.json` | Base64url seguido de un salto de línea; el decodificador estricto y el patrón lo rechazan. | `(raíz)` | `pattern` |

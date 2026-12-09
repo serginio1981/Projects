@@ -23,7 +23,7 @@
     "source": {
       "type": "string",
       "description": "Identifier of the producing adapter, for instance 'sim.ws', 'sim.script', 'replay' or 'adapter.<name>'.",
-      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
     },
     "hands": {
       "type": "array",
