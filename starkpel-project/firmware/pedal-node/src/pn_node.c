@@ -181,12 +181,12 @@ static void node_sample_inputs(pn_node_t *node, uint32_t now_ms)
 /* Reception                                                                 */
 /* ------------------------------------------------------------------------ */
 
-static void node_handle_frame(pn_node_t *node, const pn_frame_t *frame)
+static void node_handle_frame(pn_node_t *node, const pn_frame_t *frame, uint32_t now_ms)
 {
     switch (frame->type) {
     case PN_FRAME_HOST_HEARTBEAT:
         sat_inc(&node->stats.rx_frames_ok);
-        node->host_ref_ms = pn_hal_millis();
+        node->host_ref_ms = now_ms;
         node->flags = (uint8_t)(node->flags & (uint8_t)~PN_FLAG_HOST_TIMEOUT);
         node->host_state = frame->payload.host_heartbeat.host_state;
         if (node->host_state > PN_HOST_FAULT) {
@@ -204,7 +204,7 @@ static void node_handle_frame(pn_node_t *node, const pn_frame_t *frame)
     }
 }
 
-void pn_node_rx_byte(pn_node_t *node, uint8_t byte)
+static void node_rx_byte_at(pn_node_t *node, uint8_t byte, uint32_t now_ms)
 {
     pn_frame_t frame;
 
@@ -212,7 +212,7 @@ void pn_node_rx_byte(pn_node_t *node, uint8_t byte)
     case PN_RX_NONE:
         break;
     case PN_RX_FRAME:
-        node_handle_frame(node, &frame);
+        node_handle_frame(node, &frame, now_ms);
         break;
     case PN_RX_ERR_COBS:
         sat_inc(&node->stats.rx_err_cobs);
@@ -232,7 +232,7 @@ void pn_node_rx_byte(pn_node_t *node, uint8_t byte)
     }
 }
 
-static void node_poll_rx(pn_node_t *node)
+static void node_poll_rx(pn_node_t *node, uint32_t now_ms)
 {
     uint8_t chunk[PN_RX_CHUNK_SIZE];
     size_t budget = PN_RX_MAX_BYTES_PER_TICK;
@@ -246,7 +246,7 @@ static void node_poll_rx(pn_node_t *node)
             got = want; /* guard against a port that over-reports */
         }
         for (i = 0u; i < got; i++) {
-            pn_node_rx_byte(node, chunk[i]);
+            node_rx_byte_at(node, chunk[i], now_ms);
         }
         budget -= got;
         if (got < want) {
@@ -279,7 +279,7 @@ static void node_update_link(pn_node_t *node, uint32_t now_ms)
     /* host_timeout is latched: once set, only a valid heartbeat clears it.
      * It is therefore immune to the wrap of the millisecond counter. */
     if (((node->flags & PN_FLAG_HOST_TIMEOUT) == 0u) &&
-        ((uint32_t)(now_ms - node->host_ref_ms) >= PN_HOST_TIMEOUT_MS)) {
+        time_reached(now_ms, node->host_ref_ms + PN_HOST_TIMEOUT_MS)) {
         node->flags = (uint8_t)(node->flags | PN_FLAG_HOST_TIMEOUT);
         node->host_state = (uint8_t)PN_HOST_IDLE; /* the last report is stale */
     }
@@ -369,15 +369,22 @@ void pn_node_init(pn_node_t *node)
     node_tx_flush(node);
 }
 
+void pn_node_rx_byte(pn_node_t *node, uint8_t byte)
+{
+    node_rx_byte_at(node, byte, pn_hal_millis());
+}
+
 void pn_node_tick(pn_node_t *node)
 {
+    /* The clock is read once: every decision of this tick uses the same
+     * instant, even if the millisecond counter advances meanwhile. */
     const uint32_t now_ms = pn_hal_millis();
     uint8_t stages = 0u;
 
     node_sample_inputs(node, now_ms);
     stages = (uint8_t)(stages | PN_NODE_STAGE_INPUTS);
 
-    node_poll_rx(node);
+    node_poll_rx(node, now_ms);
     stages = (uint8_t)(stages | PN_NODE_STAGE_RX);
 
     node_update_link(node, now_ms);
