@@ -1,0 +1,263 @@
+#include "pn_protocol.h"
+
+#include <string.h>
+
+#include "pn_cobs.h"
+#include "pn_crc16.h"
+
+/* Compile-time checks (C99 has no static assertion). */
+typedef char pn_assert_max_raw_is_14[(PN_MAX_RAW_FRAME_SIZE == 14u) ? 1 : -1];
+typedef char pn_assert_encoded_bound[(PN_COBS_ENCODED_MAX(PN_MAX_RAW_FRAME_SIZE) ==
+                                      PN_MAX_ENCODED_FRAME_SIZE)
+                                         ? 1
+                                         : -1];
+typedef char pn_assert_rx_len_fits_u8[(PN_MAX_ENCODED_FRAME_SIZE <= 255u) ? 1 : -1];
+
+static void put_u16_le(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+static void put_u32_le(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static uint16_t get_u16_le(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
+}
+
+static uint32_t get_u32_le(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+bool pn_frame_payload_size(uint8_t frame_type, size_t *size)
+{
+    switch (frame_type) {
+    case PN_FRAME_STATUS:
+        *size = PN_PAYLOAD_SIZE_STATUS;
+        return true;
+    case PN_FRAME_EVENT:
+        *size = PN_PAYLOAD_SIZE_EVENT;
+        return true;
+    case PN_FRAME_HELLO:
+        *size = PN_PAYLOAD_SIZE_HELLO;
+        return true;
+    case PN_FRAME_HOST_HEARTBEAT:
+        *size = PN_PAYLOAD_SIZE_HOST_HEARTBEAT;
+        return true;
+    case PN_FRAME_HELLO_REQ:
+        *size = PN_PAYLOAD_SIZE_HELLO_REQ;
+        return true;
+    default:
+        return false;
+    }
+}
+
+size_t pn_frame_build(const pn_frame_t *frame, uint8_t *raw, size_t raw_cap)
+{
+    size_t payload_size = 0u;
+    size_t total;
+    uint8_t *p;
+
+    if (!pn_frame_payload_size(frame->type, &payload_size)) {
+        return 0u;
+    }
+    total = PN_HEADER_SIZE + payload_size + PN_CRC_SIZE;
+    if (raw_cap < total) {
+        return 0u;
+    }
+
+    raw[0] = (uint8_t)PN_PROTO_VERSION;
+    raw[1] = frame->type;
+    put_u16_le(&raw[2], frame->seq);
+    p = &raw[PN_HEADER_SIZE];
+
+    switch (frame->type) {
+    case PN_FRAME_STATUS:
+        put_u32_le(&p[0], frame->payload.status.uptime_ms);
+        p[4] = frame->payload.status.inputs;
+        p[5] = frame->payload.status.flags;
+        p[6] = frame->payload.status.led_state;
+        p[7] = 0u;
+        break;
+    case PN_FRAME_EVENT:
+        put_u32_le(&p[0], frame->payload.event.uptime_ms);
+        p[4] = frame->payload.event.event_code;
+        p[5] = frame->payload.event.inputs;
+        p[6] = frame->payload.event.flags;
+        p[7] = 0u;
+        break;
+    case PN_FRAME_HELLO:
+        p[0] = frame->payload.hello.fw_major;
+        p[1] = frame->payload.hello.fw_minor;
+        p[2] = frame->payload.hello.fw_patch;
+        p[3] = frame->payload.hello.hw_rev;
+        put_u32_le(&p[4], frame->payload.hello.device_serial);
+        break;
+    case PN_FRAME_HOST_HEARTBEAT:
+        p[0] = frame->payload.host_heartbeat.host_state;
+        p[1] = 0u;
+        break;
+    default: /* PN_FRAME_HELLO_REQ: no payload */
+        break;
+    }
+
+    put_u16_le(&raw[PN_HEADER_SIZE + payload_size],
+               pn_crc16(raw, PN_HEADER_SIZE + payload_size));
+    return total;
+}
+
+pn_parse_result_t pn_frame_parse(const uint8_t *raw, size_t raw_len, pn_frame_t *out)
+{
+    size_t payload_size = 0u;
+    size_t body_len;
+    const uint8_t *p;
+    pn_frame_t f;
+
+    if ((raw_len < PN_MIN_RAW_FRAME_SIZE) || (raw_len > PN_MAX_RAW_FRAME_SIZE)) {
+        return PN_PARSE_ERR_SIZE;
+    }
+    body_len = raw_len - PN_CRC_SIZE;
+    if (pn_crc16(raw, body_len) != get_u16_le(&raw[body_len])) {
+        return PN_PARSE_ERR_CRC;
+    }
+    if (raw[0] != PN_PROTO_VERSION) {
+        return PN_PARSE_ERR_VERSION;
+    }
+    if (!pn_frame_payload_size(raw[1], &payload_size)) {
+        return PN_PARSE_ERR_TYPE;
+    }
+    if (body_len != (PN_HEADER_SIZE + payload_size)) {
+        return PN_PARSE_ERR_SIZE;
+    }
+
+    memset(&f, 0, sizeof f);
+    f.type = raw[1];
+    f.seq = get_u16_le(&raw[2]);
+    p = &raw[PN_HEADER_SIZE];
+
+    switch (f.type) {
+    case PN_FRAME_STATUS:
+        f.payload.status.uptime_ms = get_u32_le(&p[0]);
+        f.payload.status.inputs = p[4];
+        f.payload.status.flags = p[5];
+        f.payload.status.led_state = p[6];
+        f.payload.status.reserved = p[7];
+        break;
+    case PN_FRAME_EVENT:
+        f.payload.event.uptime_ms = get_u32_le(&p[0]);
+        f.payload.event.event_code = p[4];
+        f.payload.event.inputs = p[5];
+        f.payload.event.flags = p[6];
+        f.payload.event.reserved = p[7];
+        break;
+    case PN_FRAME_HELLO:
+        f.payload.hello.fw_major = p[0];
+        f.payload.hello.fw_minor = p[1];
+        f.payload.hello.fw_patch = p[2];
+        f.payload.hello.hw_rev = p[3];
+        f.payload.hello.device_serial = get_u32_le(&p[4]);
+        break;
+    case PN_FRAME_HOST_HEARTBEAT:
+        f.payload.host_heartbeat.host_state = p[0];
+        f.payload.host_heartbeat.reserved = p[1];
+        break;
+    default: /* PN_FRAME_HELLO_REQ: no payload */
+        break;
+    }
+
+    *out = f;
+    return PN_PARSE_OK;
+}
+
+size_t pn_frame_encode_wire(const pn_frame_t *frame, uint8_t *wire, size_t wire_cap)
+{
+    uint8_t raw[PN_MAX_RAW_FRAME_SIZE];
+    size_t raw_len;
+    size_t enc_len = 0u;
+
+    raw_len = pn_frame_build(frame, raw, sizeof raw);
+    if (raw_len == 0u) {
+        return 0u;
+    }
+    /* The encoded size of a non-empty raw frame shorter than 254 bytes is
+     * raw_len + 1; one more byte is needed for the delimiter. */
+    if (wire_cap < (raw_len + 2u)) {
+        return 0u;
+    }
+    if (pn_cobs_encode(raw, raw_len, wire, wire_cap - 1u, &enc_len) != PN_COBS_OK) {
+        return 0u;
+    }
+    wire[enc_len] = (uint8_t)PN_FRAME_DELIMITER;
+    return enc_len + 1u;
+}
+
+void pn_rx_init(pn_rx_t *rx)
+{
+    memset(rx, 0, sizeof *rx);
+}
+
+pn_rx_result_t pn_rx_push(pn_rx_t *rx, uint8_t byte, pn_frame_t *out)
+{
+    uint8_t raw[PN_MAX_RAW_FRAME_SIZE];
+    size_t raw_len = 0u;
+    size_t enc_len;
+    bool overflow;
+
+    if (byte != PN_FRAME_DELIMITER) {
+        if (rx->overflow) {
+            return PN_RX_NONE;
+        }
+        if ((size_t)rx->len >= sizeof rx->buf) {
+            rx->overflow = true;
+            return PN_RX_NONE;
+        }
+        rx->buf[rx->len] = byte;
+        rx->len++;
+        return PN_RX_NONE;
+    }
+
+    /* Delimiter: close the current frame and resynchronize. */
+    enc_len = (size_t)rx->len;
+    overflow = rx->overflow;
+    rx->len = 0u;
+    rx->overflow = false;
+
+    if (overflow) {
+        return PN_RX_ERR_SIZE;
+    }
+    if (enc_len == 0u) {
+        return PN_RX_NONE;
+    }
+
+    switch (pn_cobs_decode(rx->buf, enc_len, raw, sizeof raw, &raw_len)) {
+    case PN_COBS_OK:
+        break;
+    case PN_COBS_ERR_OVERFLOW:
+        /* Not reachable with the buffer sizes above; kept as a guard. */
+        return PN_RX_ERR_SIZE;
+    default:
+        return PN_RX_ERR_COBS;
+    }
+
+    switch (pn_frame_parse(raw, raw_len, out)) {
+    case PN_PARSE_OK:
+        return PN_RX_FRAME;
+    case PN_PARSE_ERR_CRC:
+        return PN_RX_ERR_CRC;
+    case PN_PARSE_ERR_VERSION:
+        return PN_RX_ERR_VERSION;
+    case PN_PARSE_ERR_TYPE:
+        return PN_RX_ERR_TYPE;
+    default:
+        return PN_RX_ERR_SIZE;
+    }
+}
