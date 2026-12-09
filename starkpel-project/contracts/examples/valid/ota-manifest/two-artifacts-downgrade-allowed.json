@@ -1,0 +1,26 @@
+{
+  "ota_format": 1,
+  "release_id": "d3e2c8b1-a04f-4c8d-9b66-4f2a1e0d9c8b",
+  "component": "starkpel-edge",
+  "channel": "dev",
+  "version": "0.1.1-rc.1",
+  "target": "x86_64-unknown-linux-gnu",
+  "artifacts": [
+    {
+      "name": "starkpel-edge",
+      "url": "https://updates.example.invalid/starkpel-edge/0.1.1-rc.1/starkpel-edge",
+      "size_bytes": 20971520,
+      "sha256": "208fadf260c2cb9b1c747f03326626e66ddbb3cc6eee10b6e111ff0b803686fe"
+    },
+    {
+      "name": "assets.tar",
+      "url": "https://updates.example.invalid/starkpel-edge/0.1.1-rc.1/assets.tar",
+      "size_bytes": 4096,
+      "sha256": "7409dfd1bf7d574571821f33c99d1ea8ac5a3e59a645a6c7d91e248745457ef3"
+    }
+  ],
+  "min_current_version": null,
+  "allow_downgrade": true,
+  "issued_at": "2026-01-10T12:00:00Z",
+  "not_after": "2026-04-10T12:00:00Z"
+}

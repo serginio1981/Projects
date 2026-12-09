@@ -1,0 +1,29 @@
+{
+  "version": 12,
+  "sim": {
+    "quality": "high"
+  },
+  "telemetry": {
+    "period_s": 10
+  },
+  "cases": [
+    {
+      "case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f",
+      "case_version": 1,
+      "manifest_sha256": "3230366ae65ae7d4acecba1a5296cc5aaeaca68d84d6499887097b5d7b0b25f5"
+    }
+  ],
+  "software": {
+    "channel": "stable",
+    "target_version": null
+  },
+  "tickets": [
+    {
+      "payload": "ewogICJ0aWNrZXRfZm9ybWF0IjogMSwKICAidGlja2V0X2lkIjogIjdhMWI1YzFlLTU4YjEtNGEzOS04YzUzLTBlNmYyZjBhOWQxMSIsCiAgInRlbmFudF9pZCI6ICJkZW1vLXRlbmFudCIsCiAgImRldmljZV9pZCI6ICJ0YWJsZS0wMDAxIiwKICAiY2FzZV9pZCI6ICIwZjhiNmE1Mi03YzFkLTRlMGEtYjFiNC0wYzVhOGYxZDJlM2YiLAogICJjYXNlX3ZlcnNpb24iOiAxLAogICJtYW5pZmVzdF9zaGEyNTYiOiAiMzIzMDM2NmFlNjVhZTdkNGFjZWNiYTFhNTI5NmNjNWFhZWFjYTY4ZDg0ZDY0OTk4ODcwOTdiNWQ3YjBiMjVmNSIsCiAgImF1dGhvcml6ZWRfdXNlcnMiOiBbCiAgICB7CiAgICAgICJ1c2VyX2lkIjogInVzZXItMDAwMSIsCiAgICAgICJyb2xlIjogInN1cmdlb24iCiAgICB9LAogICAgewogICAgICAidXNlcl9pZCI6ICJ1c2VyLTAwMDIiLAogICAgICAicm9sZSI6ICJjYXNlX2VuZ2luZWVyIgogICAgfQogIF0sCiAgInNjb3BlX25vdGUiOiAiTW9kZWxvIHbDoWxpZG8gcGFyYSBlbnNheWFyIGxhIHJlc2VjY2nDs24gc2VwdGFsOyBubyB1c2FyIHBhcmEgbWVkaXIgZWwgYW5pbGxvLiIsCiAgIm5vdF9iZWZvcmUiOiAiMjAyNi0wMS0xNVQwODowMDowMFoiLAogICJub3RfYWZ0ZXIiOiAiMjAyNi0wMS0xNlQwODowMDowMFoiLAogICJpc3N1ZWRfYXQiOiAiMjAyNi0wMS0xNFQxNzowMDowMFoiCn0",
+      "sig": "nGbYuOtlCTmfRj6XoPFN6YS_Ml2MAPqSP87FYP6czauiSJbrp8bKp5bkna9oBdZZSYUx_ivWEsfNpjtyVAd7==",
+      "key_id": "test-vector-key-not-for-production"
+    }
+  ],
+  "revoked_ticket_ids": [],
+  "withdrawn_cases": []
+}

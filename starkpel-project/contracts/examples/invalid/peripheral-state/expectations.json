@@ -1,0 +1,22 @@
+{
+  "lost-but-stop-not-asserted.json": {
+    "pointer": "/stop_asserted",
+    "keyword": "const"
+  },
+  "lost-but-clutch-pressed.json": {
+    "pointer": "/clutch_pressed",
+    "keyword": "const"
+  },
+  "negative-counter.json": {
+    "pointer": "/counters/crc_errors",
+    "keyword": "minimum"
+  },
+  "unknown-led-state.json": {
+    "pointer": "/led_state",
+    "keyword": "enum"
+  },
+  "missing-counters.json": {
+    "pointer": "",
+    "keyword": "required"
+  }
+}

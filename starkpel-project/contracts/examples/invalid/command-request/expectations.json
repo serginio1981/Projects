@@ -1,0 +1,22 @@
+{
+  "unknown-name.json": {
+    "pointer": "/name",
+    "keyword": "enum"
+  },
+  "self-test-without-tests.json": {
+    "pointer": "/params/tests",
+    "keyword": "minItems"
+  },
+  "ping-with-params.json": {
+    "pointer": "/params",
+    "keyword": "additionalProperties"
+  },
+  "ota-manifest-without-signature.json": {
+    "pointer": "/params/manifest",
+    "keyword": "required"
+  },
+  "uppercase-cmd-id.json": {
+    "pointer": "/cmd_id",
+    "keyword": "pattern"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "synthetic-with-attestation.json": {
+    "pointer": "/deid_attestation",
+    "keyword": "type"
+  },
+  "study-without-attestation.json": {
+    "pointer": "/deid_attestation",
+    "keyword": "type"
+  },
+  "study-flagged-synthetic.json": {
+    "pointer": "/synthetic",
+    "keyword": "const"
+  },
+  "units-in-millimetres.json": {
+    "pointer": "/units",
+    "keyword": "const"
+  },
+  "blob-path-traversal.json": {
+    "pointer": "/blobs/sim_nodes/path",
+    "keyword": "pattern"
+  },
+  "bundle-format-2.json": {
+    "pointer": "/bundle_format",
+    "keyword": "const"
+  },
+  "material-claims-validated.json": {
+    "pointer": "/sim_region/material/validated",
+    "keyword": "const"
+  },
+  "blob-dtype-f64.json": {
+    "pointer": "/blobs/sim_nodes/dtype",
+    "keyword": "enum"
+  }
+}

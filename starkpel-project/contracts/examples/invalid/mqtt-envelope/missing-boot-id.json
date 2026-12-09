@@ -1,0 +1,13 @@
+{
+  "schema": "presence/1",
+  "tenant_id": "demo-tenant",
+  "device_id": "table-0001",
+  "seq": 0,
+  "ts": "2026-01-15T08:00:02Z",
+  "data": {
+    "status": "online",
+    "reason": "connected",
+    "connected_at": "2026-01-15T08:00:02Z",
+    "agent_version": "0.1.0"
+  }
+}

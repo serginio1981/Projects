@@ -1,0 +1,6 @@
+{
+  "name": "set_tool",
+  "params": {
+    "tool": "resect"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "type": "event",
+  "seq": 2411,
+  "t_ns": 19411000000,
+  "data": {
+    "kind": "risk",
+    "action": "raised",
+    "tick": 2040,
+    "risk": {
+      "risk_id": 1,
+      "kind": "perforation",
+      "severity": "high",
+      "tick": 2040,
+      "tool": "resect",
+      "region": {
+        "center": [
+          0.021,
+          0.005,
+          -0.02
+        ],
+        "radius_m": 0.004
+      },
+      "landmark_id": null
+    },
+    "acknowledged_by": "user-0001"
+  }
+}

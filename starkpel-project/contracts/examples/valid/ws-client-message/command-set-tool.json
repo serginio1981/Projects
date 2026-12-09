@@ -1,0 +1,11 @@
+{
+  "type": "command",
+  "seq": 55,
+  "t_ns": 6000000000,
+  "data": {
+    "name": "set_tool",
+    "params": {
+      "tool": "resect"
+    }
+  }
+}

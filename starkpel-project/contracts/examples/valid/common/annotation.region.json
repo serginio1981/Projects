@@ -1,0 +1,38 @@
+{
+  "id": 2,
+  "kind": "region",
+  "label": "resection_area",
+  "text": "Outline drawn before the first cut.",
+  "position": [
+    0.018,
+    0.005,
+    -0.02
+  ],
+  "points": [
+    [
+      0.012,
+      0.004,
+      -0.024
+    ],
+    [
+      0.024,
+      0.005,
+      -0.024
+    ],
+    [
+      0.024,
+      0.006,
+      -0.016
+    ],
+    [
+      0.012,
+      0.005,
+      -0.016
+    ]
+  ],
+  "mode": "rehearsal",
+  "phase": 0.0,
+  "topology_version": 0,
+  "tick": 1400,
+  "visible": true
+}

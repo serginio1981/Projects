@@ -1,0 +1,6 @@
+{
+  "name": "acknowledge_risk",
+  "params": {
+    "risk_id": 1
+  }
+}

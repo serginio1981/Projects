@@ -1,0 +1,34 @@
+{
+  "unknown-command.json": {
+    "pointer": "/name",
+    "keyword": "const"
+  },
+  "playback-without-params.json": {
+    "pointer": "/params",
+    "keyword": "minProperties"
+  },
+  "arm-non-destructive-tool.json": {
+    "pointer": "/params/tool",
+    "keyword": "enum"
+  },
+  "baseline-plan-with-changed.json": {
+    "pointer": "/params/plan/changed",
+    "keyword": "type"
+  },
+  "final-plan-without-changed.json": {
+    "pointer": "/params/plan/changed",
+    "keyword": "type"
+  },
+  "operator-as-email.json": {
+    "pointer": "/params/user_id",
+    "keyword": "pattern"
+  },
+  "acknowledge-risk-zero.json": {
+    "pointer": "/params/risk_id",
+    "keyword": "minimum"
+  },
+  "start-session-with-params.json": {
+    "pointer": "/params",
+    "keyword": "additionalProperties"
+  }
+}

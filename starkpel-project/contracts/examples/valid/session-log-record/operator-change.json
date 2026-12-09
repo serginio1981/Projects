@@ -1,0 +1,11 @@
+{
+  "seq": 800,
+  "t_ns": 30000000000,
+  "kind": "operator_change",
+  "data": {
+    "tick": 3600,
+    "from": "user-0001",
+    "to": "user-0002"
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

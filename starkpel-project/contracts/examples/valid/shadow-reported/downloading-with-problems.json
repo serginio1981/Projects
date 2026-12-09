@@ -1,0 +1,77 @@
+{
+  "version": 12,
+  "desired_version_applied": 14,
+  "desired_ignored_fields": [
+    "display_brightness"
+  ],
+  "desired_error": {
+    "version": 15,
+    "code": "invalid_message",
+    "message": "telemetry.period_s: 0 is less than the minimum of 1"
+  },
+  "sim": {
+    "quality": "medium"
+  },
+  "telemetry": {
+    "period_s": 30
+  },
+  "cases": [
+    {
+      "case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f",
+      "case_version": 1,
+      "manifest_sha256": "3230366ae65ae7d4acecba1a5296cc5aaeaca68d84d6499887097b5d7b0b25f5",
+      "sync_state": "downloading",
+      "bytes_done": 524288,
+      "bytes_total": 1433856,
+      "error": null
+    },
+    {
+      "case_id": "2b6c0d1e-7f80-4a91-b2c3-d4e5f6a7b8c9",
+      "case_version": 3,
+      "manifest_sha256": "e7b0c7ca59efa17fc92e5aafb66a8109dd8bac6baf3db6e56c926dfa263ec1ea",
+      "sync_state": "failed",
+      "bytes_done": 0,
+      "bytes_total": null,
+      "error": "unknown_key"
+    }
+  ],
+  "tickets": [
+    {
+      "payload_sha256": "91a309f3c56d9d8b3e295bd737dd177e619359248b24f45397cef461090624a7",
+      "ticket_id": null,
+      "status": "rejected",
+      "error": "signature_invalid",
+      "revoked": false
+    }
+  ],
+  "software": {
+    "channel": "beta",
+    "version": "0.1.0",
+    "ota_state": "failed",
+    "ota_target_version": "0.2.0",
+    "ota_error": "hash_mismatch: artifact starkpel-edge-0.2.0.bin"
+  },
+  "peripheral": {
+    "connected": false,
+    "stop_asserted": true,
+    "fw_version": null,
+    "hw_rev": null,
+    "device_serial": null,
+    "watchdog_reset": false,
+    "host_timeout": false
+  },
+  "runtime": {
+    "state": "idle",
+    "version": "0.1.0",
+    "session_id": null,
+    "active_case": null
+  },
+  "storage": {
+    "total_bytes": 512000000000,
+    "free_bytes": 400000000000,
+    "case_store_bytes": 524288,
+    "queue_bytes": 18432,
+    "queue_messages": 42,
+    "pending_session_logs": 1
+  }
+}

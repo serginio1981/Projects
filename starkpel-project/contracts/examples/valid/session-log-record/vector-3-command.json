@@ -1,0 +1,18 @@
+{
+  "seq": 3,
+  "t_ns": 5016666667,
+  "kind": "command",
+  "data": {
+    "tick": 602,
+    "origin": "script",
+    "command": {
+      "name": "set_mode",
+      "params": {
+        "mode": "rehearsal"
+      }
+    },
+    "status": "applied",
+    "reason": null
+  },
+  "prev": "05894c772513675f623648ca22ed534fac3373a88e2c83e1a04c3df7736e3927"
+}

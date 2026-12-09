@@ -1,0 +1,22 @@
+{
+  "without-navigate.json": {
+    "pointer": "/tools_enabled",
+    "keyword": "contains"
+  },
+  "claims-clinical-validation.json": {
+    "pointer": "/clinically_validated",
+    "keyword": "const"
+  },
+  "motion-scale-above-one.json": {
+    "pointer": "/rehearsal/motion_scale",
+    "keyword": "maximum"
+  },
+  "duplicate-tool.json": {
+    "pointer": "/tools_enabled",
+    "keyword": "uniqueItems"
+  },
+  "step-with-unknown-tool.json": {
+    "pointer": "/steps/0/tool",
+    "keyword": "enum"
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "uuid.uppercase.json": {
+    "pointer": "",
+    "keyword": "pattern"
+  },
+  "rfc3339_utc.numeric_offset.json": {
+    "pointer": "",
+    "keyword": "pattern"
+  },
+  "quaternion.three_components.json": {
+    "pointer": "",
+    "keyword": "minItems"
+  },
+  "uint53.two_to_the_53.json": {
+    "pointer": "",
+    "keyword": "maximum"
+  },
+  "measurement.volume_with_points.json": {
+    "pointer": "/points",
+    "keyword": "maxItems"
+  },
+  "measurement.length_in_mm3.json": {
+    "pointer": "/unit",
+    "keyword": "const"
+  },
+  "risk_event.perforation_with_landmark.json": {
+    "pointer": "/landmark_id",
+    "keyword": "type"
+  },
+  "plan.skipped_with_values.json": {
+    "pointer": "/depth_mm",
+    "keyword": "type"
+  },
+  "session_user.device_role.json": {
+    "pointer": "/role",
+    "keyword": "enum"
+  }
+}

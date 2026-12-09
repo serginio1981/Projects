@@ -1,0 +1,19 @@
+{
+  "type": "command",
+  "seq": 20,
+  "t_ns": 3000000000,
+  "data": {
+    "name": "submit_plan",
+    "params": {
+      "stage": "baseline",
+      "plan": {
+        "skipped": false,
+        "approach": "transaortic",
+        "depth_mm": 10.0,
+        "length_mm": 35.0,
+        "width_mm": 12.0,
+        "changed": null
+      }
+    }
+  }
+}

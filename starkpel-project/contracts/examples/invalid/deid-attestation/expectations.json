@@ -1,0 +1,18 @@
+{
+  "performed-off-premises.json": {
+    "pointer": "/performed_on_premises",
+    "keyword": "const"
+  },
+  "profile-claims-validated.json": {
+    "pointer": "/profile/validated",
+    "keyword": "const"
+  },
+  "no-limitations.json": {
+    "pointer": "/limitations",
+    "keyword": "minItems"
+  },
+  "with-patient-field.json": {
+    "pointer": "",
+    "keyword": "additionalProperties"
+  }
+}

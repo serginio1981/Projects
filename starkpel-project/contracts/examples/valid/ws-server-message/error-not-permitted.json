@@ -1,0 +1,11 @@
+{
+  "type": "error",
+  "seq": 7,
+  "t_ns": 5000000000,
+  "data": {
+    "code": "not_permitted",
+    "message": "command is only accepted from the controller connection",
+    "ref_seq": 3,
+    "fatal": false
+  }
+}

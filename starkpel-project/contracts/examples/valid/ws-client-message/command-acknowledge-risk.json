@@ -1,0 +1,11 @@
+{
+  "type": "command",
+  "seq": 600,
+  "t_ns": 9000000000,
+  "data": {
+    "name": "acknowledge_risk",
+    "params": {
+      "risk_id": 1
+    }
+  }
+}

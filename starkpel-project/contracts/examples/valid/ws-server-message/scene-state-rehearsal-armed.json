@@ -1,0 +1,531 @@
+{
+  "type": "scene_state",
+  "seq": 2412,
+  "t_ns": 17008333333,
+  "data": {
+    "tick": 2041,
+    "frame": 1020,
+    "mode": "rehearsal",
+    "tool": "resect",
+    "tool_armed": true,
+    "playback": {
+      "playing": false,
+      "phase": 0.0,
+      "speed": 1.0,
+      "phase_count": 20
+    },
+    "supervisor": {
+      "state": "active",
+      "reasons": [],
+      "quality": "high",
+      "configured_quality": "high",
+      "interaction_enabled": true
+    },
+    "session": {
+      "state": "active",
+      "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10",
+      "ticket_id": "7a1b5c1e-58b1-4a39-8c53-0e6f2f0a9d11",
+      "authorized_users": [
+        {
+          "user_id": "user-0001",
+          "role": "surgeon"
+        },
+        {
+          "user_id": "user-0002",
+          "role": "case_engineer"
+        }
+      ],
+      "scope_note": "Modelo válido para ensayar la resección septal; no usar para medir el anillo.",
+      "case_identity_confirmed": true,
+      "operator": "user-0001",
+      "plan_baseline_submitted": true,
+      "plan_final_submitted": false
+    },
+    "peripheral": {
+      "connected": true,
+      "clutch_pressed": true,
+      "stop_asserted": false,
+      "aux_pressed": false
+    },
+    "hands": [
+      {
+        "handedness": "left",
+        "confidence": 0.98,
+        "joints": [
+          [
+            -0.07,
+            0.19,
+            0.08
+          ],
+          [
+            -0.07,
+            0.19,
+            0.142
+          ],
+          [
+            -0.044,
+            0.184,
+            0.12
+          ],
+          [
+            -0.034327,
+            0.150294,
+            0.093423
+          ],
+          [
+            -0.029696,
+            0.1347,
+            0.065866
+          ],
+          [
+            -0.04238,
+            0.120048,
+            0.045656
+          ],
+          [
+            -0.054,
+            0.19,
+            0.114
+          ],
+          [
+            -0.044,
+            0.188,
+            0.048
+          ],
+          [
+            -0.041312,
+            0.157358,
+            0.022429
+          ],
+          [
+            -0.041748,
+            0.133723,
+            0.026574
+          ],
+          [
+            -0.043226,
+            0.11687,
+            0.040638
+          ],
+          [
+            -0.07,
+            0.19,
+            0.113
+          ],
+          [
+            -0.07,
+            0.19,
+            0.047
+          ],
+          [
+            -0.07,
+            0.173517,
+            0.006204
+          ],
+          [
+            -0.07,
+            0.152068,
+            -0.011794
+          ],
+          [
+            -0.07,
+            0.130743,
+            -0.02041
+          ],
+          [
+            -0.084,
+            0.19,
+            0.114
+          ],
+          [
+            -0.09,
+            0.189,
+            0.053
+          ],
+          [
+            -0.092613,
+            0.172324,
+            0.015636
+          ],
+          [
+            -0.093729,
+            0.151836,
+            -0.000332
+          ],
+          [
+            -0.094278,
+            0.130223,
+            -0.00818
+          ],
+          [
+            -0.097,
+            0.19,
+            0.116
+          ],
+          [
+            -0.107,
+            0.186,
+            0.064
+          ],
+          [
+            -0.111499,
+            0.171972,
+            0.035593
+          ],
+          [
+            -0.113246,
+            0.156601,
+            0.024562
+          ],
+          [
+            -0.114261,
+            0.136629,
+            0.018153
+          ]
+        ]
+      },
+      {
+        "handedness": "right",
+        "confidence": 0.98,
+        "joints": [
+          [
+            0.06,
+            0.19,
+            0.08
+          ],
+          [
+            0.06,
+            0.19,
+            0.142
+          ],
+          [
+            0.034,
+            0.184,
+            0.12
+          ],
+          [
+            0.024327,
+            0.150294,
+            0.093423
+          ],
+          [
+            0.019696,
+            0.1347,
+            0.065866
+          ],
+          [
+            0.03238,
+            0.120048,
+            0.045656
+          ],
+          [
+            0.044,
+            0.19,
+            0.114
+          ],
+          [
+            0.034,
+            0.188,
+            0.048
+          ],
+          [
+            0.031312,
+            0.157358,
+            0.022429
+          ],
+          [
+            0.031748,
+            0.133723,
+            0.026574
+          ],
+          [
+            0.033226,
+            0.11687,
+            0.040638
+          ],
+          [
+            0.06,
+            0.19,
+            0.113
+          ],
+          [
+            0.06,
+            0.19,
+            0.047
+          ],
+          [
+            0.06,
+            0.173517,
+            0.006204
+          ],
+          [
+            0.06,
+            0.152068,
+            -0.011794
+          ],
+          [
+            0.06,
+            0.130743,
+            -0.02041
+          ],
+          [
+            0.074,
+            0.19,
+            0.114
+          ],
+          [
+            0.08,
+            0.189,
+            0.053
+          ],
+          [
+            0.082613,
+            0.172324,
+            0.015636
+          ],
+          [
+            0.083729,
+            0.151836,
+            -0.000332
+          ],
+          [
+            0.084278,
+            0.130223,
+            -0.00818
+          ],
+          [
+            0.087,
+            0.19,
+            0.116
+          ],
+          [
+            0.097,
+            0.186,
+            0.064
+          ],
+          [
+            0.101499,
+            0.171972,
+            0.035593
+          ],
+          [
+            0.103246,
+            0.156601,
+            0.024562
+          ],
+          [
+            0.104261,
+            0.136629,
+            0.018153
+          ]
+        ]
+      }
+    ],
+    "gestures": [
+      {
+        "gesture_id": 7,
+        "gesture": "pinch",
+        "phase": "update",
+        "hand": "right",
+        "tick": 1490,
+        "frame_id": 741,
+        "t_capture_ns": 12416666667,
+        "confidence": 0.98,
+        "acting": true,
+        "position": [
+          0.032803,
+          0.118459,
+          0.043147
+        ],
+        "params": {
+          "aperture_m": 0.006,
+          "strength": 0.92
+        }
+      }
+    ],
+    "model_transform": {
+      "translation": [
+        0.0,
+        0.15,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": 1.0
+    },
+    "clip_plane": {
+      "point": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "measurements": [
+      {
+        "id": 1,
+        "kind": "wall_thickness",
+        "label": "Basal septum",
+        "definition_id": "septal_thickness_basal",
+        "landmark_id": null,
+        "points": [
+          [
+            0.012,
+            0.004,
+            -0.021
+          ],
+          [
+            0.027,
+            0.006,
+            -0.02
+          ]
+        ],
+        "value": 15.166,
+        "unit": "mm",
+        "mode": "rehearsal",
+        "phase": 0.0,
+        "topology_version": 0,
+        "tick": 1500,
+        "stale": false
+      },
+      {
+        "id": 2,
+        "kind": "volume",
+        "label": "Resected volume",
+        "definition_id": "resected_volume",
+        "landmark_id": null,
+        "points": [],
+        "value": 2150.0,
+        "unit": "mm3",
+        "mode": "rehearsal",
+        "phase": 0.0,
+        "topology_version": 3,
+        "tick": 2040,
+        "stale": false
+      }
+    ],
+    "annotations": [
+      {
+        "id": 1,
+        "kind": "marker",
+        "label": "planned_entry",
+        "text": null,
+        "position": [
+          0.015,
+          0.004,
+          -0.02
+        ],
+        "points": [],
+        "mode": "function",
+        "phase": 3.25,
+        "topology_version": 0,
+        "tick": 900,
+        "visible": true
+      },
+      {
+        "id": 2,
+        "kind": "region",
+        "label": "resection_area",
+        "text": "Outline drawn before the first cut.",
+        "position": [
+          0.018,
+          0.005,
+          -0.02
+        ],
+        "points": [
+          [
+            0.012,
+            0.004,
+            -0.024
+          ],
+          [
+            0.024,
+            0.005,
+            -0.024
+          ],
+          [
+            0.024,
+            0.006,
+            -0.016
+          ],
+          [
+            0.012,
+            0.005,
+            -0.016
+          ]
+        ],
+        "mode": "rehearsal",
+        "phase": 0.0,
+        "topology_version": 0,
+        "tick": 1400,
+        "visible": true
+      }
+    ],
+    "sim": {
+      "active": true,
+      "particle_count": 1800,
+      "tet_count": 7200,
+      "removed_tet_count": 86,
+      "topology_version": 3,
+      "removed_volume_mm3": 2150.0,
+      "dt_ms": 8.333333,
+      "step_time_ms": 2.6,
+      "substeps": 8,
+      "grab_count": 0
+    },
+    "warnings": [
+      {
+        "code": "residual_thickness_below_threshold",
+        "severity": "warning",
+        "message": "Residual wall thickness is below the configured threshold.",
+        "subject": null,
+        "since_tick": 2040
+      }
+    ],
+    "pending_risks": [
+      {
+        "risk_id": 1,
+        "kind": "perforation",
+        "severity": "high",
+        "tick": 2040,
+        "tool": "resect",
+        "region": {
+          "center": [
+            0.021,
+            0.005,
+            -0.02
+          ],
+          "radius_m": 0.004
+        },
+        "landmark_id": null
+      }
+    ],
+    "recording": {
+      "active": true,
+      "take_id": 1,
+      "label": "alternative A"
+    },
+    "history": {
+      "can_undo": true,
+      "snapshots": [
+        {
+          "slot": "a",
+          "tick": 1700,
+          "removed_volume_mm3": 1200.0
+        }
+      ]
+    },
+    "input_ref": {
+      "frame_id": 741,
+      "t_capture_ns": 12416666667
+    }
+  }
+}

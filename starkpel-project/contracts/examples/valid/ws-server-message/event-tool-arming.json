@@ -1,0 +1,12 @@
+{
+  "type": "event",
+  "seq": 2290,
+  "t_ns": 19290000000,
+  "data": {
+    "kind": "tool_arming",
+    "tick": 1980,
+    "tool": "resect",
+    "armed": true,
+    "cause": "aux_long_press"
+  }
+}

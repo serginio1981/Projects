@@ -1,0 +1,20 @@
+{
+  "gesture_id": 14,
+  "gesture": "grab",
+  "phase": "end",
+  "hand": "left",
+  "tick": 2100,
+  "frame_id": 1046,
+  "t_capture_ns": 17500000000,
+  "confidence": 0.2,
+  "acting": false,
+  "position": [
+    -0.06,
+    0.18,
+    0.04
+  ],
+  "params": {
+    "strength": 0.8
+  },
+  "end_reason": "tracking_lost"
+}

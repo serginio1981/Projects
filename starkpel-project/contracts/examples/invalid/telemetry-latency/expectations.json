@@ -1,0 +1,18 @@
+{
+  "unknown-stage.json": {
+    "pointer": "/stages/0/stage",
+    "keyword": "enum"
+  },
+  "stage-without-samples.json": {
+    "pointer": "/stages/1/count",
+    "keyword": "minimum"
+  },
+  "fractional-microseconds.json": {
+    "pointer": "/stages/0/p95_us",
+    "keyword": "type"
+  },
+  "zero-window.json": {
+    "pointer": "/window_s",
+    "keyword": "minimum"
+  }
+}

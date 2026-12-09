@@ -1,0 +1,14 @@
+{
+  "seq": 700,
+  "t_ns": 17500000000,
+  "kind": "supervisor",
+  "data": {
+    "tick": 2100,
+    "from": "active",
+    "to": "stopped",
+    "reasons": [
+      "stop_asserted"
+    ]
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

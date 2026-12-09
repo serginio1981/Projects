@@ -1,0 +1,28 @@
+{
+  "t_ns": 8000000000,
+  "source": "sim_ws",
+  "connected": true,
+  "clutch_pressed": false,
+  "stop_asserted": false,
+  "aux_pressed": false,
+  "flags": {
+    "watchdog_reset": false,
+    "host_timeout": false
+  },
+  "led_state": null,
+  "last_seq": null,
+  "last_uptime_ms": null,
+  "firmware": null,
+  "counters": {
+    "frames_ok": 0,
+    "cobs_errors": 0,
+    "length_errors": 0,
+    "crc_errors": 0,
+    "version_errors": 0,
+    "type_errors": 0,
+    "field_errors": 0,
+    "frames_lost": 0,
+    "seq_anomalies": 0,
+    "link_losses": 0
+  }
+}

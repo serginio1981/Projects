@@ -1,0 +1,27 @@
+{
+  "seq": 300,
+  "t_ns": 7500000000,
+  "kind": "annotation",
+  "data": {
+    "tick": 900,
+    "action": "created",
+    "annotation": {
+      "id": 1,
+      "kind": "marker",
+      "label": "planned_entry",
+      "text": null,
+      "position": [
+        0.015,
+        0.004,
+        -0.02
+      ],
+      "points": [],
+      "mode": "function",
+      "phase": 3.25,
+      "topology_version": 0,
+      "tick": 900,
+      "visible": true
+    }
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

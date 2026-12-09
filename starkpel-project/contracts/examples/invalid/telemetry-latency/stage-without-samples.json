@@ -1,0 +1,82 @@
+{
+  "window_start": "2026-01-15T14:30:40Z",
+  "window_s": 10,
+  "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10",
+  "stages": [
+    {
+      "stage": "capture_to_ingress",
+      "count": 600,
+      "min_us": 900,
+      "mean_us": 1400,
+      "p50_us": 1300,
+      "p95_us": 2100,
+      "p99_us": 2600,
+      "max_us": 3100
+    },
+    {
+      "stage": "ingress_to_gesture",
+      "count": 0,
+      "min_us": 40,
+      "mean_us": 75,
+      "p50_us": 70,
+      "p95_us": 120,
+      "p99_us": 160,
+      "max_us": 210
+    },
+    {
+      "stage": "gesture_to_sim_step_end",
+      "count": 600,
+      "min_us": 1800,
+      "mean_us": 3200,
+      "p50_us": 3100,
+      "p95_us": 4700,
+      "p99_us": 5600,
+      "max_us": 6900
+    },
+    {
+      "stage": "sim_step_end_to_frame_emit",
+      "count": 600,
+      "min_us": 150,
+      "mean_us": 420,
+      "p50_us": 390,
+      "p95_us": 800,
+      "p99_us": 1100,
+      "max_us": 1500
+    },
+    {
+      "stage": "ingress_to_frame_emit",
+      "count": 600,
+      "min_us": 2100,
+      "mean_us": 3700,
+      "p50_us": 3600,
+      "p95_us": 5500,
+      "p99_us": 6600,
+      "max_us": 8200
+    },
+    {
+      "stage": "capture_to_frame_emit",
+      "count": 600,
+      "min_us": 3200,
+      "mean_us": 5100,
+      "p50_us": 4900,
+      "p95_us": 7400,
+      "p99_us": 8800,
+      "max_us": 10900
+    },
+    {
+      "stage": "sim_step",
+      "count": 1200,
+      "min_us": 1500,
+      "mean_us": 2600,
+      "p50_us": 2500,
+      "p95_us": 3900,
+      "p99_us": 4600,
+      "max_us": 5800
+    }
+  ],
+  "targets": {
+    "runtime_p95_us": 10000,
+    "end_to_end_p95_us": 80000
+  },
+  "runtime_target_met": true
+}

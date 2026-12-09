@@ -1,0 +1,9 @@
+{
+  "cmd_id": "09fc1726-53a4-4fb0-9142-6d7e8f900112",
+  "status": "rejected",
+  "detail": {
+    "code": "unknown_command",
+    "message": "command name 'reboot' is not supported"
+  },
+  "finished_at": "2026-01-15T09:00:01Z"
+}

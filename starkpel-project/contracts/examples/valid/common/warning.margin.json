@@ -1,0 +1,7 @@
+{
+  "code": "landmark_margin_violated",
+  "severity": "warning",
+  "message": "Tool tip inside the margin of a marked structure.",
+  "subject": "conduction_zone",
+  "since_tick": 2010
+}

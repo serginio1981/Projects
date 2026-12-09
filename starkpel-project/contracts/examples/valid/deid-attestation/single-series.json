@@ -1,0 +1,36 @@
+{
+  "attestation_format": 1,
+  "attestation_id": "0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d",
+  "performed_at": "2026-01-10T09:12:44Z",
+  "performed_on_premises": true,
+  "tool": {
+    "name": "starkpel-pipeline",
+    "version": "0.1.0"
+  },
+  "profile": {
+    "name": "starkpel-basic-subset",
+    "version": "1",
+    "validated": false
+  },
+  "input": {
+    "series_count": 1,
+    "instance_count": 20
+  },
+  "actions": {
+    "attributes_removed": 18618,
+    "attributes_replaced": 5136,
+    "uids_remapped": 2568,
+    "private_attributes_removed": true,
+    "dates_shifted": true
+  },
+  "burned_in_annotations": {
+    "check": "declared_attribute_only",
+    "instances_rejected": 0
+  },
+  "report_sha256": "2a6b71f504ae08c07bcf7695628c7476a2f387cf6ca527437eb3263bed0b67b3",
+  "limitations": [
+    "Only a declared subset of the basic confidentiality profile is applied.",
+    "Pixel data is not analysed for burned-in text.",
+    "This attestation is not a guarantee of anonymity."
+  ]
+}

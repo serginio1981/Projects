@@ -1,0 +1,15 @@
+{
+  "seq": 1,
+  "t_ns": 5000000000,
+  "kind": "input_peripheral",
+  "data": {
+    "tick": 600,
+    "inputs": {
+      "connected": true,
+      "clutch_pressed": false,
+      "stop_asserted": false,
+      "aux_pressed": false
+    }
+  },
+  "prev": "93c89a06387a496d9b29a6909081738e51a27d4e79e43ffa95f3ce6067603101"
+}

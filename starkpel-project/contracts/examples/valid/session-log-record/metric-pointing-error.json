@@ -1,0 +1,17 @@
+{
+  "seq": 640,
+  "t_ns": 15000000000,
+  "kind": "metric",
+  "data": {
+    "tick": 1800,
+    "name": "pointing.error_norm",
+    "value": 0.0031,
+    "unit": "m",
+    "attrs": {
+      "target": "septal_thickness_basal",
+      "hand": "right",
+      "motion_scale": 0.5
+    }
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

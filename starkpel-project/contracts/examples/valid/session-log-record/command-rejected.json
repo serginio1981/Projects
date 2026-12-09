@@ -1,0 +1,18 @@
+{
+  "seq": 650,
+  "t_ns": 16000000000,
+  "kind": "command",
+  "data": {
+    "tick": 1920,
+    "origin": "ws",
+    "command": {
+      "name": "set_mode",
+      "params": {
+        "mode": "rehearsal"
+      }
+    },
+    "status": "rejected",
+    "reason": "supervisor_blocked"
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

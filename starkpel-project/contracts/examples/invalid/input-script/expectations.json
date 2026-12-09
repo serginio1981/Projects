@@ -1,0 +1,22 @@
+{
+  "unknown-action.json": {
+    "pointer": "/steps/3/action",
+    "keyword": "const"
+  },
+  "peripheral-step-without-change.json": {
+    "pointer": "/steps/5",
+    "keyword": "minProperties"
+  },
+  "unknown-pose.json": {
+    "pointer": "/steps/3/pose",
+    "keyword": "enum"
+  },
+  "frame-rate-too-low.json": {
+    "pointer": "/hand_frame_rate_hz",
+    "keyword": "minimum"
+  },
+  "negative-time.json": {
+    "pointer": "/steps/0/t_ms",
+    "keyword": "minimum"
+  }
+}

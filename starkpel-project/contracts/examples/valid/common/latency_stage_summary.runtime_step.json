@@ -1,0 +1,10 @@
+{
+  "stage": "ingress_to_frame_emit",
+  "count": 60,
+  "min_us": 2100,
+  "mean_us": 3700,
+  "p50_us": 3600,
+  "p95_us": 5500,
+  "p99_us": 6600,
+  "max_us": 8200
+}

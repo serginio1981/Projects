@@ -1,0 +1,28 @@
+{
+  "seq": 520,
+  "t_ns": 12425000000,
+  "kind": "gesture_event",
+  "data": {
+    "event": {
+      "gesture_id": 7,
+      "gesture": "pinch",
+      "phase": "start",
+      "hand": "right",
+      "tick": 1490,
+      "frame_id": 741,
+      "t_capture_ns": 12416666667,
+      "confidence": 0.98,
+      "acting": true,
+      "position": [
+        0.032803,
+        0.118459,
+        0.043147
+      ],
+      "params": {
+        "aperture_m": 0.006,
+        "strength": 0.92
+      }
+    }
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

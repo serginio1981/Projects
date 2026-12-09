@@ -1,0 +1,10 @@
+{
+  "seq": 720,
+  "t_ns": 18000000000,
+  "kind": "risk_ack",
+  "data": {
+    "tick": 2160,
+    "risk_id": 1,
+    "acknowledged_by": "user-0001"
+  }
+}

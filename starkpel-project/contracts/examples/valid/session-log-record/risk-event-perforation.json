@@ -1,0 +1,24 @@
+{
+  "seq": 680,
+  "t_ns": 17000000000,
+  "kind": "risk_event",
+  "data": {
+    "risk": {
+      "risk_id": 1,
+      "kind": "perforation",
+      "severity": "high",
+      "tick": 2040,
+      "tool": "resect",
+      "region": {
+        "center": [
+          0.021,
+          0.005,
+          -0.02
+        ],
+        "radius_m": 0.004
+      },
+      "landmark_id": null
+    }
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

@@ -1,0 +1,42 @@
+{
+  "armed-navigate-tool.json": {
+    "pointer": "/data/tool",
+    "keyword": "enum"
+  },
+  "scene-state-without-pending-risks.json": {
+    "pointer": "/data",
+    "keyword": "required"
+  },
+  "active-supervisor-with-reasons.json": {
+    "pointer": "/data/supervisor/reasons",
+    "keyword": "maxItems"
+  },
+  "stopped-with-interaction-enabled.json": {
+    "pointer": "/data/supervisor/interaction_enabled",
+    "keyword": "const"
+  },
+  "active-session-without-operator.json": {
+    "pointer": "/data/session/operator",
+    "keyword": "type"
+  },
+  "hello-with-null-quilt.json": {
+    "pointer": "/data/display/view_set/quilt",
+    "keyword": "type"
+  },
+  "event-with-unknown-kind.json": {
+    "pointer": "/data/kind",
+    "keyword": "const"
+  },
+  "rejected-command-without-reason.json": {
+    "pointer": "/data/reason",
+    "keyword": "type"
+  },
+  "negative-seq.json": {
+    "pointer": "/seq",
+    "keyword": "minimum"
+  },
+  "risk-raised-with-acknowledger.json": {
+    "pointer": "/data/acknowledged_by",
+    "keyword": "type"
+  }
+}

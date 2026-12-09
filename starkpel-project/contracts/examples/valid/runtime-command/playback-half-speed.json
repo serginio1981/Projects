@@ -1,0 +1,6 @@
+{
+  "name": "playback",
+  "params": {
+    "speed": 0.5
+  }
+}

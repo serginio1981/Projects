@@ -1,0 +1,16 @@
+{
+  "risk_id": 2,
+  "kind": "hard_limit_violated",
+  "severity": "high",
+  "tick": 2200,
+  "tool": "incise",
+  "region": {
+    "center": [
+      0.024,
+      0.001,
+      -0.026
+    ],
+    "radius_m": 0.003
+  },
+  "landmark_id": "conduction_zone"
+}

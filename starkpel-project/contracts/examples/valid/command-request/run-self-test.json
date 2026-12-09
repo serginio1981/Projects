@@ -1,0 +1,13 @@
+{
+  "cmd_id": "d6c9e4f3-2071-4c8d-ae1f-3a4b5c6d7e8f",
+  "name": "run_self_test",
+  "params": {
+    "tests": [
+      "peripheral",
+      "storage",
+      "clock"
+    ]
+  },
+  "issued_at": "2026-01-15T09:00:00Z",
+  "expires_at": "2026-01-15T09:05:00Z"
+}

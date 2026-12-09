@@ -1,0 +1,15 @@
+{
+  "type": "event",
+  "seq": 2285,
+  "t_ns": 19285000000,
+  "data": {
+    "kind": "command_result",
+    "tick": 1975,
+    "origin": "ws",
+    "ref_seq": 55,
+    "name": "arm_tool",
+    "status": "rejected",
+    "reason": "tool_mismatch",
+    "result": null
+  }
+}

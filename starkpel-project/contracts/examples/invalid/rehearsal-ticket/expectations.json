@@ -1,0 +1,22 @@
+{
+  "no-authorized-users.json": {
+    "pointer": "/authorized_users",
+    "keyword": "minItems"
+  },
+  "device-role.json": {
+    "pointer": "/authorized_users/0/role",
+    "keyword": "enum"
+  },
+  "missing-scope-note.json": {
+    "pointer": "",
+    "keyword": "required"
+  },
+  "ticket-format-2.json": {
+    "pointer": "/ticket_format",
+    "keyword": "const"
+  },
+  "local-time-without-zone.json": {
+    "pointer": "/not_before",
+    "keyword": "pattern"
+  }
+}

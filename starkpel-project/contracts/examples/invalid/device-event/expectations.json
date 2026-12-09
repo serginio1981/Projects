@@ -1,0 +1,18 @@
+{
+  "unknown-event.json": {
+    "pointer": "/event",
+    "keyword": "const"
+  },
+  "unknown-alarm-code.json": {
+    "pointer": "/code",
+    "keyword": "enum"
+  },
+  "session-ended-with-one-record.json": {
+    "pointer": "/record_count",
+    "keyword": "minimum"
+  },
+  "operator-as-email.json": {
+    "pointer": "/operator",
+    "keyword": "pattern"
+  }
+}

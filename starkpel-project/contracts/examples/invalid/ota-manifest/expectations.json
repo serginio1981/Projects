@@ -1,0 +1,22 @@
+{
+  "unknown-component.json": {
+    "pointer": "/component",
+    "keyword": "enum"
+  },
+  "no-artifacts.json": {
+    "pointer": "/artifacts",
+    "keyword": "minItems"
+  },
+  "ftp-url.json": {
+    "pointer": "/artifacts/0/url",
+    "keyword": "pattern"
+  },
+  "empty-artifact.json": {
+    "pointer": "/artifacts/0/size_bytes",
+    "keyword": "minimum"
+  },
+  "two-part-version.json": {
+    "pointer": "/version",
+    "keyword": "pattern"
+  }
+}

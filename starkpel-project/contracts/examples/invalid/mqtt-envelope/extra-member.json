@@ -1,0 +1,15 @@
+{
+  "schema": "presence/1",
+  "tenant_id": "demo-tenant",
+  "device_id": "table-0001",
+  "boot_id": "9d2c7f4e-1a3b-4c5d-8e9f-0a1b2c3d4e5f",
+  "seq": 0,
+  "ts": "2026-01-15T08:00:02Z",
+  "data": {
+    "status": "online",
+    "reason": "connected",
+    "connected_at": "2026-01-15T08:00:02Z",
+    "agent_version": "0.1.0"
+  },
+  "trace_id": "abc"
+}

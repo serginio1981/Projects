@@ -1,0 +1,41 @@
+{
+  "gesture_id": 9,
+  "gesture": "two_hand_pinch",
+  "phase": "update",
+  "hand": "left",
+  "tick": 1620,
+  "frame_id": 806,
+  "t_capture_ns": 13500000000,
+  "confidence": 0.95,
+  "acting": true,
+  "position": [
+    -0.005,
+    0.118459,
+    0.043147
+  ],
+  "params": {
+    "left": [
+      -0.042803,
+      0.118459,
+      0.043147
+    ],
+    "right": [
+      0.032803,
+      0.118459,
+      0.043147
+    ],
+    "separation_m": 0.075606,
+    "scale": 1.18,
+    "rotation": [
+      0.0,
+      0.0871557,
+      0.0,
+      0.9961947
+    ],
+    "translation": [
+      0.0,
+      0.01,
+      -0.005
+    ]
+  }
+}

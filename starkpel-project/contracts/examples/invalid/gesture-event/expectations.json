@@ -1,0 +1,22 @@
+{
+  "end-without-reason.json": {
+    "pointer": "",
+    "keyword": "required"
+  },
+  "start-with-end-reason.json": {
+    "pointer": "",
+    "keyword": "false"
+  },
+  "two-hand-pinch-with-one-hand.json": {
+    "pointer": "/hand",
+    "keyword": "const"
+  },
+  "pinch-with-unknown-param.json": {
+    "pointer": "/params",
+    "keyword": "additionalProperties"
+  },
+  "gesture-id-zero.json": {
+    "pointer": "/gesture_id",
+    "keyword": "minimum"
+  }
+}

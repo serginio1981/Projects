@@ -1,0 +1,16 @@
+{
+  "type": "event",
+  "seq": 2410,
+  "t_ns": 19410000000,
+  "data": {
+    "kind": "warning",
+    "action": "raised",
+    "warning": {
+      "code": "residual_thickness_below_threshold",
+      "severity": "warning",
+      "message": "Residual wall thickness is below the configured threshold.",
+      "subject": null,
+      "since_tick": 2040
+    }
+  }
+}

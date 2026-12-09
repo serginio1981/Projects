@@ -1,0 +1,9 @@
+{
+  "type": "command",
+  "seq": 9,
+  "t_ns": 9,
+  "data": {
+    "name": "shutdown",
+    "params": {}
+  }
+}

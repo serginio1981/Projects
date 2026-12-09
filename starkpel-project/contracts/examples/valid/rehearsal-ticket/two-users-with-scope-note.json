@@ -1,0 +1,23 @@
+{
+  "ticket_format": 1,
+  "ticket_id": "7a1b5c1e-58b1-4a39-8c53-0e6f2f0a9d11",
+  "tenant_id": "demo-tenant",
+  "device_id": "table-0001",
+  "case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f",
+  "case_version": 1,
+  "manifest_sha256": "3230366ae65ae7d4acecba1a5296cc5aaeaca68d84d6499887097b5d7b0b25f5",
+  "authorized_users": [
+    {
+      "user_id": "user-0001",
+      "role": "surgeon"
+    },
+    {
+      "user_id": "user-0002",
+      "role": "case_engineer"
+    }
+  ],
+  "scope_note": "Modelo válido para ensayar la resección septal; no usar para medir el anillo.",
+  "not_before": "2026-01-15T08:00:00Z",
+  "not_after": "2026-01-16T08:00:00Z",
+  "issued_at": "2026-01-14T17:00:00Z"
+}
