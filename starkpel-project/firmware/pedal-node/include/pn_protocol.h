@@ -17,8 +17,11 @@
  * delimiter.
  *
  * This module holds the constants, the raw frame builder and parser, the
- * wire encoder and a byte-oriented stream receiver. It has no state besides
- * the pn_rx_t object owned by the caller.
+ * wire encoder and a byte-oriented stream receiver. The receiver follows the
+ * reference receiver of the shared contract vectors (contracts/vectors/
+ * pedal-frames.json): same receive limit, same order of checks, same reject
+ * reasons and counters. It has no state besides the pn_rx_t object owned by
+ * the caller.
  */
 
 #include <stdbool.h>
@@ -46,20 +49,31 @@
 #define PN_MAX_PAYLOAD_SIZE 8u
 #define PN_MIN_RAW_FRAME_SIZE (PN_HEADER_SIZE + PN_CRC_SIZE)
 #define PN_MAX_RAW_FRAME_SIZE (PN_HEADER_SIZE + PN_MAX_PAYLOAD_SIZE + PN_CRC_SIZE)
-/* COBS adds one byte to any input shorter than 254 bytes. */
-#define PN_MAX_ENCODED_FRAME_SIZE (PN_MAX_RAW_FRAME_SIZE + 1u)
-/* Encoded frame plus the delimiter. */
-#define PN_MAX_WIRE_FRAME_SIZE (PN_MAX_ENCODED_FRAME_SIZE + 1u)
+/* A valid v1 frame on the wire: COBS adds one byte to any input shorter
+ * than 254 bytes, and the delimiter adds another. */
+#define PN_MAX_WIRE_FRAME_SIZE (PN_MAX_RAW_FRAME_SIZE + 2u)
 #define PN_FRAME_DELIMITER 0x00u
 
-/* `inputs` bits. All other bits are 0. */
+/*
+ * Receive limit: the largest number of bytes between two delimiters that a
+ * receiver stores. A longer run is rejected as an overflow. It is larger
+ * than any valid v1 frame on purpose, so that an over-long frame with a
+ * valid CRC is still classified by its content.
+ */
+#define PN_RX_MAX_ENCODED_SIZE 32u
+/* COBS-decoding n bytes yields at most n - 1 bytes. */
+#define PN_RX_MAX_DECODED_SIZE (PN_RX_MAX_ENCODED_SIZE - 1u)
+
+/* `inputs` bits. All other bits must be 0. */
 #define PN_INPUT_CLUTCH_PRESSED 0x01u
 #define PN_INPUT_STOP_ASSERTED 0x02u
 #define PN_INPUT_AUX_PRESSED 0x04u
+#define PN_INPUT_MASK 0x07u
 
-/* `flags` bits. All other bits are 0. */
+/* `flags` bits. All other bits must be 0. */
 #define PN_FLAG_WATCHDOG_RESET 0x01u
 #define PN_FLAG_HOST_TIMEOUT 0x02u
+#define PN_FLAG_MASK 0x03u
 
 /* `event_code` values. */
 #define PN_EVENT_CLUTCH_DOWN 0x01u
@@ -91,7 +105,6 @@ typedef struct {
     uint8_t inputs;
     uint8_t flags;
     uint8_t led_state;
-    uint8_t reserved; /* always sent as 0; reported as received */
 } pn_status_t;
 
 typedef struct {
@@ -99,7 +112,6 @@ typedef struct {
     uint8_t event_code;
     uint8_t inputs; /* state after the event */
     uint8_t flags;
-    uint8_t reserved; /* always sent as 0; reported as received */
 } pn_event_t;
 
 typedef struct {
@@ -112,9 +124,11 @@ typedef struct {
 
 typedef struct {
     uint8_t host_state;
-    uint8_t reserved; /* always sent as 0; reported as received */
 } pn_host_heartbeat_t;
 
+/* The `reserved` bytes of the payloads are not part of these structs: they
+ * are always written as 0, and a received frame whose reserved byte is not 0
+ * is rejected. */
 typedef struct {
     uint8_t type; /* PN_FRAME_* */
     uint16_t seq;
@@ -127,16 +141,42 @@ typedef struct {
     } payload;
 } pn_frame_t;
 
+/* Which end of the link is receiving. Each end accepts only the frame types
+ * addressed to it. */
 typedef enum {
-    PN_PARSE_OK = 0,
-    /* Shorter than header + CRC, longer than the longest v1 frame, or the
-     * payload size does not match the frame type. */
-    PN_PARSE_ERR_SIZE = 1,
-    PN_PARSE_ERR_CRC = 2,
-    PN_PARSE_ERR_VERSION = 3,
-    /* Valid CRC and version, frame type not defined in v1. */
-    PN_PARSE_ERR_TYPE = 4
-} pn_parse_result_t;
+    PN_RECEIVER_NODE = 0, /* accepts HOST_HEARTBEAT and HELLO_REQ */
+    PN_RECEIVER_HOST = 1  /* accepts STATUS, EVENT and HELLO */
+} pn_receiver_t;
+
+/*
+ * Why a received frame was discarded. The values are in the order in which
+ * the checks run; the first check that fails gives the reason.
+ */
+typedef enum {
+    PN_REJECT_NONE = 0,      /* not rejected */
+    PN_REJECT_OVERFLOW = 1,  /* more than PN_RX_MAX_ENCODED_SIZE bytes without a delimiter */
+    PN_REJECT_COBS = 2,      /* malformed COBS */
+    PN_REJECT_TOO_SHORT = 3, /* shorter than header + CRC */
+    PN_REJECT_CRC = 4,       /* CRC mismatch */
+    PN_REJECT_VERSION = 5,   /* proto_version is not PN_PROTO_VERSION */
+    PN_REJECT_TYPE = 6,      /* frame_type unknown or not addressed to this receiver */
+    PN_REJECT_LENGTH = 7,    /* payload size does not match the frame type */
+    PN_REJECT_FIELD = 8      /* a field holds a value that v1 does not define */
+} pn_reject_t;
+
+/* Reject counters. They saturate at UINT32_MAX. */
+typedef struct {
+    uint32_t cobs_errors;    /* PN_REJECT_COBS */
+    uint32_t length_errors;  /* PN_REJECT_OVERFLOW, PN_REJECT_TOO_SHORT, PN_REJECT_LENGTH */
+    uint32_t crc_errors;     /* PN_REJECT_CRC */
+    uint32_t version_errors; /* PN_REJECT_VERSION */
+    uint32_t type_errors;    /* PN_REJECT_TYPE */
+    uint32_t field_errors;   /* PN_REJECT_FIELD */
+} pn_reject_counters_t;
+
+/* Adds one to the counter that corresponds to `reason`. PN_REJECT_NONE
+ * counts nothing. */
+void pn_reject_count(pn_reject_counters_t *counters, pn_reject_t reason);
 
 /*
  * Payload size of a v1 frame type. Returns false if the type is unknown
@@ -146,26 +186,26 @@ bool pn_frame_payload_size(uint8_t frame_type, size_t *size);
 
 /*
  * Serializes a frame into raw (header, payload, CRC). The proto_version byte
- * is PN_PROTO_VERSION and every `reserved` byte is written as 0 regardless of
- * the value in the struct.
+ * is PN_PROTO_VERSION and every `reserved` byte is 0. The other fields are
+ * written as given: the caller is responsible for passing values that v1
+ * defines (a receiver rejects the frame otherwise).
  * Returns the raw size, or 0 if the frame type is unknown or raw_cap is too
  * small (nothing is written in that case).
  */
 size_t pn_frame_build(const pn_frame_t *frame, uint8_t *raw, size_t raw_cap);
 
 /*
- * Validates and deserializes a raw frame. Checks run in this order and the
- * first failure is reported:
- *   1. total size within [PN_MIN_RAW_FRAME_SIZE, PN_MAX_RAW_FRAME_SIZE]
- *   2. CRC
- *   3. proto_version
- *   4. frame_type known
- *   5. payload size matches the frame type
+ * Validates and deserializes a raw frame as seen by `receiver`. Checks, in
+ * order: too short, CRC, version, type, payload length, field values.
  * The CRC is checked before the version because a corrupted version byte is
- * a transmission error, not a protocol mismatch. On any error *out is left
- * untouched.
+ * a transmission error, not a protocol mismatch.
+ * Field checks: reserved bytes and reserved bits of `inputs` and `flags`
+ * must be 0; led_state, event_code and host_state must hold a defined value.
+ * Returns PN_REJECT_NONE and fills *out, or the reject reason (*out is then
+ * left untouched).
  */
-pn_parse_result_t pn_frame_parse(const uint8_t *raw, size_t raw_len, pn_frame_t *out);
+pn_reject_t pn_frame_parse(const uint8_t *raw, size_t raw_len, pn_receiver_t receiver,
+                           pn_frame_t *out);
 
 /*
  * Builds the frame, COBS-encodes it and appends the 0x00 delimiter.
@@ -180,36 +220,36 @@ size_t pn_frame_encode_wire(const pn_frame_t *frame, uint8_t *wire, size_t wire_
 /* ------------------------------------------------------------------------ */
 
 typedef enum {
-    PN_RX_NONE = 0,        /* no complete frame yet (or an empty frame) */
-    PN_RX_FRAME = 1,       /* *out holds a valid frame */
-    PN_RX_ERR_COBS = 2,    /* malformed COBS between two delimiters */
-    PN_RX_ERR_SIZE = 3,    /* too long for any v1 frame, or PN_PARSE_ERR_SIZE */
-    PN_RX_ERR_CRC = 4,     /* PN_PARSE_ERR_CRC */
-    PN_RX_ERR_VERSION = 5, /* PN_PARSE_ERR_VERSION */
-    PN_RX_ERR_TYPE = 6     /* PN_PARSE_ERR_TYPE */
+    PN_RX_NONE = 0,  /* no complete frame yet (or an empty frame) */
+    PN_RX_FRAME = 1, /* *out holds a valid frame */
+    PN_RX_REJECT = 2 /* a frame was discarded; *reason says why */
 } pn_rx_result_t;
 
 typedef struct {
-    uint8_t buf[PN_MAX_ENCODED_FRAME_SIZE];
+    uint8_t buf[PN_RX_MAX_ENCODED_SIZE];
     uint8_t len;
     bool overflow; /* discarding bytes until the next delimiter */
+    pn_receiver_t receiver;
 } pn_rx_t;
 
-void pn_rx_init(pn_rx_t *rx);
+void pn_rx_init(pn_rx_t *rx, pn_receiver_t receiver);
 
 /*
  * Feeds one received byte.
  *
  * Bytes are accumulated until the 0x00 delimiter. At the delimiter the
  * accumulated bytes are COBS-decoded and parsed, and exactly one result other
- * than PN_RX_NONE is returned (a frame or one error). Two consecutive
+ * than PN_RX_NONE is returned (a frame or one reject). Two consecutive
  * delimiters (an empty frame) return PN_RX_NONE and are not an error.
  *
- * If more than PN_MAX_ENCODED_FRAME_SIZE bytes arrive without a delimiter,
- * the receiver discards everything up to the next delimiter and then reports
- * a single PN_RX_ERR_SIZE. After any delimiter the receiver is synchronized
- * again, so garbage on the line costs at most the frame it overlaps.
+ * If more than PN_RX_MAX_ENCODED_SIZE bytes arrive without a delimiter, the
+ * receiver discards everything up to the next delimiter and then reports a
+ * single PN_REJECT_OVERFLOW. After any delimiter the receiver is
+ * synchronized again, so garbage on the line costs at most the frame it
+ * overlaps.
+ *
+ * *out is written only for PN_RX_FRAME and *reason only for PN_RX_REJECT.
  */
-pn_rx_result_t pn_rx_push(pn_rx_t *rx, uint8_t byte, pn_frame_t *out);
+pn_rx_result_t pn_rx_push(pn_rx_t *rx, uint8_t byte, pn_frame_t *out, pn_reject_t *reason);
 
 #endif /* PN_PROTOCOL_H */

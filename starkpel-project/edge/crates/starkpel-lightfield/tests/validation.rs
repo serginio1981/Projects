@@ -255,34 +255,62 @@ fn zero_quaternion_is_rejected_and_scaled_quaternions_are_normalised() {
 
 #[test]
 fn outputs_that_do_not_fit_in_f32_are_rejected() {
-    // Individually valid inputs whose projection scale overflows...
-    let error = rejected(|p| {
-        p.aspect_ratio = 1.0e-38;
-        p.vertical_fov_rad = 1.0e-3;
-    });
-    assert!(matches!(error, RigError::NotRepresentable { .. }), "{error}");
-    // ...or collapses to zero...
-    let error = rejected(|p| {
-        p.aspect_ratio = 3.0e38;
-        p.vertical_fov_rad = f32::from_bits(std::f32::consts::PI.to_bits() - 1);
-    });
-    assert!(matches!(error, RigError::NotRepresentable { .. }), "{error}");
-    // ...or whose depth terms overflow.
-    let error = rejected(|p| {
-        p.near_m = 1.0;
-        p.focal_distance_m = 1.0e30;
-        p.far_m = 3.0e38;
-        p.center_pose = RigPose::IDENTITY;
-    });
-    assert!(matches!(error, RigError::NotRepresentable { .. }), "{error}");
-    // ...or whose outermost eye is too far away.
-    let error = rejected(|p| {
-        p.focal_distance_m = 1.0e35;
-        p.near_m = 1.0e34;
-        p.far_m = 2.0e35;
-        p.view_cone_rad = f32::from_bits(std::f32::consts::PI.to_bits() - 1);
-    });
-    assert!(matches!(error, RigError::NotRepresentable { .. }), "{error}");
+    // Individually valid inputs whose projection scale overflows
+    // (1 / (aspect * tan(fov / 2)) is about 2e41)...
+    assert_eq!(
+        rejected(|p| {
+            p.aspect_ratio = 1.0e-38;
+            p.vertical_fov_rad = 1.0e-3;
+        }),
+        RigError::NotRepresentable {
+            quantity: "projection matrix"
+        }
+    );
+    // ...or collapses to zero (about 2.5e-46, below the smallest f32)...
+    assert_eq!(
+        rejected(|p| {
+            p.aspect_ratio = 3.0e38;
+            p.vertical_fov_rad = f32::from_bits(std::f32::consts::PI.to_bits() - 1);
+        }),
+        RigError::NotRepresentable {
+            quantity: "projection scale"
+        }
+    );
+    // ...or whose depth offset overflows (far * near / (far - near) is 6e38)...
+    assert_eq!(
+        rejected(|p| {
+            p.near_m = 2.0e38;
+            p.focal_distance_m = 2.5e38;
+            p.far_m = 3.0e38;
+            p.center_pose = RigPose::IDENTITY;
+        }),
+        RigError::NotRepresentable {
+            quantity: "projection matrix"
+        }
+    );
+    // ...or whose outermost eye is too far away (about 1e35 * 1.3e7 metres).
+    assert_eq!(
+        rejected(|p| {
+            p.focal_distance_m = 1.0e35;
+            p.near_m = 1.0e34;
+            p.far_m = 2.0e35;
+            p.view_cone_rad = f32::from_bits(std::f32::consts::PI.to_bits() - 1);
+        }),
+        RigError::NotRepresentable {
+            quantity: "view offset"
+        }
+    );
+    // A huge far/near ratio alone is representable (it only costs depth
+    // resolution), so it is accepted.
+    let mut params = base_params();
+    params.near_m = 1.0e-3;
+    params.far_m = 3.0e38;
+    let rig = ViewRig::new(params).expect("representable");
+    for clip_depth in CLIP_RANGES {
+        for view in rig.views(clip_depth) {
+            assert!(view.view.is_finite() && view.projection.is_finite());
+        }
+    }
 }
 
 #[test]

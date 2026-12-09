@@ -576,8 +576,9 @@ impl ViewRig {
     }
 }
 
-/// Rounds a matrix to `f32`. Adding `0.0` first turns `-0.0` into `+0.0` so
-/// that serialised matrices never contain negative zeros.
+/// Rounds a matrix to `f32`. Adding `0.0` after the rounding turns `-0.0`
+/// (an exact negative zero, or a tiny negative entry that underflowed) into
+/// `+0.0`, so that serialised matrices never contain negative zeros.
 fn to_mat4(matrix: DMat4) -> Mat4 {
-    Mat4::from_cols_array(&matrix.to_cols_array().map(|entry| (entry + 0.0) as f32))
+    Mat4::from_cols_array(&matrix.to_cols_array().map(|entry| entry as f32 + 0.0))
 }

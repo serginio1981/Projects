@@ -68,15 +68,10 @@
  * carries them; they are available to the port (debug output) and to tests.
  */
 typedef struct {
-    uint32_t rx_frames_ok;      /* valid HOST_HEARTBEAT or HELLO_REQ frames */
-    uint32_t rx_err_cobs;       /* discarded: malformed COBS */
-    uint32_t rx_err_size;       /* discarded: too long, too short or wrong payload size */
-    uint32_t rx_err_crc;        /* discarded: CRC mismatch */
-    uint32_t rx_err_version;    /* discarded: unknown proto_version */
-    uint32_t rx_err_type;       /* discarded: unknown type, or a node -> host type */
-    uint32_t rx_host_state_unknown; /* accepted heartbeats whose host_state is not defined in v1 */
-    uint32_t tx_frames;         /* frames placed in the transmit queue */
-    uint32_t tx_frames_dropped; /* frames dropped because the queue was full */
+    uint32_t rx_frames;              /* accepted HOST_HEARTBEAT and HELLO_REQ frames */
+    pn_reject_counters_t rx_rejects; /* discarded frames, by cause */
+    uint32_t tx_frames;              /* frames placed in the transmit queue */
+    uint32_t tx_frames_dropped;      /* frames dropped because the queue was full */
 } pn_node_stats_t;
 
 typedef struct {
@@ -89,9 +84,9 @@ typedef struct {
     /* Link state. */
     uint8_t flags;      /* PN_FLAG_* bits */
     uint8_t led_state;  /* PN_LED_* */
-    uint8_t host_state; /* last host_state received; PN_HOST_IDLE if none */
+    uint8_t host_state; /* last host_state received; PN_HOST_IDLE while host_timeout */
     bool hello_pending;
-    uint32_t host_ref_ms; /* time of the last valid heartbeat (or of init) */
+    uint32_t host_ref_ms; /* time of the last valid heartbeat */
 
     /* Schedule. */
     uint32_t next_status_ms;
@@ -115,10 +110,13 @@ typedef struct {
 /*
  * Initializes the node and sends HELLO followed by the boot EVENT.
  *
- * Initial debounced state (safe side): stop asserted, clutch released, aux
- * released. With a healthy closed stop loop the node therefore reports
- * stop_asserted for the first PN_STOP_RELEASE_HOLD_TICKS ms after reset and
- * then sends a stop_released EVENT.
+ * Initial state (safe side):
+ *   - stop asserted, clutch released, aux released. With a healthy closed
+ *     stop loop the node therefore reports stop_asserted for the first
+ *     PN_STOP_RELEASE_HOLD_TICKS ms after reset and then sends a
+ *     stop_released EVENT;
+ *   - host_timeout set, until the first valid HOST_HEARTBEAT arrives;
+ *   - LED in PN_LED_STOPPED_OR_FAULT.
  *
  * Does not feed the watchdog.
  */
@@ -133,6 +131,11 @@ void pn_node_init(pn_node_t *node);
  * host_timeout and the LED; sends HELLO if requested and STATUS if due;
  * hands queued bytes to pn_hal_serial_write; feeds the watchdog if
  * pn_node_loop_progressed() says so.
+ *
+ * LED: PN_LED_STOPPED_OR_FAULT while the stop is asserted, host_timeout is
+ * set or the host reports a fault; otherwise PN_LED_OFF while the host
+ * reports idle (no session), PN_LED_ENGAGED while the clutch is pressed and
+ * the host reports an active session, and PN_LED_IDLE in any other case.
  *
  * Execution time is bounded: every loop inside has a fixed upper bound.
  */

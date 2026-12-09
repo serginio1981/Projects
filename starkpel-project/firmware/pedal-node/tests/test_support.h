@@ -23,7 +23,7 @@ typedef struct {
     ts_frame_fn on_frame; /* optional: called for every valid frame */
     void *ctx;
     uint32_t frames; /* valid frames decoded since ts_link_init */
-    uint32_t errors; /* chunks that did not decode to a valid frame */
+    uint32_t errors; /* frames rejected by the host-side receiver */
     /* The first TS_LOG_CAPACITY frames since the last ts_link_clear. */
     pn_frame_t log[TS_LOG_CAPACITY];
     size_t log_count;
@@ -39,6 +39,12 @@ void ts_link_drain(ts_link_t *link);
 void ts_boot(pn_node_t *node, ts_link_t *link);
 /* `ticks` times: advance the simulated time by 1 ms, tick, drain. */
 void ts_run(pn_node_t *node, ts_link_t *link, uint32_t ticks);
+/*
+ * Like ts_run, with a host that sends HOST_HEARTBEAT(host_state) at 10 Hz:
+ * one frame whenever the simulated time before a tick is a multiple of
+ * 100 ms (so it is processed by the ticks at t = 1, 101, 201, ...).
+ */
+void ts_run_with_host(pn_node_t *node, ts_link_t *link, uint32_t ticks, uint8_t host_state);
 
 /* Queries over the log. */
 size_t ts_count(const ts_link_t *link, uint8_t frame_type);

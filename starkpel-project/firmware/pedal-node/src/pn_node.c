@@ -183,51 +183,31 @@ static void node_sample_inputs(pn_node_t *node, uint32_t now_ms)
 
 static void node_handle_frame(pn_node_t *node, const pn_frame_t *frame, uint32_t now_ms)
 {
-    switch (frame->type) {
-    case PN_FRAME_HOST_HEARTBEAT:
-        sat_inc(&node->stats.rx_frames_ok);
+    /* The receiver only lets through the two host -> node frame types, with
+     * every field already validated. */
+    sat_inc(&node->stats.rx_frames);
+    if (frame->type == PN_FRAME_HOST_HEARTBEAT) {
         node->host_ref_ms = now_ms;
         node->flags = (uint8_t)(node->flags & (uint8_t)~PN_FLAG_HOST_TIMEOUT);
         node->host_state = frame->payload.host_heartbeat.host_state;
-        if (node->host_state > PN_HOST_FAULT) {
-            sat_inc(&node->stats.rx_host_state_unknown);
-        }
-        break;
-    case PN_FRAME_HELLO_REQ:
-        sat_inc(&node->stats.rx_frames_ok);
+    } else { /* PN_FRAME_HELLO_REQ */
         node->hello_pending = true;
-        break;
-    default:
-        /* A well-formed node -> host frame: not addressed to the node. */
-        sat_inc(&node->stats.rx_err_type);
-        break;
     }
 }
 
 static void node_rx_byte_at(pn_node_t *node, uint8_t byte, uint32_t now_ms)
 {
     pn_frame_t frame;
+    pn_reject_t reason = PN_REJECT_NONE;
 
-    switch (pn_rx_push(&node->rx, byte, &frame)) {
-    case PN_RX_NONE:
-        break;
+    switch (pn_rx_push(&node->rx, byte, &frame, &reason)) {
     case PN_RX_FRAME:
         node_handle_frame(node, &frame, now_ms);
         break;
-    case PN_RX_ERR_COBS:
-        sat_inc(&node->stats.rx_err_cobs);
+    case PN_RX_REJECT:
+        pn_reject_count(&node->stats.rx_rejects, reason);
         break;
-    case PN_RX_ERR_CRC:
-        sat_inc(&node->stats.rx_err_crc);
-        break;
-    case PN_RX_ERR_VERSION:
-        sat_inc(&node->stats.rx_err_version);
-        break;
-    case PN_RX_ERR_TYPE:
-        sat_inc(&node->stats.rx_err_type);
-        break;
-    default: /* PN_RX_ERR_SIZE */
-        sat_inc(&node->stats.rx_err_size);
+    default: /* PN_RX_NONE */
         break;
     }
 }
@@ -264,6 +244,9 @@ static uint8_t node_compute_led(const pn_node_t *node)
     if (((node->inputs & PN_INPUT_STOP_ASSERTED) != 0u) ||
         ((node->flags & PN_FLAG_HOST_TIMEOUT) != 0u) || (node->host_state == PN_HOST_FAULT)) {
         return (uint8_t)PN_LED_STOPPED_OR_FAULT;
+    }
+    if (node->host_state == PN_HOST_IDLE) {
+        return (uint8_t)PN_LED_OFF; /* no session */
     }
     if (((node->inputs & PN_INPUT_CLUTCH_PRESSED) != 0u) &&
         (node->host_state == PN_HOST_SESSION_ACTIVE)) {
@@ -341,8 +324,10 @@ void pn_node_init(pn_node_t *node)
     now_ms = pn_hal_millis();
 
     pn_hal_get_identity(&node->identity);
+    /* No host has been heard yet: host_timeout until the first heartbeat. */
+    node->flags = (uint8_t)PN_FLAG_HOST_TIMEOUT;
     if (pn_hal_reset_cause() == PN_RESET_WATCHDOG) {
-        node->flags = (uint8_t)PN_FLAG_WATCHDOG_RESET;
+        node->flags = (uint8_t)(node->flags | PN_FLAG_WATCHDOG_RESET);
     }
 
     /* Every input starts on its safe side and must earn its way out. */
@@ -359,7 +344,7 @@ void pn_node_init(pn_node_t *node)
     node->next_status_ms = now_ms + PN_STATUS_PERIOD_MS;
     node->last_status_ms = now_ms;
 
-    pn_rx_init(&node->rx);
+    pn_rx_init(&node->rx, PN_RECEIVER_NODE);
 
     node->led_state = node_compute_led(node);
     pn_hal_set_led(node->led_state);

@@ -8,7 +8,7 @@
 void ts_link_init(ts_link_t *link, ts_frame_fn on_frame, void *ctx)
 {
     memset(link, 0, sizeof *link);
-    pn_rx_init(&link->rx);
+    pn_rx_init(&link->rx, PN_RECEIVER_HOST);
     link->on_frame = on_frame;
     link->ctx = ctx;
 }
@@ -28,7 +28,8 @@ void ts_link_drain(ts_link_t *link)
 
         for (i = 0u; i < n; i++) {
             pn_frame_t frame;
-            const pn_rx_result_t r = pn_rx_push(&link->rx, buf[i], &frame);
+            pn_reject_t reason = PN_REJECT_NONE;
+            const pn_rx_result_t r = pn_rx_push(&link->rx, buf[i], &frame, &reason);
 
             if (r == PN_RX_FRAME) {
                 link->frames++;
@@ -57,6 +58,22 @@ void ts_run(pn_node_t *node, ts_link_t *link, uint32_t ticks)
     uint32_t i;
 
     for (i = 0u; i < ticks; i++) {
+        pn_hal_sim_advance(1u);
+        pn_node_tick(node);
+        ts_link_drain(link);
+    }
+}
+
+void ts_run_with_host(pn_node_t *node, ts_link_t *link, uint32_t ticks, uint8_t host_state)
+{
+    uint32_t i;
+
+    for (i = 0u; i < ticks; i++) {
+        const uint32_t t = pn_hal_sim_time();
+
+        if ((t % 100u) == 0u) {
+            ts_host_heartbeat((uint16_t)(t / 100u), host_state);
+        }
         pn_hal_sim_advance(1u);
         pn_node_tick(node);
         ts_link_drain(link);
