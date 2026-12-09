@@ -856,27 +856,40 @@ def gen_state_hash() -> dict:
 GENESIS = "0" * 64
 
 
+# Values shared by the session-log vector and the signed ticket vector, so that both describe the same fictitious session.
+DEMO_TENANT = "demo-tenant"
+DEMO_DEVICE = "table-0001"
+DEMO_CASE_ID = "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f"
+DEMO_TICKET_ID = "7a1b5c1e-58b1-4a39-8c53-0e6f2f0a9d11"
+DEMO_MANIFEST_SHA256 = hashlib.sha256(b"example manifest bytes").hexdigest()
+DEMO_USERS = [{"user_id": "user-0001", "role": "surgeon"}, {"user_id": "user-0002", "role": "case_engineer"}]
+# Non-ASCII characters on purpose: hashes and signatures are computed over the exact UTF-8 bytes.
+DEMO_SCOPE_NOTE = "Modelo válido para ensayar la resección septal; no usar para medir el anillo."
+
+
 def gen_session_log(hand_poses: dict, state_hash: dict) -> dict:
     open_hand = hand_poses["right"]["open"]["joints"]
     hand_in_table = [[round(p[0] + 0.05, 6), round(p[1] + 0.20, 6), round(p[2] + 0.10, 6)] for p in open_hand]
-    sh = state_hash["vectors"][2]
+    sh = state_hash["vectors"][1]
+    # 120 Hz fixed step. The session starts 5 s after the runtime (tick 600) and is closed by an orderly shutdown.
     bodies = [
-        (0, "session_start", {
+        (5000000000, "session_start", {
             "log_format": 1, "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10", "started_at": "2026-01-15T14:30:00Z",
             "runtime": {"name": "starkpel-edge", "version": "0.1.0", "target": "x86_64-unknown-linux-gnu"},
-            "tick_rate_hz": 120, "start_tick": 0, "sim": {"quality": "high", "substeps": 8}, "mode": "rehearsal", "tool": "navigate",
-            "case": {"case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f", "case_version": 1,
-                     "manifest_sha256": hashlib.sha256(b"example manifest bytes").hexdigest()},
-            "hands_source": "sim.script", "peripheral_source": "sim_script", "operator": None, "ticket_id": None,
-            "label": "Sesión de demostración"}),
-        (1000000, "input_peripheral", {"tick": 0, "inputs": {"connected": True, "clutch_pressed": False, "stop_asserted": False, "aux_pressed": False}}),
-        (8333333, "input_hands", {"tick": 1, "frame": {"frame_id": 0, "t_capture_ns": 6000000, "source": "sim.script",
-                                                         "hands": [{"handedness": "right", "confidence": 1.0, "joints": hand_in_table}]}}),
-        (16666667, "command", {"tick": 2, "origin": "script", "command": {"name": "set_tool", "params": {"tool": "retract"}},
-                               "status": "applied", "reason": None}),
-        (1000000000, "state_hash", {"tick": 120, "sha256": sh["sha256"], "particle_count": sh["particle_count"], "tet_count": sh["tet_count"],
-                                    "removed_tet_count": len(sh["removed_tets"]), "topology_version": 1}),
-        (2000000000, "session_end", {"tick": 240, "reason": "stopped", "ended_at": "2026-01-15T14:30:02Z", "record_count": 6,
+            "device": {"tenant_id": DEMO_TENANT, "device_id": DEMO_DEVICE},
+            "tick_rate_hz": 120, "start_tick": 600, "sim": {"quality": "high", "substeps": 8}, "mode": "function", "tool": "navigate",
+            "case": {"case_id": DEMO_CASE_ID, "case_version": 1, "manifest_sha256": DEMO_MANIFEST_SHA256},
+            "case_signature_verified": True, "case_identity_confirmed": True,
+            "hands_source": "sim.script", "peripheral_source": "sim_script", "operator": DEMO_USERS[0]["user_id"],
+            "authorized_users": DEMO_USERS, "ticket_id": DEMO_TICKET_ID, "scope_note": DEMO_SCOPE_NOTE}),
+        (5000000000, "input_peripheral", {"tick": 600, "inputs": {"connected": True, "clutch_pressed": False, "stop_asserted": False, "aux_pressed": False}}),
+        (5008333333, "input_hands", {"tick": 601, "frame": {"frame_id": 0, "t_capture_ns": 5006000000, "source": "sim.script",
+                                                            "hands": [{"handedness": "right", "confidence": 1.0, "joints": hand_in_table}]}}),
+        (5016666667, "command", {"tick": 602, "origin": "script", "command": {"name": "set_mode", "params": {"mode": "rehearsal"}},
+                                 "status": "applied", "reason": None}),
+        (6000000000, "state_hash", {"tick": 720, "sha256": sh["sha256"], "particle_count": sh["particle_count"], "tet_count": sh["tet_count"],
+                                    "removed_tet_count": len(sh["removed_tets"]), "topology_version": 0}),
+        (7000000000, "session_end", {"tick": 840, "reason": "shutdown", "ended_at": "2026-01-15T14:30:02Z", "record_count": 6,
                                      "final_state_sha256": sh["sha256"]}),
     ]
     lines, hashes, prev = [], [], GENESIS
@@ -891,8 +904,8 @@ def gen_session_log(hand_poses: dict, state_hash: dict) -> dict:
     cut = len(lines[-1]) // 2
     truncated = b"".join(line + b"\n" for line in lines[:-1]) + lines[-1][:cut]
     tampered_lines = list(lines)
-    assert b'"tool":"retract"' in tampered_lines[3]
-    tampered_lines[3] = tampered_lines[3].replace(b'"tool":"retract"', b'"tool":"resect"')
+    assert b'"mode":"rehearsal"' in tampered_lines[3]
+    tampered_lines[3] = tampered_lines[3].replace(b'"mode":"rehearsal"', b'"mode":"function"')
     tampered = b"".join(line + b"\n" for line in tampered_lines)
     expected = header("Expected values for session-log-chain.jsonl and its two negative variants.")
     expected.update({
@@ -905,7 +918,7 @@ def gen_session_log(hand_poses: dict, state_hash: dict) -> dict:
             "truncated": {"file": "session-log-chain.truncated.jsonl", "why": "The file ends in the middle of the last record (no line feed), as after a crash.",
                           "expected_complete_records": 5, "expected_truncated_tail_bytes": cut, "expected_last_record_sha256": hashes[4],
                           "expected_verdict": "chain valid for the 5 complete records; log incomplete (truncated tail, no session_end)"},
-            "tampered": {"file": "session-log-chain.tampered.jsonl", "why": "Record 3 was edited after the fact (tool retract -> resect) without recomputing the chain.",
+            "tampered": {"file": "session-log-chain.tampered.jsonl", "why": "Record 3 was edited after the fact (mode rehearsal -> function) without recomputing the chain.",
                          "tampered_seq": 3, "expected_first_broken_seq": 4,
                          "expected_verdict": "chain broken at record 4: its prev does not equal the SHA-256 of line 3; records 0..3 cannot be told apart from an honest prefix"},
         },
@@ -927,20 +940,20 @@ def gen_signed_envelope() -> dict:
     private_key = Ed25519PrivateKey.generate()  # lives only in this process
     other_key = Ed25519PrivateKey.generate()
     raw = lambda k: k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    manifest_sha = hashlib.sha256(b"example manifest bytes").hexdigest()
-    ticket = {"ticket_format": 1, "ticket_id": "7a1b5c1e-58b1-4a39-8c53-0e6f2f0a9d11", "tenant_id": "demo-tenant", "device_id": "table-0001",
-              "case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f", "case_version": 1, "manifest_sha256": manifest_sha,
-              "authorized_users": ["user-0001", "user-0002"], "not_before": "2026-01-15T08:00:00Z", "not_after": "2026-01-16T08:00:00Z",
-              "issued_at": "2026-01-14T17:00:00Z"}
+    ticket = {"ticket_format": 1, "ticket_id": DEMO_TICKET_ID, "tenant_id": DEMO_TENANT, "device_id": DEMO_DEVICE,
+              "case_id": DEMO_CASE_ID, "case_version": 1, "manifest_sha256": DEMO_MANIFEST_SHA256,
+              "authorized_users": DEMO_USERS, "scope_note": DEMO_SCOPE_NOTE,
+              "not_before": "2026-01-15T08:00:00Z", "not_after": "2026-01-16T08:00:00Z", "issued_at": "2026-01-14T17:00:00Z"}
     ota = {"ota_format": 1, "release_id": "c2d1b7a0-9f3e-4b7c-8a55-3e1f0d9c8b7a", "component": "starkpel-edge", "channel": "beta", "version": "0.2.0",
            "target": "x86_64-unknown-linux-gnu",
            "artifacts": [{"name": "starkpel-edge-0.2.0.bin", "url": "https://updates.example.invalid/starkpel-edge/0.2.0/starkpel-edge-0.2.0.bin",
                           "size_bytes": 1048576, "sha256": hashlib.sha256(b"example artifact bytes").hexdigest()}],
            "min_current_version": "0.1.0", "allow_downgrade": False, "issued_at": "2026-01-10T12:00:00Z", "not_after": "2026-04-10T12:00:00Z"}
-    # The ticket is serialised with indentation and the OTA manifest compactly, on purpose: the signature covers
-    # the exact bytes, whatever their formatting. Re-serialising a payload before verifying breaks the signature.
+    # The ticket is serialised with indentation and with its non-ASCII characters as raw UTF-8, and the OTA manifest
+    # compactly, on purpose: the signature covers the exact bytes, whatever their formatting. Re-serialising a payload
+    # before verifying breaks the signature.
     documents = []
-    for name, doc_type, payload in [("rehearsal_ticket", "rehearsal-ticket", json.dumps(ticket, indent=2).encode("utf-8")),
+    for name, doc_type, payload in [("rehearsal_ticket", "rehearsal-ticket", json.dumps(ticket, indent=2, ensure_ascii=False).encode("utf-8")),
                                     ("ota_manifest", "ota-manifest", json.dumps(ota, separators=(",", ":")).encode("utf-8"))]:
         sig = private_key.sign(payload)
         documents.append({"name": name, "payload_schema": doc_type, "payload_utf8": payload.decode("utf-8"), "payload_hex": payload.hex(),
@@ -953,7 +966,7 @@ def gen_signed_envelope() -> dict:
     tampered_payload = payload.replace(b'"case_version": 1', b'"case_version": 2')
     assert tampered_payload != payload
     bad_sig = bytes([sig[0] ^ 0x01]) + sig[1:]
-    reserialised = json.dumps(json.loads(payload), separators=(",", ":")).encode("utf-8")
+    reserialised = json.dumps(json.loads(payload), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     assert reserialised != payload
     invalid = [
         {"name": "payload_field_changed", "why": "case_version was changed from 1 to 2 after signing.",

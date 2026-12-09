@@ -1,7 +1,6 @@
 //! XPBD soft tissue on a tetrahedral mesh.
 
 use glam::{DVec3, Vec3};
-use sha2::{Digest, Sha256};
 
 use crate::config::{Material, Quality, SimConfig};
 use crate::error::{MeshError, SimError};
@@ -15,8 +14,8 @@ use crate::kernel::{
 };
 use crate::mesh::{TetMesh, NO_TET};
 use crate::model::{
-    GrabId, GrabNode, GrabState, NearestNode, RayInterval, RemovalReport, Snapshot, StepStats,
-    SurfaceProximity, TissueModel,
+    state_hash_of, GrabId, GrabNode, GrabState, NearestNode, RayInterval, RemovalReport, Snapshot,
+    StepStats, SurfaceProximity, TissueModel,
 };
 use crate::region::{BladeSweep, Region};
 
@@ -31,8 +30,12 @@ const RAY_MERGE_TOLERANCE: f64 = 1.0e-7;
 /// lumped: each live tetrahedron gives a quarter of `density * rest volume` to each of its
 /// nodes. Fixed nodes and nodes without live tetrahedra have zero inverse mass.
 ///
-/// Everything is single threaded and iterates in index order, so the results depend only on
-/// the sequence of calls and their arguments.
+/// Everything is single threaded and iterates in a fixed order, so the results depend only on
+/// the sequence of calls and their arguments. Within a substep the constraints are solved in
+/// the order distances, volumes, grab attachments; distances and volumes are each sorted by
+/// the colour of a greedy colouring of the original mesh (constraints of one colour share no
+/// node) and then by index. The colouring is not used for parallelism: it only keeps
+/// consecutive constraints independent, which lets the processor overlap them.
 #[derive(Debug, Clone)]
 pub struct XpbdTissue {
     material: Material,
@@ -47,6 +50,10 @@ pub struct XpbdTissue {
     edges: Vec<[u32; 2]>,
     edge_rest: Vec<f32>,
     tet_edges: Vec<[u32; 6]>,
+    /// Edge indices in solve order (by colour, then by index).
+    edge_order: Vec<u32>,
+    /// Tetrahedron indices in solve order (by colour, then by index).
+    tet_order: Vec<u32>,
 
     // Dynamic state (what a snapshot stores).
     pos: Vec<Vec3>,
@@ -118,11 +125,31 @@ impl XpbdTissue {
             }
             tet_edges[(slot / 6) as usize][(slot % 6) as usize] = (edges.len() - 1) as u32;
         }
-        let edge_rest: Vec<f32> =
-            edges.iter().map(|[i, j]| (nodes[*i as usize] - nodes[*j as usize]).length()).collect();
+        let edge_rest: Vec<f32> = edges
+            .iter()
+            .map(|[i, j]| (nodes[*i as usize] - nodes[*j as usize]).length())
+            .collect();
+
+        // The state is `f32`: a mesh whose lengths or volumes underflow or overflow that
+        // format cannot be simulated (the validation of `TetMesh` is scale free).
+        let representable = |x: f32| x.is_finite() && x > 0.0;
+        if !edge_rest.iter().all(|l| representable(*l))
+            || !rest_volume.iter().all(|v| representable(*v as f32))
+            || !rest_volume
+                .iter()
+                .all(|v| representable((f64::from(material.density) * *v * 0.25) as f32))
+        {
+            return Err(SimError::InvalidParameter(
+                "mesh dimensions or element masses are outside the range of f32",
+            ));
+        }
 
         let n = nodes.len();
+        let edge_order = solve_order(&colour_by_shared_nodes(n, &edges));
+        let tet_order = solve_order(&colour_by_shared_nodes(n, tets));
         let mut tissue = Self {
+            edge_order,
+            tet_order,
             material,
             config,
             tets: tets.to_vec(),
@@ -156,6 +183,11 @@ impl XpbdTissue {
             attach: Vec::new(),
         };
         tissue.rebuild_derived();
+        if !tissue.mass.iter().all(|m| m.is_finite()) {
+            return Err(SimError::InvalidParameter(
+                "mesh dimensions or element masses are outside the range of f32",
+            ));
+        }
         Ok(tissue)
     }
 
@@ -181,12 +213,18 @@ impl XpbdTissue {
 
     /// Sets gravity (m/s^2).
     pub fn set_gravity(&mut self, gravity: Vec3) -> Result<(), SimError> {
-        self.set_config(SimConfig { gravity, ..self.config })
+        self.set_config(SimConfig {
+            gravity,
+            ..self.config
+        })
     }
 
     /// Sets the number of substeps per step directly (see also [`TissueModel::set_quality`]).
     pub fn set_substeps(&mut self, substeps: u32) -> Result<(), SimError> {
-        self.set_config(SimConfig { substeps, ..self.config })
+        self.set_config(SimConfig {
+            substeps,
+            ..self.config
+        })
     }
 
     // ----- fixed nodes ---------------------------------------------------------------------
@@ -245,7 +283,10 @@ impl XpbdTissue {
 
     /// Whether `node` still belongs to at least one live tetrahedron.
     pub fn is_node_active(&self, node: u32) -> bool {
-        self.node_active.get(node as usize).copied().unwrap_or(false)
+        self.node_active
+            .get(node as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Lumped node masses in kilograms (zero for inactive nodes; fixed nodes keep their mass
@@ -324,7 +365,12 @@ impl XpbdTissue {
     /// an unknown id.
     pub fn grab_targets(&self, id: GrabId) -> Option<Vec<(u32, Vec3)>> {
         let grab = self.grabs.iter().find(|g| g.id == id)?;
-        Some(grab.nodes.iter().map(|n| (n.node, grab.target + n.offset)).collect())
+        Some(
+            grab.nodes
+                .iter()
+                .map(|n| (n.node, grab.target + n.offset))
+                .collect(),
+        )
     }
 
     // ----- internals -----------------------------------------------------------------------
@@ -355,11 +401,7 @@ impl XpbdTissue {
             for &e in &self.tet_edges[t] {
                 self.edge_use[e as usize] += 1;
             }
-            self.active_tets.push(VolumeConstraint {
-                nodes: *tet,
-                rest: volume as f32,
-                compliance: self.material.volume_compliance * volume as f32,
-            });
+            // Surface triangles in (tetrahedron, local face) order.
             for (f, idx) in TET_FACES.iter().enumerate() {
                 let other = self.neighbors[t][f];
                 if other == NO_TET || self.removed[other as usize] {
@@ -368,26 +410,39 @@ impl XpbdTissue {
             }
         }
 
+        // Active constraints in solve order.
+        for &t in &self.tet_order {
+            let t = t as usize;
+            if !self.removed[t] {
+                self.active_tets.push(VolumeConstraint {
+                    nodes: self.tets[t],
+                    rest: self.rest_volume[t] as f32,
+                    compliance: self.material.volume_compliance,
+                });
+            }
+        }
         self.active_edges.clear();
-        for (e, [i, j]) in self.edges.iter().enumerate() {
+        for &e in &self.edge_order {
+            let e = e as usize;
             if self.edge_use[e] > 0 {
-                let rest = self.edge_rest[e];
+                let [i, j] = self.edges[e];
                 self.active_edges.push(DistanceConstraint {
-                    i: *i,
-                    j: *j,
-                    rest,
-                    compliance: self.material.distance_compliance / rest,
+                    i,
+                    j,
+                    rest: self.edge_rest[e],
+                    compliance: self.material.distance_compliance,
                 });
             }
         }
 
-        for i in 0..n {
-            let m = mass[i] as f32;
-            let active = mass[i] > 0.0;
+        for (i, &exact_mass) in mass.iter().enumerate() {
+            let m = exact_mass as f32;
+            let active = exact_mass > 0.0;
+            let dynamic = active && !self.fixed[i] && m > 0.0;
             self.mass[i] = m;
             self.node_active[i] = active;
-            self.inv_mass[i] = if active && !self.fixed[i] && m > 0.0 { 1.0 / m } else { 0.0 };
-            if self.inv_mass[i] == 0.0 {
+            self.inv_mass[i] = if dynamic { 1.0 / m } else { 0.0 };
+            if !dynamic {
                 self.vel[i] = Vec3::ZERO;
             }
         }
@@ -411,7 +466,10 @@ impl XpbdTissue {
         }
         self.rebuild_derived();
         self.surface_version = self.surface_version.wrapping_add(1);
-        RemovalReport { tets_removed: to_remove.len() as u32, rest_volume_removed: volume }
+        RemovalReport {
+            tets_removed: to_remove.len() as u32,
+            rest_volume_removed: volume,
+        }
     }
 
     fn measure(&self) -> StepStats {
@@ -444,7 +502,8 @@ impl XpbdTissue {
         }
         let mut max_grab_distance = 0.0_f32;
         for a in &self.attach {
-            max_grab_distance = max_grab_distance.max((self.pos[a.node as usize] - a.target).length());
+            max_grab_distance =
+                max_grab_distance.max((self.pos[a.node as usize] - a.target).length());
         }
         StepStats {
             step_index: self.step_index,
@@ -468,6 +527,44 @@ impl XpbdTissue {
             && self.pos.iter().all(|p| p.is_finite())
             && self.vel.iter().all(|v| v.is_finite())
     }
+}
+
+/// Greedy colouring of `items` (edges or tetrahedra given by their nodes): two items that
+/// share a node never get the same colour. Items are visited in index order and take the
+/// smallest colour not yet used at any of their nodes, so the result is deterministic.
+fn colour_by_shared_nodes<const K: usize>(node_count: usize, items: &[[u32; K]]) -> Vec<u32> {
+    // Per node, a bitset of the colours already taken by items at that node.
+    let mut used: Vec<Vec<u64>> = vec![Vec::new(); node_count];
+    let mut colours = Vec::with_capacity(items.len());
+    for item in items {
+        let mut word = 0usize;
+        let colour = loop {
+            let mut taken = 0u64;
+            for &node in item {
+                taken |= used[node as usize].get(word).copied().unwrap_or(0);
+            }
+            if taken != u64::MAX {
+                break word * 64 + (!taken).trailing_zeros() as usize;
+            }
+            word += 1;
+        };
+        for &node in item {
+            let bits = &mut used[node as usize];
+            if bits.len() <= colour / 64 {
+                bits.resize(colour / 64 + 1, 0);
+            }
+            bits[colour / 64] |= 1u64 << (colour % 64);
+        }
+        colours.push(colour as u32);
+    }
+    colours
+}
+
+/// Item indices sorted by colour and, within a colour, by index.
+fn solve_order(colours: &[u32]) -> Vec<u32> {
+    let mut order: Vec<u32> = (0..colours.len() as u32).collect();
+    order.sort_by_key(|&i| (colours[i as usize], i));
+    order
 }
 
 impl TissueModel for XpbdTissue {
@@ -535,7 +632,9 @@ impl TissueModel for XpbdTissue {
         if !self.state_is_finite(&stats) {
             self.pos.copy_from_slice(&self.backup_pos);
             self.vel.copy_from_slice(&self.backup_vel);
-            return Err(SimError::Diverged { step: self.step_index });
+            return Err(SimError::Diverged {
+                step: self.step_index,
+            });
         }
         self.step_index += 1;
         Ok(stats)
@@ -554,7 +653,11 @@ impl TissueModel for XpbdTissue {
             let offset = *p - center;
             let distance = offset.length();
             if distance < radius {
-                nodes.push(GrabNode { node: i as u32, offset, weight: 1.0 - distance / radius });
+                nodes.push(GrabNode {
+                    node: i as u32,
+                    offset,
+                    weight: 1.0 - distance / radius,
+                });
             }
         }
         // A node exactly at the rim would get weight 0; `distance < radius` can still round
@@ -565,7 +668,11 @@ impl TissueModel for XpbdTissue {
         }
         let id = GrabId(self.next_grab_id);
         self.next_grab_id = next;
-        self.grabs.push(GrabState { id, target: center, nodes });
+        self.grabs.push(GrabState {
+            id,
+            target: center,
+            nodes,
+        });
         Some(id)
     }
 
@@ -573,8 +680,11 @@ impl TissueModel for XpbdTissue {
         if !target.is_finite() {
             return Err(SimError::InvalidParameter("grab target must be finite"));
         }
-        let grab =
-            self.grabs.iter_mut().find(|g| g.id == id).ok_or(SimError::UnknownGrab(id.0))?;
+        let grab = self
+            .grabs
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or(SimError::UnknownGrab(id.0))?;
         grab.target = target;
         Ok(())
     }
@@ -589,6 +699,10 @@ impl TissueModel for XpbdTissue {
         let count = self.grabs.len();
         self.grabs.clear();
         count
+    }
+
+    fn grab_count(&self) -> usize {
+        self.grabs.len()
     }
 
     fn resect(&mut self, region: &Region) -> RemovalReport {
@@ -619,7 +733,9 @@ impl TissueModel for XpbdTissue {
         let tris = sweep.triangles().map(|t| t.map(|p| p.as_dvec3()));
         let corners = [sweep.a0, sweep.b0, sweep.a1, sweep.b1];
         let lo = corners.iter().fold(Vec3::INFINITY, |acc, p| acc.min(*p));
-        let hi = corners.iter().fold(Vec3::NEG_INFINITY, |acc, p| acc.max(*p));
+        let hi = corners
+            .iter()
+            .fold(Vec3::NEG_INFINITY, |acc, p| acc.max(*p));
 
         let mut edge_cut = vec![false; self.edges.len()];
         let mut any = false;
@@ -634,7 +750,10 @@ impl TissueModel for XpbdTissue {
                 continue;
             }
             let (pd, qd) = (p.as_dvec3(), q.as_dvec3());
-            if tris.iter().any(|t| segment_hits_triangle(pd, qd, t[0], t[1], t[2])) {
+            if tris
+                .iter()
+                .any(|t| segment_hits_triangle(pd, qd, t[0], t[1], t[2]))
+            {
                 edge_cut[e] = true;
                 any = true;
             }
@@ -687,7 +806,9 @@ impl TissueModel for XpbdTissue {
         if !snapshot.positions.iter().all(|p| p.is_finite())
             || !snapshot.velocities.iter().all(|v| v.is_finite())
         {
-            return Err(SimError::SnapshotMismatch("non-finite position or velocity"));
+            return Err(SimError::SnapshotMismatch(
+                "non-finite position or velocity",
+            ));
         }
         for grab in &snapshot.grabs {
             let ok = grab.target.is_finite()
@@ -755,7 +876,10 @@ impl TissueModel for XpbdTissue {
         merged
             .into_iter()
             .filter(|(start, end)| end - start > RAY_MERGE_TOLERANCE)
-            .map(|(start, end)| RayInterval { t_enter: start as f32, t_exit: end as f32 })
+            .map(|(start, end)| RayInterval {
+                t_enter: start as f32,
+                t_exit: end as f32,
+            })
             .collect()
     }
 
@@ -773,7 +897,10 @@ impl TissueModel for XpbdTissue {
                 best = Some((i as u32, d2));
             }
         }
-        best.map(|(node, d2)| NearestNode { node, distance: d2.sqrt() })
+        best.map(|(node, d2)| NearestNode {
+            node,
+            distance: d2.sqrt(),
+        })
     }
 
     fn distance_to_surface(&self, point: Vec3) -> Option<SurfaceProximity> {
@@ -798,15 +925,93 @@ impl TissueModel for XpbdTissue {
     }
 
     fn state_hash(&self) -> [u8; 32] {
-        let mut hasher = Sha256::new();
-        let mut buffer = Vec::with_capacity(self.pos.len() * 12);
-        for p in &self.pos {
-            buffer.extend_from_slice(&p.x.to_le_bytes());
-            buffer.extend_from_slice(&p.y.to_le_bytes());
-            buffer.extend_from_slice(&p.z.to_le_bytes());
+        state_hash_of(&self.pos, &self.removed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colouring_separates_items_that_share_a_node() {
+        let mesh = TetMesh::block([3, 4, 2], Vec3::new(0.03, 0.04, 0.02), Vec3::ZERO).unwrap();
+        let tissue = XpbdTissue::new(&mesh, Material::default(), SimConfig::default()).unwrap();
+        let node_count = mesh.nodes().len();
+
+        fn check<const K: usize>(node_count: usize, items: &[[u32; K]]) -> u32 {
+            let colours = colour_by_shared_nodes(node_count, items);
+            assert_eq!(colours.len(), items.len());
+            // No node sees the same colour twice.
+            let mut seen = vec![Vec::<u32>::new(); node_count];
+            for (item, &colour) in items.iter().zip(&colours) {
+                for &node in item {
+                    assert!(
+                        !seen[node as usize].contains(&colour),
+                        "colour {colour} repeats at node {node}"
+                    );
+                    seen[node as usize].push(colour);
+                }
+            }
+            // The solve order is a permutation, sorted by colour and then by index.
+            let order = solve_order(&colours);
+            let mut sorted = order.clone();
+            sorted.sort_unstable();
+            assert_eq!(sorted, (0..items.len() as u32).collect::<Vec<_>>());
+            for pair in order.windows(2) {
+                let (a, b) = (pair[0] as usize, pair[1] as usize);
+                assert!((colours[a], a) < (colours[b], b));
+            }
+            colours.iter().max().map_or(0, |c| c + 1)
         }
-        hasher.update(buffer);
-        hasher.update(pack_bits(&self.removed));
-        hasher.finalize().into()
+        let edge_colours = check(node_count, &tissue.edges);
+        let tet_colours = check(node_count, &tissue.tets);
+        // At least as many colours as the largest number of items around one node: 14 edges
+        // and 48 tetrahedra at the interior nodes that end the cell diagonals.
+        assert!(edge_colours >= 14, "{edge_colours} edge colours");
+        assert!(tet_colours >= 48, "{tet_colours} tetrahedron colours");
+        // More than 64 colours need a second bitset word; make sure that path works too.
+        let star: Vec<[u32; 2]> = (1..=100).map(|n| [0, n]).collect();
+        let colours = colour_by_shared_nodes(101, &star);
+        assert_eq!(colours, (0..100).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn active_constraints_follow_the_removed_set() {
+        let mesh = TetMesh::block([2, 2, 2], Vec3::splat(0.02), Vec3::ZERO).unwrap();
+        let mut tissue = XpbdTissue::new(&mesh, Material::default(), SimConfig::default()).unwrap();
+        assert_eq!(tissue.active_tets.len(), 48);
+        assert_eq!(tissue.active_edges.len(), tissue.edge_count());
+        // Unique edges of a 2x2x2 block: 54 axis edges, 36 face diagonals, 8 body diagonals.
+        assert_eq!(tissue.edge_count(), 98);
+        let rest_lengths_ok = tissue.active_edges.iter().all(|c| {
+            let d = (mesh.nodes()[c.i as usize] - mesh.nodes()[c.j as usize]).length();
+            c.rest == d && c.i < c.j
+        });
+        assert!(rest_lengths_ok);
+
+        // Remove one whole cell: its body diagonal and the face diagonals and edges that no
+        // other cell uses disappear from the distance constraints.
+        let report = tissue.resect(&Region::sphere(Vec3::splat(0.005), 0.005));
+        assert_eq!(report.tets_removed, 6);
+        assert_eq!(tissue.active_tets.len(), 42);
+        // Lost: 1 body diagonal, 3 outer face diagonals, 3 outer edges at the block corner.
+        assert_eq!(tissue.live_edge_count(), 98 - 7);
+        for c in &tissue.active_tets {
+            let index = tissue.tets.iter().position(|t| *t == c.nodes).unwrap();
+            assert!(!tissue.removed[index]);
+        }
+        // Every active edge belongs to at least one live tetrahedron.
+        for c in &tissue.active_edges {
+            let used = tissue
+                .tets
+                .iter()
+                .enumerate()
+                .any(|(t, tet)| !tissue.removed[t] && tet.contains(&c.i) && tet.contains(&c.j));
+            assert!(used, "edge ({}, {}) has no live tetrahedron", c.i, c.j);
+        }
+        // The corner node of the removed cell is orphaned.
+        assert!(!tissue.is_node_active(0));
+        assert_eq!(tissue.inverse_masses()[0], 0.0);
     }
 }

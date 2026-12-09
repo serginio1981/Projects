@@ -18,6 +18,7 @@
     "steps",
     "measurement_definitions",
     "annotation_vocabulary",
+    "plan_approaches",
     "warning_thresholds"
   ],
   "properties": {
@@ -47,7 +48,7 @@
     },
     "tools_enabled": {
       "type": "array",
-      "description": "Tools offered for this procedure. 'navigate' must be included.",
+      "description": "Tools offered for this procedure. 'navigate' must be included. The auxiliary pedal cycles through them in the canonical tool order.",
       "items": {
         "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool"
       },
@@ -63,12 +64,19 @@
       "additionalProperties": false,
       "required": [
         "allowed",
+        "recommended_phase_index",
         "motion_scale"
       ],
       "properties": {
         "allowed": {
           "type": "boolean",
           "description": "False disables rehearsal mode for the case even when it has a simulation region."
+        },
+        "recommended_phase_index": {
+          "type": "integer",
+          "description": "Recorded phase recommended for the rehearsal. Below the phase count of the bundle; when the bundle has a simulation region it must equal sim_region.rest_phase_index.",
+          "minimum": 0,
+          "maximum": 65534
         },
         "motion_scale": {
           "type": "number",
@@ -109,7 +117,7 @@
       "maxItems": 32
     },
     "default_view": {
-      "description": "Id of the view applied when the case is loaded and by reset view. When null the default model transform is translation [0, 0.15, 0], identity rotation, scale 1.",
+      "description": "Id of the view applied when a session starts and by reset view. When null the default model transform is translation [0, 0.15, 0], identity rotation, scale 1.",
       "anyOf": [
         {
           "type": "null"
@@ -246,6 +254,31 @@
         }
       },
       "maxItems": 128
+    },
+    "plan_approaches": {
+      "type": "array",
+      "description": "Surgical approaches offered by the plan form (submit_plan). May be empty: the form then takes a free label.",
+      "items": {
+        "type": "object",
+        "description": "One approach.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+          },
+          "label": {
+            "type": "string",
+            "description": "Label.",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        }
+      },
+      "maxItems": 32
     },
     "warning_thresholds": {
       "type": "object",

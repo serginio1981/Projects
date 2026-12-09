@@ -2,9 +2,11 @@
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::config::Quality;
 use crate::error::SimError;
+use crate::geom::pack_bits;
 use crate::region::{BladeSweep, Region};
 
 /// Handle of an active grab, returned by [`TissueModel::grab_begin`].
@@ -47,7 +49,10 @@ pub struct RemovalReport {
 
 impl RemovalReport {
     /// A report for an operation that removed nothing.
-    pub const NONE: RemovalReport = RemovalReport { tets_removed: 0, rest_volume_removed: 0.0 };
+    pub const NONE: RemovalReport = RemovalReport {
+        tets_removed: 0,
+        rest_volume_removed: 0.0,
+    };
 }
 
 /// One stretch of live tissue crossed by a ray: the ray is inside tissue for parameters in
@@ -90,6 +95,29 @@ pub struct SurfaceProximity {
     pub point: Vec3,
     /// Index into [`TissueModel::surface_triangles`] of the triangle holding that point.
     pub triangle: u32,
+}
+
+/// State hash of the session-log contract for an arbitrary particle set.
+///
+/// SHA-256 over the positions (`x`, `y`, `z` of each particle as little-endian `f32`, in
+/// particle order) followed by the removed-tetrahedron bitmap: `ceil(removed.len() / 8)` bytes,
+/// tetrahedron `i` in bit `i % 8` (least significant bit first) of byte `i / 8`, `1` = removed,
+/// unused bits zero.
+///
+/// The hash covers raw bit patterns: `-0.0` and `0.0` hash differently. Every
+/// [`TissueModel::state_hash`] must return this function applied to its positions and removal
+/// flags, so that a replay can be checked whatever the model.
+pub fn state_hash_of(positions: &[Vec3], removed: &[bool]) -> [u8; 32] {
+    let mut bytes = Vec::with_capacity(positions.len() * 12);
+    for p in positions {
+        bytes.extend_from_slice(&p.x.to_le_bytes());
+        bytes.extend_from_slice(&p.y.to_le_bytes());
+        bytes.extend_from_slice(&p.z.to_le_bytes());
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    hasher.update(pack_bits(removed));
+    hasher.finalize().into()
 }
 
 /// One grabbed node of a grab.
@@ -172,6 +200,11 @@ pub trait TissueModel {
     /// Number of tetrahedra that have not been removed.
     fn live_tet_count(&self) -> usize;
 
+    /// Number of tetrahedra removed so far.
+    fn removed_tet_count(&self) -> usize {
+        self.tet_count() - self.live_tet_count()
+    }
+
     /// Current node positions in metres, indexed by node.
     fn positions(&self) -> &[Vec3];
 
@@ -200,6 +233,9 @@ pub trait TissueModel {
 
     /// Ends every grab and returns how many were active.
     fn release_all_grabs(&mut self) -> usize;
+
+    /// Number of active grabs.
+    fn grab_count(&self) -> usize;
 
     /// Removes the live tetrahedra whose centroid, in the current configuration, is inside
     /// `region`.
@@ -239,8 +275,9 @@ pub trait TissueModel {
     /// surface or `point` is not finite.
     fn distance_to_surface(&self, point: Vec3) -> Option<SurfaceProximity>;
 
-    /// SHA-256 of the state: node positions (`x`, `y`, `z` as little-endian `f32`, in node
-    /// order) followed by the removed-tetrahedron bitmap (tetrahedron `i` is bit `i % 8`,
-    /// least significant bit first, of byte `i / 8`; `ceil(tet_count / 8)` bytes).
+    /// SHA-256 of the state as defined by [`state_hash_of`]: node positions (`x`, `y`, `z` as
+    /// little-endian `f32`, in node order) followed by the removed-tetrahedron bitmap
+    /// (tetrahedron `i` is bit `i % 8`, least significant bit first, of byte `i / 8`;
+    /// `ceil(tet_count / 8)` bytes).
     fn state_hash(&self) -> [u8; 32];
 }

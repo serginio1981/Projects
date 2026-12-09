@@ -37,23 +37,32 @@ fn description_carries_exactly_what_the_rig_reports() {
         assert_eq!(description.quilt, None);
 
         let layout = quilt(params.view_count);
-        let with_quilt = description
-            .clone()
-            .with_quilt(&layout, PixelOrigin::TopLeft)
-            .expect("matching view count");
-        let quilt_description = with_quilt.quilt.as_ref().expect("quilt attached");
-        assert_eq!(quilt_description.params, *layout.params());
-        assert_eq!(quilt_description.pixel_origin, PixelOrigin::TopLeft);
-        assert_eq!(quilt_description.tile_width_px, 320);
-        assert_eq!(quilt_description.tile_height_px, 180);
-        assert_eq!(quilt_description.view_rects, layout.view_rects(PixelOrigin::TopLeft));
-        // Attaching the quilt changes nothing else.
-        assert_eq!(
-            ViewSetDescription {
-                quilt: None,
-                ..with_quilt
-            },
-            description
+        for pixel_origin in [PixelOrigin::TopLeft, PixelOrigin::BottomLeft] {
+            let with_quilt = description
+                .clone()
+                .with_quilt(&layout, pixel_origin)
+                .expect("matching view count");
+            let quilt_description = with_quilt.quilt.as_ref().expect("quilt attached");
+            assert_eq!(quilt_description.params, *layout.params());
+            assert_eq!(quilt_description.pixel_origin, pixel_origin);
+            assert_eq!(quilt_description.tile_width_px, 320);
+            assert_eq!(quilt_description.tile_height_px, 180);
+            assert_eq!(quilt_description.view_rects, layout.view_rects(pixel_origin));
+            assert_eq!(*quilt_description, layout.describe(pixel_origin));
+            // Attaching the quilt changes nothing else.
+            assert_eq!(
+                ViewSetDescription {
+                    quilt: None,
+                    ..with_quilt
+                },
+                description
+            );
+        }
+        // The two pixel origins describe the same tiles with y mirrored, so
+        // the rectangles of a multi-row quilt must differ.
+        assert_ne!(
+            layout.describe(PixelOrigin::TopLeft).view_rects,
+            layout.describe(PixelOrigin::BottomLeft).view_rects
         );
     }
 }

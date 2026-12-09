@@ -76,7 +76,11 @@ impl Region {
                 }
                 let ab = *b - *a;
                 let len_sq = ab.length_squared();
-                let t = if len_sq > 0.0 { ((p - *a).dot(ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
+                let t = if len_sq > 0.0 {
+                    ((p - *a).dot(ab) / len_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 let closest = *a + ab * t;
                 (p - closest).length_squared() <= radius * radius
             }
@@ -138,9 +142,18 @@ mod tests {
         let c = Region::capsule(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), 0.5);
         assert!(c.contains(Vec3::new(1.0, 0.49, 0.0)));
         assert!(!c.contains(Vec3::new(1.0, 0.51, 0.0)));
-        assert!(c.contains(Vec3::new(-0.49, 0.0, 0.0)), "cap at the first end");
-        assert!(c.contains(Vec3::new(2.49, 0.0, 0.0)), "cap at the second end");
-        assert!(!c.contains(Vec3::new(2.4, 0.4, 0.0)), "outside the rounded cap");
+        assert!(
+            c.contains(Vec3::new(-0.49, 0.0, 0.0)),
+            "cap at the first end"
+        );
+        assert!(
+            c.contains(Vec3::new(2.49, 0.0, 0.0)),
+            "cap at the second end"
+        );
+        assert!(
+            !c.contains(Vec3::new(2.4, 0.4, 0.0)),
+            "outside the rounded cap"
+        );
         // A capsule of zero length is a sphere.
         let d = Region::capsule(Vec3::ONE, Vec3::ONE, 0.25);
         assert!(d.contains(Vec3::new(1.2, 1.0, 1.0)));
@@ -202,7 +215,10 @@ mod tests {
             .map(|t| 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).length())
             .sum();
         assert!((area - 1.0).abs() < 1e-6);
-        let bad = BladeSweep { b1: Vec3::new(f32::NAN, 0.0, 0.0), ..sweep };
+        let bad = BladeSweep {
+            b1: Vec3::new(f32::NAN, 0.0, 0.0),
+            ..sweep
+        };
         assert!(!bad.is_valid());
     }
 }

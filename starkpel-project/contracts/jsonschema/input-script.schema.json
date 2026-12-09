@@ -55,6 +55,9 @@
           },
           {
             "$ref": "#/$defs/command"
+          },
+          {
+            "$ref": "#/$defs/open_session"
           }
         ]
       },
@@ -150,7 +153,7 @@
     },
     "peripheral": {
       "type": "object",
-      "description": "Change of the simulated peripheral; members that are absent keep their value. Initial state: connected, clutch released, stop not asserted, aux released.",
+      "description": "Change of the simulated peripheral; members that are absent keep their value. Initial state: connected, clutch released, stop not asserted, aux released. Ignored, with a warning in the runtime log, when the runtime does not use the scripted peripheral source.",
       "additionalProperties": false,
       "required": [
         "t_ms",
@@ -177,7 +180,7 @@
         },
         "aux": {
           "type": "boolean",
-          "description": "Auxiliary button pressed."
+          "description": "Auxiliary pedal pressed."
         },
         "connected": {
           "type": "boolean",
@@ -188,7 +191,7 @@
     },
     "command": {
       "type": "object",
-      "description": "Runtime command issued at this time.",
+      "description": "Runtime command issued at this time (origin script).",
       "additionalProperties": false,
       "required": [
         "t_ms",
@@ -208,6 +211,34 @@
         },
         "command": {
           "$ref": "urn:starkpel:contracts:v1:runtime-command"
+        }
+      }
+    },
+    "open_session": {
+      "type": "object",
+      "description": "Convenience for unattended runs with a case and a permit that are only known when the script runs. Issues, in this order and as ordinary commands of origin script: confirm_case_identity with the identifiers of the loaded case, set_operator with the user at 'operator_index' of the permit's authorized users, and start_session. Each one is evaluated, answered and recorded like any other command; when one is rejected the following ones are still issued and are rejected in turn.",
+      "additionalProperties": false,
+      "required": [
+        "t_ms",
+        "action",
+        "operator_index"
+      ],
+      "properties": {
+        "t_ms": {
+          "type": "integer",
+          "description": "Time of the step, milliseconds from the start of the script. Steps are listed in non-decreasing t_ms; steps with equal t_ms apply in list order.",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "action": {
+          "const": "open_session",
+          "description": "Step type."
+        },
+        "operator_index": {
+          "type": "integer",
+          "description": "Index into the authorized users of the session permit, in the order of the ticket; 0 is the first.",
+          "minimum": 0,
+          "maximum": 15
         }
       }
     }

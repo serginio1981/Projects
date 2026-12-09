@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:mqtt-envelope",
   "title": "MQTT message envelope",
-  "description": "Envelope of every MQTT payload under starkpel/v1/{tenant}/devices/{device}/. 'schema' names the contract of 'data' as '<name>/<major version>'; the allowed value on each topic is fixed by specs/mqtt-topics.md.",
+  "description": "Envelope of every MQTT payload under starkpel/v1/{tenant}/devices/{device}/. 'schema' names the contract of 'data' as '<name>/<major version>'; the allowed value on each topic is fixed by specs/mqtt-topics.md. A receiver that does not know the value of 'schema' discards the message and counts it.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -43,7 +43,7 @@
     },
     "seq": {
       "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
-      "description": "Counter of messages built by the publisher since that start: 0 first, then +1 per message, across all topics."
+      "description": "Counter of messages built by the publisher since that start: 0 first, then +1 per message, across all topics. The Last Will is built at connection time and takes a seq like any other message."
     },
     "ts": {
       "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",

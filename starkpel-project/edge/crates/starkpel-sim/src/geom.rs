@@ -72,7 +72,11 @@ pub(crate) fn closest_point_on_triangle(p: DVec3, a: DVec3, b: DVec3, c: DVec3) 
     let vc = d1 * d4 - d3 * d2;
     if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
         let denom = d1 - d3;
-        return if denom > 0.0 { a + ab * (d1 / denom) } else { a };
+        return if denom > 0.0 {
+            a + ab * (d1 / denom)
+        } else {
+            a
+        };
     }
     let cp = p - c;
     let d5 = ab.dot(cp);
@@ -83,12 +87,20 @@ pub(crate) fn closest_point_on_triangle(p: DVec3, a: DVec3, b: DVec3, c: DVec3) 
     let vb = d5 * d2 - d1 * d6;
     if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
         let denom = d2 - d6;
-        return if denom > 0.0 { a + ac * (d2 / denom) } else { a };
+        return if denom > 0.0 {
+            a + ac * (d2 / denom)
+        } else {
+            a
+        };
     }
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
         let denom = (d4 - d3) + (d5 - d6);
-        return if denom > 0.0 { b + (c - b) * ((d4 - d3) / denom) } else { b };
+        return if denom > 0.0 {
+            b + (c - b) * ((d4 - d3) / denom)
+        } else {
+            b
+        };
     }
     let sum = va + vb + vc;
     if sum == 0.0 || !sum.is_finite() {
@@ -160,7 +172,9 @@ pub(crate) fn unpack_bits(bytes: &[u8], count: usize) -> Option<Vec<bool>> {
     if bytes.len() != count.div_ceil(8) {
         return None;
     }
-    let flags: Vec<bool> = (0..count).map(|i| bytes[i / 8] & (1 << (i % 8)) != 0).collect();
+    let flags: Vec<bool> = (0..count)
+        .map(|i| bytes[i / 8] & (1 << (i % 8)) != 0)
+        .collect();
     if pack_bits(&flags) != bytes {
         return None;
     }
@@ -202,19 +216,61 @@ mod tests {
     fn segment_triangle_basic_cases() {
         let (a, b, c) = (v(0., 0., 0.), v(1., 0., 0.), v(0., 1., 0.));
         // Crossing through the interior.
-        assert!(segment_hits_triangle(v(0.2, 0.2, -1.), v(0.2, 0.2, 1.), a, b, c));
+        assert!(segment_hits_triangle(
+            v(0.2, 0.2, -1.),
+            v(0.2, 0.2, 1.),
+            a,
+            b,
+            c
+        ));
         // Stops short of the plane.
-        assert!(!segment_hits_triangle(v(0.2, 0.2, -1.), v(0.2, 0.2, -0.1), a, b, c));
+        assert!(!segment_hits_triangle(
+            v(0.2, 0.2, -1.),
+            v(0.2, 0.2, -0.1),
+            a,
+            b,
+            c
+        ));
         // Crosses the plane outside the triangle.
-        assert!(!segment_hits_triangle(v(0.8, 0.8, -1.), v(0.8, 0.8, 1.), a, b, c));
+        assert!(!segment_hits_triangle(
+            v(0.8, 0.8, -1.),
+            v(0.8, 0.8, 1.),
+            a,
+            b,
+            c
+        ));
         // Parallel to the plane.
-        assert!(!segment_hits_triangle(v(0.2, 0.2, 0.5), v(0.4, 0.2, 0.5), a, b, c));
+        assert!(!segment_hits_triangle(
+            v(0.2, 0.2, 0.5),
+            v(0.4, 0.2, 0.5),
+            a,
+            b,
+            c
+        ));
         // Coplanar.
-        assert!(!segment_hits_triangle(v(0.1, 0.1, 0.), v(0.3, 0.3, 0.), a, b, c));
+        assert!(!segment_hits_triangle(
+            v(0.1, 0.1, 0.),
+            v(0.3, 0.3, 0.),
+            a,
+            b,
+            c
+        ));
         // Degenerate triangle.
-        assert!(!segment_hits_triangle(v(0.2, 0.2, -1.), v(0.2, 0.2, 1.), a, a, c));
+        assert!(!segment_hits_triangle(
+            v(0.2, 0.2, -1.),
+            v(0.2, 0.2, 1.),
+            a,
+            a,
+            c
+        ));
         // Endpoint exactly on the triangle counts (closed segment).
-        assert!(segment_hits_triangle(v(0.2, 0.2, 0.), v(0.2, 0.2, 1.), a, b, c));
+        assert!(segment_hits_triangle(
+            v(0.2, 0.2, 0.),
+            v(0.2, 0.2, 1.),
+            a,
+            b,
+            c
+        ));
     }
 
     #[test]
@@ -250,7 +306,13 @@ mod tests {
     #[test]
     fn closest_point_matches_brute_force_sampling() {
         let mut rng = ChaCha8Rng::seed_from_u64(11);
-        let mut r = |s: f64| v(rng.gen_range(-s..s), rng.gen_range(-s..s), rng.gen_range(-s..s));
+        let mut r = |s: f64| {
+            v(
+                rng.gen_range(-s..s),
+                rng.gen_range(-s..s),
+                rng.gen_range(-s..s),
+            )
+        };
         for _ in 0..200 {
             let (a, b, c) = (r(1.0), r(1.0), r(1.0));
             let p = r(2.0);
@@ -259,8 +321,14 @@ mod tests {
             let sampled = sampled_distance(p, a, b, c);
             // The sampled minimum can only be larger, by at most the sample spacing.
             let spacing = ((b - a).length() + (c - a).length()) / 200.0;
-            assert!(exact <= sampled + 1e-12, "exact {exact} > sampled {sampled}");
-            assert!(sampled - exact <= spacing, "exact {exact} far below sampled {sampled}");
+            assert!(
+                exact <= sampled + 1e-12,
+                "exact {exact} > sampled {sampled}"
+            );
+            assert!(
+                sampled - exact <= spacing,
+                "exact {exact} far below sampled {sampled}"
+            );
             // The returned point must lie on the triangle plane and inside it.
             let n = (b - a).cross(c - a).normalize();
             assert!(n.dot(q - a).abs() < 1e-9);
@@ -273,7 +341,8 @@ mod tests {
         let q = closest_point_on_triangle(v(1., 1., 1.), a, a, a);
         assert!(q.is_finite());
         assert_eq!(q, a);
-        let q = closest_point_on_triangle(v(0.5, 1., 0.), v(0., 0., 0.), v(1., 0., 0.), v(2., 0., 0.));
+        let q =
+            closest_point_on_triangle(v(0.5, 1., 0.), v(0., 0., 0.), v(1., 0., 0.), v(2., 0., 0.));
         assert!(q.is_finite());
         assert!((q - v(0.5, 0., 0.)).length() < 1e-12);
     }
@@ -306,8 +375,14 @@ mod tests {
         let bytes = pack_bits(&flags);
         assert_eq!(bytes, vec![0b0000_0001, 0b0000_0010, 0b0000_0100]);
         assert_eq!(unpack_bits(&bytes, 19).unwrap(), flags);
-        assert!(unpack_bits(&bytes, 25).is_none(), "wrong length must be rejected");
-        assert!(unpack_bits(&[0, 0, 0b1000_0000], 19).is_none(), "padding bit set");
+        assert!(
+            unpack_bits(&bytes, 25).is_none(),
+            "wrong length must be rejected"
+        );
+        assert!(
+            unpack_bits(&[0, 0, 0b1000_0000], 19).is_none(),
+            "padding bit set"
+        );
         assert_eq!(pack_bits(&[]), Vec::<u8>::new());
     }
 }

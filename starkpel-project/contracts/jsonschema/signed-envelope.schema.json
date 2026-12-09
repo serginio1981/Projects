@@ -17,8 +17,8 @@
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/base64url"
         }
       ],
-      "description": "base64url (no padding) of the UTF-8 bytes of the signed JSON document. At most 349528 characters (262144 bytes).",
-      "maxLength": 349528
+      "description": "base64url (no padding) of the UTF-8 bytes of the signed JSON document. At most 87382 characters (65536 bytes).",
+      "maxLength": 87382
     },
     "sig": {
       "type": "string",

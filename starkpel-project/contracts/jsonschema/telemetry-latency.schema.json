@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:telemetry-latency",
   "title": "MQTT telemetry: latency summary",
-  "description": "Data of telemetry/latency (schema 'telemetry-latency/1'): per-stage summary of the latency histograms over one window.",
+  "description": "Data of telemetry/latency (schema 'telemetry-latency/1'): per-stage summary of the latency histograms over one window. Values are measured by the runtime on its own clock; they do not include sensor or display latency.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -25,7 +25,7 @@
       "maximum": 3600
     },
     "session_id": {
-      "description": "Session active during the window, or null.",
+      "description": "Session active at the end of the window, or null.",
       "anyOf": [
         {
           "type": "null"

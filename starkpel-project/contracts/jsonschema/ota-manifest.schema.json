@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:ota-manifest",
   "title": "OTA manifest",
-  "description": "Description of one software release for the edge device, transported inside a signed-envelope. The device verifies the signature, then each artifact's size and SHA-256, before staging.",
+  "description": "Description of one software release for the edge device, transported inside a signed-envelope. The device verifies the signature, then each artifact's size and SHA-256, before handing the release to the installer.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -73,8 +73,8 @@
           },
           "url": {
             "type": "string",
-            "description": "HTTPS URL.",
-            "pattern": "^https://[^\\s]+$",
+            "description": "HTTP(S) URL. Production deployments use https; plain http is accepted so that tests can run against a local server.",
+            "pattern": "^https?://[^\\s]+$",
             "maxLength": 2048
           },
           "size_bytes": {

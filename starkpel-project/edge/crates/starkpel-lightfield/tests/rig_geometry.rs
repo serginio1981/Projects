@@ -329,10 +329,21 @@ fn frustum_corners_on_the_focal_plane_coincide_between_views() {
                 let on_axis = view.projection.as_dmat4() * DVec3::new(0.0, 0.0, -reference.d).extend(1.0);
                 let focal_z = on_axis.z / on_axis.w;
                 let inverse = view_projection(view).inverse();
-                // Unprojecting amplifies an NDC error `e` to `e * w` metres on
-                // the focal plane, and the stored view matrix moves the result
-                // by at most sqrt(3) * eye_bound: with the bounds of `common`
-                // this adds up to less than the expression below.
+                // Tolerance. `inverse` undoes the stored (f32-rounded)
+                // matrices up to f64 noise, so the unprojected corner differs
+                // from the exact one only through the relative rounding `U`
+                // of the matrix entries (w, h: half window; s: offset; C: rig
+                // centre; t: translation of the view matrix):
+                // - eye space: the depth is exactly d (`focal_z` comes from
+                //   the same stored projection), x is off by at most
+                //   2 U (w + |s|) and y by at most U h;
+                // - world space: undoing the stored rotation and translation
+                //   moves the point by at most sqrt(3) U (|eye-space point|
+                //   + |t|) + U |t|, with |eye-space point| <= d + w + h + |s|,
+                //   |t| <= |C| + |s| and d <= |focal centre| + |C|.
+                // The sum is below U (3.8 w + 2.8 h + 6.5 |s| + 4.5 |C|
+                // + 1.8 |focal centre|), which is less than the tolerance
+                // below once SAFETY = 4 is applied.
                 let extent = reference.half_w + reference.half_h + 2.0 * offset.abs();
                 let reach = reference.focal_center().length() + extent;
                 let tolerance = SAFETY

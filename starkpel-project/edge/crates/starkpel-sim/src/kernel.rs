@@ -5,8 +5,15 @@
 //! tetrahedral meshes (see the analytic chain test below). [`crate::XpbdTissue`] calls
 //! [`substep`] and nothing else to advance its state.
 //!
-//! Constraint order inside a substep is fixed: attachments, distances, volumes, each in the
+//! Constraint order inside a substep is fixed: distances, volumes, attachments, each in the
 //! order of its slice. Changing that order changes the results bit-for-bit.
+//!
+//! The order is a modelling decision, not a detail. A single Gauss-Seidel pass does not
+//! converge, and at rest the constraints solved last are the ones best satisfied: whatever an
+//! earlier constraint corrected is partly undone by the later ones. Attachments go last so
+//! that grabbed nodes actually reach their targets (a rigid attachment is met exactly at the
+//! end of every substep), and volumes go after distances so that volume is conserved better
+//! than edge lengths.
 //!
 //! # Displacement formulation
 //!
@@ -58,11 +65,11 @@ pub(crate) struct Particles<'a> {
     pub inv_mass: &'a [f32],
 }
 
-/// Constraint lists, solved in this order.
+/// Constraint lists. They are solved in the order distance, volume, attach.
 pub(crate) struct ConstraintSet<'a> {
-    pub attach: &'a [AttachConstraint],
     pub distance: &'a [DistanceConstraint],
     pub volume: &'a [VolumeConstraint],
+    pub attach: &'a [AttachConstraint],
 }
 
 /// Per-substep parameters.
@@ -90,7 +97,12 @@ pub(crate) fn substep(p: &mut Particles<'_>, c: &ConstraintSet<'_>, params: Subs
     let dv = params.gravity * h;
 
     // Prediction (semi-implicit Euler): d = (v + g h) h.
-    for ((v, d), &w) in p.vel.iter_mut().zip(p.disp.iter_mut()).zip(p.inv_mass.iter()) {
+    for ((v, d), &w) in p
+        .vel
+        .iter_mut()
+        .zip(p.disp.iter_mut())
+        .zip(p.inv_mass.iter())
+    {
         if w > 0.0 {
             *v += dv;
             *d = *v * h;
@@ -98,18 +110,6 @@ pub(crate) fn substep(p: &mut Particles<'_>, c: &ConstraintSet<'_>, params: Subs
             *v = Vec3::ZERO;
             *d = Vec3::ZERO;
         }
-    }
-
-    // Attachments: d += w / (w + alpha / h^2) * (target - (x + d)).
-    for a in c.attach {
-        let i = a.node as usize;
-        let w = p.inv_mass[i];
-        if w <= 0.0 {
-            continue;
-        }
-        let k = w / (w + a.compliance * inv_h2);
-        let gap = (a.target - p.pos[i]) - p.disp[i];
-        p.disp[i] += gap * k;
     }
 
     // Distances.
@@ -136,7 +136,12 @@ pub(crate) fn substep(p: &mut Particles<'_>, c: &ConstraintSet<'_>, params: Subs
     // Volumes: V = (p1 - p0) x (p2 - p0) . (p3 - p0) / 6.
     for vc in c.volume {
         let [i0, i1, i2, i3] = vc.nodes.map(|n| n as usize);
-        let w = [p.inv_mass[i0], p.inv_mass[i1], p.inv_mass[i2], p.inv_mass[i3]];
+        let w = [
+            p.inv_mass[i0],
+            p.inv_mass[i1],
+            p.inv_mass[i2],
+            p.inv_mass[i3],
+        ];
         let x0 = p.pos[i0];
         let d0 = p.disp[i0];
         let e1 = (p.pos[i1] - x0) + (p.disp[i1] - d0);
@@ -162,10 +167,26 @@ pub(crate) fn substep(p: &mut Particles<'_>, c: &ConstraintSet<'_>, params: Subs
         p.disp[i3] += g3 * (w[3] * d_lambda);
     }
 
+    // Attachments, last: d += w / (w + alpha / h^2) * (target - (x + d)).
+    for a in c.attach {
+        let i = a.node as usize;
+        let w = p.inv_mass[i];
+        if w <= 0.0 {
+            continue;
+        }
+        let k = w / (w + a.compliance * inv_h2);
+        let gap = (a.target - p.pos[i]) - p.disp[i];
+        p.disp[i] += gap * k;
+    }
+
     // Apply the displacement, derive the velocity from it, then damp.
     let scale = inv_h * params.velocity_scale;
-    for (((x, v), d), &w) in
-        p.pos.iter_mut().zip(p.vel.iter_mut()).zip(p.disp.iter()).zip(p.inv_mass.iter())
+    for (((x, v), d), &w) in p
+        .pos
+        .iter_mut()
+        .zip(p.vel.iter_mut())
+        .zip(p.disp.iter())
+        .zip(p.inv_mass.iter())
     {
         if w > 0.0 {
             *x += *d;
@@ -190,7 +211,9 @@ mod tests {
 
     impl Chain {
         fn new(n: usize, mass: f32, rest: f32, alpha: f32) -> Self {
-            let pos: Vec<Vec3> = (0..=n).map(|i| Vec3::new(0.0, -(i as f32) * rest, 0.0)).collect();
+            let pos: Vec<Vec3> = (0..=n)
+                .map(|i| Vec3::new(0.0, -(i as f32) * rest, 0.0))
+                .collect();
             let mut inv_mass = vec![1.0 / mass; n + 1];
             inv_mass[0] = 0.0;
             // Links listed from the top down: this is the order the kernel solves them in.
@@ -202,7 +225,13 @@ mod tests {
                     compliance: alpha,
                 })
                 .collect();
-            Self { vel: vec![Vec3::ZERO; n + 1], disp: vec![Vec3::ZERO; n + 1], pos, inv_mass, links }
+            Self {
+                vel: vec![Vec3::ZERO; n + 1],
+                disp: vec![Vec3::ZERO; n + 1],
+                pos,
+                inv_mass,
+                links,
+            }
         }
 
         /// Runs until the kinetic state has died out and returns the tip elongation.
@@ -222,13 +251,19 @@ mod tests {
                     disp: &mut self.disp,
                     inv_mass: &self.inv_mass,
                 };
-                let constraints =
-                    ConstraintSet { attach: &[], distance: &self.links, volume: &[] };
+                let constraints = ConstraintSet {
+                    attach: &[],
+                    distance: &self.links,
+                    volume: &[],
+                };
                 substep(&mut particles, &constraints, params);
             }
             let speed = self.vel.iter().map(|v| v.length()).fold(0.0_f32, f32::max);
             assert!(speed < 2e-3, "chain did not settle: max speed {speed} m/s");
-            assert!(self.pos.iter().all(|p| p.x == 0.0 && p.z == 0.0), "chain left its axis");
+            assert!(
+                self.pos.iter().all(|p| p.x == 0.0 && p.z == 0.0),
+                "chain left its axis"
+            );
             f64::from(rest_tip) - f64::from(self.pos[n].y)
         }
     }
@@ -288,10 +323,21 @@ mod tests {
             errors.push(error.abs());
         }
         // (a') In relative terms: below 1 % at 8 substeps and below 0.1 % at 32.
-        assert!(errors[0] / analytic < 1.0e-2, "relative error {}", errors[0] / analytic);
-        assert!(errors[1] / analytic < 1.0e-3, "relative error {}", errors[1] / analytic);
+        assert!(
+            errors[0] / analytic < 1.0e-2,
+            "relative error {}",
+            errors[0] / analytic
+        );
+        assert!(
+            errors[1] / analytic < 1.0e-3,
+            "relative error {}",
+            errors[1] / analytic
+        );
         // (c) Second-order convergence in h: 4x smaller h gives ~16x smaller error.
-        assert!(errors[1] < errors[0] / 8.0, "errors {errors:?} do not shrink as h^2");
+        assert!(
+            errors[1] < errors[0] / 8.0,
+            "errors {errors:?} do not shrink as h^2"
+        );
     }
 
     /// The same chain with a wrong compliance must NOT pass the analytic comparison: guards
@@ -305,12 +351,73 @@ mod tests {
         assert!((simulated - analytic_for_nominal).abs() / analytic_for_nominal > 0.05);
     }
 
+    /// The reason for the displacement formulation (see the module documentation): a
+    /// particle at 1 m with an acceleration of 1 m/s^2 and h = 0.1 ms moves 1e-8 m in the
+    /// first substep, six times less than half the spacing of `f32` near 1 (6e-8 m).
+    #[test]
+    fn velocity_keeps_sub_ulp_displacements() {
+        let (h, g, steps) = (1.0e-4_f32, 1.0_f32, 2000u32);
+        let start = Vec3::new(0.0, 1.0, 0.0);
+        let mut pos = vec![start];
+        let mut vel = vec![Vec3::ZERO];
+        let mut disp = vec![Vec3::ZERO];
+        let inv_mass = [1.0_f32];
+        for _ in 0..steps {
+            let mut particles = Particles {
+                pos: &mut pos,
+                vel: &mut vel,
+                disp: &mut disp,
+                inv_mass: &inv_mass,
+            };
+            let set = ConstraintSet {
+                attach: &[],
+                distance: &[],
+                volume: &[],
+            };
+            substep(
+                &mut particles,
+                &set,
+                SubstepParams {
+                    h,
+                    gravity: Vec3::new(0.0, -g, 0.0),
+                    velocity_scale: 1.0,
+                },
+            );
+        }
+        // Semi-implicit Euler free fall: g h^2 N (N + 1) / 2 = 20.01 mm.
+        let n = f64::from(steps);
+        let expected = f64::from(g) * f64::from(h) * f64::from(h) * n * (n + 1.0) / 2.0;
+        let drop = f64::from(start.y) - f64::from(pos[0].y);
+        assert!(
+            (drop - expected).abs() < 1e-3 * expected,
+            "drop {drop} vs {expected}"
+        );
+        assert!((f64::from(vel[0].y) + f64::from(g) * f64::from(h) * n).abs() < 1e-5);
+
+        // The textbook update with the velocity taken from the rounded positions never
+        // leaves the start: the first displacement is rounded away and so is every later one.
+        let mut x = start.y;
+        let mut v = 0.0_f32;
+        for _ in 0..steps {
+            let predicted = x + (v - g * h) * h;
+            v = (predicted - x) / h;
+            x = predicted;
+        }
+        assert_eq!(
+            x, start.y,
+            "the naive scheme was expected to stay in its dead band"
+        );
+    }
+
     #[test]
     fn kinematic_particles_never_move() {
         let mut chain = Chain::new(3, 0.2, 0.1, 1.0e-3);
         let top = chain.pos[0];
         chain.settle(1.0e-3, 9.81, 8.0, 3.0);
-        assert_eq!(chain.pos[0].to_array().map(f32::to_bits), top.to_array().map(f32::to_bits));
+        assert_eq!(
+            chain.pos[0].to_array().map(f32::to_bits),
+            top.to_array().map(f32::to_bits)
+        );
         assert_eq!(chain.vel[0], Vec3::ZERO);
     }
 
@@ -320,15 +427,32 @@ mod tests {
         let mut vel = vec![Vec3::ZERO; 2];
         let mut disp = vec![Vec3::ZERO; pos.len()];
         let inv_mass = [0.0_f32, 0.0];
-        let links = [DistanceConstraint { i: 0, j: 1, rest: 1.0, compliance: 0.0 }];
+        let links = [DistanceConstraint {
+            i: 0,
+            j: 1,
+            rest: 1.0,
+            compliance: 0.0,
+        }];
         let tets: [VolumeConstraint; 0] = [];
-        let mut particles =
-            Particles { pos: &mut pos, vel: &mut vel, disp: &mut disp, inv_mass: &inv_mass };
-        let set = ConstraintSet { attach: &[], distance: &links, volume: &tets };
+        let mut particles = Particles {
+            pos: &mut pos,
+            vel: &mut vel,
+            disp: &mut disp,
+            inv_mass: &inv_mass,
+        };
+        let set = ConstraintSet {
+            attach: &[],
+            distance: &links,
+            volume: &tets,
+        };
         substep(
             &mut particles,
             &set,
-            SubstepParams { h: 1e-3, gravity: Vec3::new(0.0, -9.81, 0.0), velocity_scale: 1.0 },
+            SubstepParams {
+                h: 1e-3,
+                gravity: Vec3::new(0.0, -9.81, 0.0),
+                velocity_scale: 1.0,
+            },
         );
         assert_eq!(pos, vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)]);
     }
@@ -339,18 +463,136 @@ mod tests {
         let mut vel = vec![Vec3::ZERO; 2];
         let mut disp = vec![Vec3::ZERO; pos.len()];
         let inv_mass = [1.0_f32, 1.0];
-        let links = [DistanceConstraint { i: 0, j: 1, rest: 1.0, compliance: f32::INFINITY }];
+        let links = [DistanceConstraint {
+            i: 0,
+            j: 1,
+            rest: 1.0,
+            compliance: f32::INFINITY,
+        }];
         let attach = [AttachConstraint {
             node: 0,
             target: Vec3::new(0.0, 5.0, 0.0),
             compliance: f32::INFINITY,
         }];
-        let mut particles =
-            Particles { pos: &mut pos, vel: &mut vel, disp: &mut disp, inv_mass: &inv_mass };
-        let set = ConstraintSet { attach: &attach, distance: &links, volume: &[] };
-        substep(&mut particles, &set, SubstepParams { h: 1e-3, gravity: Vec3::ZERO, velocity_scale: 1.0 });
+        let mut particles = Particles {
+            pos: &mut pos,
+            vel: &mut vel,
+            disp: &mut disp,
+            inv_mass: &inv_mass,
+        };
+        let set = ConstraintSet {
+            attach: &attach,
+            distance: &links,
+            volume: &[],
+        };
+        substep(
+            &mut particles,
+            &set,
+            SubstepParams {
+                h: 1e-3,
+                gravity: Vec3::ZERO,
+                velocity_scale: 1.0,
+            },
+        );
         assert_eq!(pos, vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)]);
         assert!(vel.iter().all(|v| v.is_finite()));
+    }
+
+    /// A particle hanging from a compliant attachment. For a single constraint the steady
+    /// state of the scheme is exact: the prediction moves the particle by `g h^2`, the
+    /// attachment moves it back by `k (gap + g h^2)` with `k = w / (w + alpha / h^2)`, and
+    /// setting the net displacement to zero gives `gap = alpha m g` whatever `h` is.
+    #[test]
+    fn compliant_attachment_sags_by_alpha_m_g() {
+        let (mass, alpha, g) = (0.25_f32, 4.0e-3_f32, 9.81_f32);
+        let target = Vec3::new(0.3, 0.2, -0.1);
+        for h in [1.0e-3_f32, 2.5e-4] {
+            let mut pos = vec![target];
+            let mut vel = vec![Vec3::ZERO];
+            let mut disp = vec![Vec3::ZERO];
+            let inv_mass = [1.0 / mass];
+            let attach = [AttachConstraint {
+                node: 0,
+                target,
+                compliance: alpha,
+            }];
+            let params = SubstepParams {
+                h,
+                gravity: Vec3::new(0.0, -g, 0.0),
+                velocity_scale: (1.0 - 20.0 * h).max(0.0),
+            };
+            for _ in 0..(3.0 / h) as usize {
+                let mut particles = Particles {
+                    pos: &mut pos,
+                    vel: &mut vel,
+                    disp: &mut disp,
+                    inv_mass: &inv_mass,
+                };
+                let set = ConstraintSet {
+                    attach: &attach,
+                    distance: &[],
+                    volume: &[],
+                };
+                substep(&mut particles, &set, params);
+            }
+            let sag = target.y - pos[0].y;
+            let expected = alpha * mass * g; // 9.81 mm
+            assert!(
+                (sag - expected).abs() < 1e-3 * expected,
+                "h {h}: sag {sag} vs {expected}"
+            );
+            assert!(pos[0].x == target.x && pos[0].z == target.z);
+        }
+    }
+
+    /// Attachments are solved last: a rigidly attached particle is exactly at its target at
+    /// the end of every substep, even while a spring to a fixed particle pulls it away.
+    #[test]
+    fn rigid_attachment_wins_over_the_other_constraints() {
+        let target = Vec3::new(0.25, 0.0, 0.0);
+        let mut pos = vec![Vec3::ZERO, Vec3::new(0.1, 0.0, 0.0)];
+        let mut vel = vec![Vec3::ZERO; 2];
+        let mut disp = vec![Vec3::ZERO; 2];
+        let inv_mass = [0.0_f32, 10.0];
+        let links = [DistanceConstraint {
+            i: 0,
+            j: 1,
+            rest: 0.1,
+            compliance: 1.0e-4,
+        }];
+        let attach = [AttachConstraint {
+            node: 1,
+            target,
+            compliance: 0.0,
+        }];
+        for _ in 0..5 {
+            let mut particles = Particles {
+                pos: &mut pos,
+                vel: &mut vel,
+                disp: &mut disp,
+                inv_mass: &inv_mass,
+            };
+            let set = ConstraintSet {
+                attach: &attach,
+                distance: &links,
+                volume: &[],
+            };
+            substep(
+                &mut particles,
+                &set,
+                SubstepParams {
+                    h: 1.0e-3,
+                    gravity: Vec3::new(0.0, -9.81, 0.0),
+                    velocity_scale: 1.0,
+                },
+            );
+            assert!(
+                (pos[1] - target).length() < 1e-7,
+                "particle at {:?}",
+                pos[1]
+            );
+        }
+        assert_eq!(pos[0], Vec3::ZERO);
     }
 
     #[test]
@@ -369,16 +611,42 @@ mod tests {
         let mut vel = vec![Vec3::ZERO; 4];
         let mut disp = vec![Vec3::ZERO; pos.len()];
         let inv_mass = [1.0_f32; 4];
-        let tets = [VolumeConstraint { nodes: [0, 1, 2, 3], rest, compliance: 0.0 }];
+        let tets = [VolumeConstraint {
+            nodes: [0, 1, 2, 3],
+            rest,
+            compliance: 0.0,
+        }];
         for _ in 0..20 {
-            let mut particles =
-                Particles { pos: &mut pos, vel: &mut vel, disp: &mut disp, inv_mass: &inv_mass };
-            let set = ConstraintSet { attach: &[], distance: &[], volume: &tets };
+            let mut particles = Particles {
+                pos: &mut pos,
+                vel: &mut vel,
+                disp: &mut disp,
+                inv_mass: &inv_mass,
+            };
+            let set = ConstraintSet {
+                attach: &[],
+                distance: &[],
+                volume: &tets,
+            };
             // velocity_scale 0 removes the momentum so that only the projection acts.
-            substep(&mut particles, &set, SubstepParams { h: 1e-3, gravity: Vec3::ZERO, velocity_scale: 0.0 });
+            substep(
+                &mut particles,
+                &set,
+                SubstepParams {
+                    h: 1e-3,
+                    gravity: Vec3::ZERO,
+                    velocity_scale: 0.0,
+                },
+            );
         }
-        let volume = (pos[1] - pos[0]).cross(pos[2] - pos[0]).dot(pos[3] - pos[0]) / 6.0;
-        assert!((volume - rest).abs() < 1e-5 * rest, "volume {volume} vs rest {rest}");
+        let volume = (pos[1] - pos[0])
+            .cross(pos[2] - pos[0])
+            .dot(pos[3] - pos[0])
+            / 6.0;
+        assert!(
+            (volume - rest).abs() < 1e-5 * rest,
+            "volume {volume} vs rest {rest}"
+        );
         // Equal masses and no external force: the centroid must not move.
         let centroid = (pos[0] + pos[1] + pos[2] + pos[3]) * 0.25;
         assert!((centroid - Vec3::new(0.025, 0.025, 0.0125)).length() < 1e-6);

@@ -144,6 +144,18 @@
               "$ref": "#/$defs/event_warning"
             },
             {
+              "$ref": "#/$defs/event_risk"
+            },
+            {
+              "$ref": "#/$defs/event_session"
+            },
+            {
+              "$ref": "#/$defs/event_operator_changed"
+            },
+            {
+              "$ref": "#/$defs/event_tool_arming"
+            },
+            {
               "$ref": "#/$defs/event_command_result"
             }
           ]
@@ -220,7 +232,9 @@
         "frame_rate_hz",
         "inputs",
         "binary",
-        "case"
+        "session",
+        "case",
+        "display"
       ],
       "properties": {
         "protocol": {
@@ -257,9 +271,9 @@
         },
         "granted_role": {
           "type": "string",
-          "description": "Role granted to this connection. At most one connection holds 'operator'; a client that asked for operator while the slot is taken is granted 'observer'.",
+          "description": "Role granted to this connection. controller: may send command and, when accepted, hand_frame and peripheral_state. observer: receives only. At most one connection holds 'controller'; a client that asked for it while the slot is taken is granted 'observer'. This is a role of the connection, not the identity of the human operator (see scene_state session.operator).",
           "enum": [
-            "operator",
+            "controller",
             "observer"
           ]
         },
@@ -277,27 +291,41 @@
         },
         "inputs": {
           "type": "object",
-          "description": "How the runtime gets its inputs, and whether it accepts simulated inputs over this protocol.",
+          "description": "How the runtime gets its inputs, whether it accepts simulated inputs over this protocol, and the timing thresholds it applies to them (provisional design targets).",
           "additionalProperties": false,
           "required": [
             "hand_frames_accepted",
             "peripheral_state_accepted",
-            "peripheral_timeout_ms"
+            "peripheral_timeout_ms",
+            "aux_long_press_ms",
+            "disarm_after_clutch_released_ms"
           ],
           "properties": {
             "hand_frames_accepted": {
               "type": "boolean",
-              "description": "True when the runtime uses the WebSocket simulated hand adapter, so hand_frame messages from the operator connection are consumed."
+              "description": "True when the runtime uses the WebSocket simulated hand adapter, so hand_frame messages from the controller connection are consumed."
             },
             "peripheral_state_accepted": {
               "type": "boolean",
-              "description": "True when the runtime uses the WebSocket simulated peripheral, so peripheral_state messages from the operator connection are consumed."
+              "description": "True when the runtime uses the WebSocket simulated peripheral, so peripheral_state messages from the controller connection are consumed."
             },
             "peripheral_timeout_ms": {
               "type": "integer",
               "description": "When peripheral_state_accepted is true: the simulated peripheral is declared lost when no peripheral_state message arrives for longer than this. The client must repeat its state at least every peripheral_timeout_ms / 5 milliseconds.",
               "minimum": 100,
               "maximum": 60000
+            },
+            "aux_long_press_ms": {
+              "type": "integer",
+              "description": "Threshold used by the runtime to tell a long press of the auxiliary pedal (arm the destructive tool) from a short press (next tool). Default 600.",
+              "minimum": 100,
+              "maximum": 10000
+            },
+            "disarm_after_clutch_released_ms": {
+              "type": "integer",
+              "description": "An armed tool is disarmed after the clutch has been released for this long.",
+              "minimum": 100,
+              "maximum": 3600000
             }
           }
         },
@@ -320,6 +348,20 @@
             }
           }
         },
+        "session": {
+          "type": "object",
+          "description": "Session policy of this runtime.",
+          "additionalProperties": false,
+          "required": [
+            "ticket_required"
+          ],
+          "properties": {
+            "ticket_required": {
+              "type": "boolean",
+              "description": "True when a session permit can only come from a verified rehearsal ticket. False in development configurations, where the permit comes from local configuration and ticket_id is null."
+            }
+          }
+        },
         "case": {
           "description": "Loaded case, or null when none is loaded.",
           "anyOf": [
@@ -328,7 +370,7 @@
             },
             {
               "type": "object",
-              "description": "Summary of the loaded case bundle.",
+              "description": "Summary of the loaded case bundle. title, case_version and manifest_sha256 are what the user interface shows for the explicit confirmation of the case identity.",
               "additionalProperties": false,
               "required": [
                 "case_id",
@@ -336,6 +378,7 @@
                 "manifest_sha256",
                 "title",
                 "synthetic",
+                "signature_verified",
                 "phase_count",
                 "cycle_duration_ms",
                 "has_sim_region",
@@ -364,6 +407,10 @@
                 "synthetic": {
                   "type": "boolean",
                   "description": "True when the case is a synthetic phantom."
+                },
+                "signature_verified": {
+                  "type": "boolean",
+                  "description": "False only when the runtime was started with the development policy that loads unsigned bundles; the viewer must then show it."
                 },
                 "phase_count": {
                   "type": "integer",
@@ -398,6 +445,31 @@
               }
             }
           ]
+        },
+        "display": {
+          "type": "object",
+          "description": "What the viewer must draw.",
+          "additionalProperties": false,
+          "required": [
+            "view_set"
+          ],
+          "properties": {
+            "view_set": {
+              "description": "Multi-view camera rig (off-axis cameras that share one focal plane) and quilt layout, produced by the starkpel-lightfield crate. In this message the quilt is always present.",
+              "allOf": [
+                {
+                  "$ref": "urn:starkpel:contracts:v1:view-set-description"
+                },
+                {
+                  "properties": {
+                    "quilt": {
+                      "type": "object"
+                    }
+                  }
+                }
+              ]
+            }
+          }
         }
       }
     },
@@ -410,8 +482,10 @@
         "frame",
         "mode",
         "tool",
+        "tool_armed",
         "playback",
         "supervisor",
+        "session",
         "peripheral",
         "hands",
         "gestures",
@@ -421,6 +495,7 @@
         "annotations",
         "sim",
         "warnings",
+        "pending_risks",
         "recording",
         "history",
         "input_ref"
@@ -438,7 +513,12 @@
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode"
         },
         "tool": {
-          "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool"
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool",
+          "description": "Active tool."
+        },
+        "tool_armed": {
+          "type": "boolean",
+          "description": "True when the active tool is a destructive tool (resect or incise) and it is armed. Always false for the other tools."
         },
         "playback": {
           "type": "object",
@@ -453,7 +533,7 @@
           "properties": {
             "playing": {
               "type": "boolean",
-              "description": "True while the phase position advances. Always false in rehearsal mode and while the supervisor state is frozen or fault."
+              "description": "True while the phase position advances. Always false in rehearsal mode and while the supervisor state is stopped or fault."
             },
             "phase": {
               "$ref": "urn:starkpel:contracts:v1:common#/$defs/phase_position",
@@ -481,7 +561,7 @@
             "state",
             "reasons",
             "quality",
-            "degraded",
+            "configured_quality",
             "interaction_enabled"
           ],
           "properties": {
@@ -490,26 +570,120 @@
             },
             "reasons": {
               "type": "array",
-              "description": "Active reasons, without duplicates. Empty when state is nominal and quality is not degraded.",
+              "description": "Conditions active right now, without duplicates. Empty when state is active.",
               "items": {
                 "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_reason"
               },
               "uniqueItems": true,
-              "maxItems": 8
+              "maxItems": 11
             },
             "quality": {
               "$ref": "urn:starkpel:contracts:v1:common#/$defs/quality",
               "description": "Simulation quality currently in effect."
             },
-            "degraded": {
-              "type": "boolean",
-              "description": "True when the quality in effect is lower than the configured one because the latency budget was exceeded."
+            "configured_quality": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/quality",
+              "description": "Simulation quality asked for by configuration (device shadow). 'quality' is lower than this only while the latency budget is exceeded."
             },
             "interaction_enabled": {
               "type": "boolean",
-              "description": "True when gestures act on the scene right now: peripheral connected, clutch pressed, stop not asserted and state nominal."
+              "description": "True when gestures act on the scene right now: session active, peripheral connected, clutch pressed, stop not asserted and state active or degraded."
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "active"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reasons": {
+                    "maxItems": 0
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "idle",
+                      "ready",
+                      "paused",
+                      "stopped",
+                      "fault"
+                    ]
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "interaction_enabled": {
+                    "const": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "stopped"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reasons": {
+                    "contains": {
+                      "enum": [
+                        "stop_asserted",
+                        "peripheral_lost"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "state": {
+                    "const": "degraded"
+                  }
+                },
+                "required": [
+                  "state"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reasons": {
+                    "contains": {
+                      "const": "latency_budget_exceeded"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/session"
         },
         "peripheral": {
           "$ref": "urn:starkpel:contracts:v1:peripheral-state#/$defs/inputs",
@@ -595,7 +769,7 @@
           "properties": {
             "active": {
               "type": "boolean",
-              "description": "True in rehearsal mode with a simulation region loaded."
+              "description": "True in rehearsal mode with a simulation region loaded and a session active."
             },
             "particle_count": {
               "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32",
@@ -653,43 +827,135 @@
           },
           "maxItems": 32
         },
+        "pending_risks": {
+          "type": "array",
+          "description": "Risk events raised and not yet acknowledged, in increasing risk_id order. While this list is not empty, resect and incise remove no tissue.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/risk_event"
+          },
+          "maxItems": 64
+        },
         "recording": {
           "type": "object",
-          "description": "Session recording.",
+          "description": "Named take in progress (start_recording / stop_recording). The session log itself is always written while session.state is active.",
           "additionalProperties": false,
           "required": [
             "active",
-            "session_id"
+            "take_id",
+            "label"
           ],
           "properties": {
             "active": {
               "type": "boolean",
-              "description": "True while a session log is being written."
+              "description": "True while a take is in progress."
             },
-            "session_id": {
-              "description": "Id of the session being recorded; null when not recording.",
+            "take_id": {
+              "description": "Id of the take in progress (1 for the first take of the session); null when none.",
               "anyOf": [
                 {
                   "type": "null"
                 },
                 {
-                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              ]
+            },
+            "label": {
+              "description": "Label of the take in progress; null when none or unnamed.",
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "description": "Label.",
+                  "minLength": 1,
+                  "maxLength": 80
                 }
               ]
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "active": {
+                    "const": false
+                  }
+                },
+                "required": [
+                  "active"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "take_id": {
+                    "type": "null"
+                  },
+                  "label": {
+                    "type": "null"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "take_id": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          ]
         },
         "history": {
           "type": "object",
-          "description": "Undo history.",
+          "description": "Undo history and saved alternatives.",
           "additionalProperties": false,
           "required": [
-            "can_undo"
+            "can_undo",
+            "snapshots"
           ],
           "properties": {
             "can_undo": {
               "type": "boolean",
               "description": "True when an undo command would be applied."
+            },
+            "snapshots": {
+              "type": "array",
+              "description": "Saved alternatives, at most one per slot, ordered by slot.",
+              "items": {
+                "type": "object",
+                "description": "One saved alternative.",
+                "additionalProperties": false,
+                "required": [
+                  "slot",
+                  "tick",
+                  "removed_volume_mm3"
+                ],
+                "properties": {
+                  "slot": {
+                    "type": "string",
+                    "description": "Slot name.",
+                    "enum": [
+                      "a",
+                      "b"
+                    ]
+                  },
+                  "tick": {
+                    "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+                    "description": "Tick at which it was saved."
+                  },
+                  "removed_volume_mm3": {
+                    "type": "number",
+                    "description": "Removed volume stored in the alternative, cubic millimetres.",
+                    "minimum": 0,
+                    "maximum": 1000000000000.0
+                  }
+                }
+              },
+              "maxItems": 2
             }
           }
         },
@@ -719,7 +985,196 @@
             }
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "tool_armed": {
+                "const": true
+              }
+            },
+            "required": [
+              "tool_armed"
+            ]
+          },
+          "then": {
+            "properties": {
+              "tool": {
+                "enum": [
+                  "resect",
+                  "incise"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "session": {
+      "type": "object",
+      "description": "Rehearsal session and its authorisation.",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "session_id",
+        "ticket_id",
+        "authorized_users",
+        "scope_note",
+        "case_identity_confirmed",
+        "operator",
+        "plan_baseline_submitted",
+        "plan_final_submitted"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/session_state"
+        },
+        "session_id": {
+          "description": "Id of the running session; null unless state is active.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+            }
+          ]
+        },
+        "ticket_id": {
+          "description": "Rehearsal ticket behind the permit; null when there is no permit or the permit comes from development configuration.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+            }
+          ]
+        },
+        "authorized_users": {
+          "type": "array",
+          "description": "Users of the permit, among whom the operator is chosen; empty when state is none.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/session_user"
+          },
+          "maxItems": 16
+        },
+        "scope_note": {
+          "description": "Scope and restrictions stated in the clinical approval of the model, as carried by the ticket; the user interface shows it when the session starts. Null when there is no permit or the permit has no ticket.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Scope note.",
+              "maxLength": 1000
+            }
+          ]
+        },
+        "case_identity_confirmed": {
+          "type": "boolean",
+          "description": "True once confirm_case_identity was applied for the loaded case; cleared when the session ends, the case changes or the permit is lost."
+        },
+        "operator": {
+          "description": "Current operator (the person whose hands act); null when none was chosen.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id"
+            }
+          ]
+        },
+        "plan_baseline_submitted": {
+          "type": "boolean",
+          "description": "True once submit_plan with stage baseline was applied in this session."
+        },
+        "plan_final_submitted": {
+          "type": "boolean",
+          "description": "True once submit_plan with stage final was applied in this session."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "active"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "session_id": {
+                "type": "string"
+              },
+              "operator": {
+                "type": "string"
+              },
+              "case_identity_confirmed": {
+                "const": true
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "session_id": {
+                "type": "null"
+              },
+              "plan_baseline_submitted": {
+                "const": false
+              },
+              "plan_final_submitted": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "none"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "ticket_id": {
+                "type": "null"
+              },
+              "authorized_users": {
+                "maxItems": 0
+              },
+              "scope_note": {
+                "type": "null"
+              },
+              "case_identity_confirmed": {
+                "const": false
+              },
+              "operator": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "authorized_users": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
     },
     "latency_report_data": {
       "type": "object",
@@ -825,7 +1280,7 @@
             "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_reason"
           },
           "uniqueItems": true,
-          "maxItems": 8
+          "maxItems": 11
         }
       }
     },
@@ -856,9 +1311,217 @@
         }
       }
     },
+    "event_risk": {
+      "type": "object",
+      "description": "A risk event was raised, or a pending one was acknowledged.",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action",
+        "tick",
+        "risk",
+        "acknowledged_by"
+      ],
+      "properties": {
+        "kind": {
+          "const": "risk",
+          "description": "Event kind."
+        },
+        "action": {
+          "type": "string",
+          "description": "What happened.",
+          "enum": [
+            "raised",
+            "acknowledged"
+          ]
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Tick of the raise or of the acknowledgement."
+        },
+        "risk": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/risk_event"
+        },
+        "acknowledged_by": {
+          "description": "Operator at the time of the acknowledgement; null when action is raised.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "raised"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "acknowledged_by": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "event_session": {
+      "type": "object",
+      "description": "A session started or ended.",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action",
+        "tick",
+        "session_id",
+        "reason"
+      ],
+      "properties": {
+        "kind": {
+          "const": "session",
+          "description": "Event kind."
+        },
+        "action": {
+          "type": "string",
+          "description": "What happened.",
+          "enum": [
+            "started",
+            "ended"
+          ]
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "session_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+        },
+        "reason": {
+          "description": "Null when action is started.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Why the session ended.",
+              "enum": [
+                "completed",
+                "shutdown",
+                "fault"
+              ]
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "started"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "event_operator_changed": {
+      "type": "object",
+      "description": "The operator changed (initial choice or handover).",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "tick",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "kind": {
+          "const": "operator_changed",
+          "description": "Event kind."
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "from": {
+          "description": "Previous operator; null when there was none.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id"
+            }
+          ]
+        },
+        "to": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id",
+          "description": "New operator."
+        }
+      }
+    },
+    "event_tool_arming": {
+      "type": "object",
+      "description": "A destructive tool was armed or disarmed.",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "tick",
+        "tool",
+        "armed",
+        "cause"
+      ],
+      "properties": {
+        "kind": {
+          "const": "tool_arming",
+          "description": "Event kind."
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "tool": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/destructive_tool"
+        },
+        "armed": {
+          "type": "boolean",
+          "description": "State after the change."
+        },
+        "cause": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/arming_cause"
+        }
+      }
+    },
     "event_command_result": {
       "type": "object",
-      "description": "Outcome of one command. Exactly one is emitted for every well-formed command the runtime receives, whatever its origin.",
+      "description": "Outcome of one command. Exactly one is emitted for every command evaluated by the runtime, whatever its origin.",
       "additionalProperties": false,
       "required": [
         "kind",
@@ -911,7 +1574,15 @@
             "reset",
             "snapshot",
             "start_recording",
-            "stop_recording"
+            "stop_recording",
+            "arm_tool",
+            "disarm_tool",
+            "acknowledge_risk",
+            "set_operator",
+            "submit_plan",
+            "confirm_case_identity",
+            "start_session",
+            "end_session"
           ]
         },
         "status": {
@@ -929,20 +1600,7 @@
               "type": "null"
             },
             {
-              "type": "string",
-              "description": "Rejection reason.",
-              "enum": [
-                "not_operator",
-                "invalid_in_mode",
-                "no_case_loaded",
-                "no_sim_region",
-                "nothing_to_undo",
-                "supervisor_blocked",
-                "already_recording",
-                "not_recording",
-                "out_of_range",
-                "internal_error"
-              ]
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/command_reject_reason"
             }
           ]
         },
@@ -958,12 +1616,8 @@
               "additionalProperties": false,
               "required": [],
               "properties": {
-                "snapshot_id": {
-                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
-                  "description": "snapshot: id of the snapshot."
-                },
                 "state_sha256": {
-                  "description": "snapshot: simulation state hash, or null when there is no simulation region.",
+                  "description": "snapshot save: simulation state hash stored in the slot, or null when there is no simulation region.",
                   "anyOf": [
                     {
                       "type": "null"
@@ -973,17 +1627,23 @@
                     }
                   ]
                 },
+                "take_id": {
+                  "type": "integer",
+                  "description": "start_recording and stop_recording: id of the take.",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
                 "session_id": {
                   "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid",
-                  "description": "start_recording and stop_recording: id of the session log."
+                  "description": "start_session and end_session: id of the session."
                 },
                 "record_count": {
                   "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
-                  "description": "stop_recording: number of records in the closed log."
+                  "description": "end_session: number of records in the closed log."
                 },
                 "last_record_sha256": {
                   "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
-                  "description": "stop_recording: SHA-256 of the last line of the closed log."
+                  "description": "end_session: SHA-256 of the last line of the closed log."
                 }
               }
             }
@@ -1044,6 +1704,7 @@
             "hello_required",
             "hello_timeout",
             "duplicate_hello",
+            "not_permitted",
             "input_not_accepted",
             "message_too_large",
             "rate_limited",

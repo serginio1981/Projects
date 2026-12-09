@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:runtime-command",
   "title": "Runtime command",
-  "description": "A command addressed to the edge runtime. The same shape is used in WebSocket 'command' messages, in input scripts and in session-log 'command' records. Discriminated by 'name'.",
+  "description": "A command addressed to the edge runtime. The same shape is used in WebSocket 'command' messages, in input scripts and in session-log 'command' records. Discriminated by 'name'. Preconditions, effects and rejection reasons of every command are tabulated in specs/ws-protocol.md.",
   "oneOf": [
     {
       "$ref": "#/$defs/set_tool"
@@ -27,12 +27,36 @@
     },
     {
       "$ref": "#/$defs/stop_recording"
+    },
+    {
+      "$ref": "#/$defs/arm_tool"
+    },
+    {
+      "$ref": "#/$defs/disarm_tool"
+    },
+    {
+      "$ref": "#/$defs/acknowledge_risk"
+    },
+    {
+      "$ref": "#/$defs/set_operator"
+    },
+    {
+      "$ref": "#/$defs/submit_plan"
+    },
+    {
+      "$ref": "#/$defs/confirm_case_identity"
+    },
+    {
+      "$ref": "#/$defs/start_session"
+    },
+    {
+      "$ref": "#/$defs/end_session"
     }
   ],
   "$defs": {
     "set_tool": {
       "type": "object",
-      "description": "Select the active tool.",
+      "description": "Select the active tool. A destructive tool is disarmed when selected. Requires an active session.",
       "additionalProperties": false,
       "required": [
         "name",
@@ -60,7 +84,7 @@
     },
     "set_mode": {
       "type": "object",
-      "description": "Switch between function mode and rehearsal mode. Entering rehearsal pauses playback and moves the phase to sim_region.rest_phase_index; it is rejected when the loaded case has no simulation region.",
+      "description": "Switch between function mode and rehearsal mode. Entering rehearsal pauses playback and moves the phase to sim_region.rest_phase_index. Leaving rehearsal keeps the manoeuvres already made. Requires an active session.",
       "additionalProperties": false,
       "required": [
         "name",
@@ -88,7 +112,7 @@
     },
     "playback": {
       "type": "object",
-      "description": "Control the recorded-motion playback. Any non-empty subset of the parameters may be given; they are applied together. Rejected in rehearsal mode.",
+      "description": "Control the recorded-motion playback. Any non-empty subset of the parameters may be given; they are applied together. Rejected in rehearsal mode. Requires an active session.",
       "additionalProperties": false,
       "required": [
         "name",
@@ -126,7 +150,7 @@
     },
     "undo": {
       "type": "object",
-      "description": "Undo the last confirmed action (a manoeuvre, a measurement, an annotation or a clip-plane change). Nothing is erased from the session log.",
+      "description": "Undo the last confirmed action (a manoeuvre, a measurement, an annotation or a clip-plane change). Nothing is erased from the session log. Requires an active session.",
       "additionalProperties": false,
       "required": [
         "name",
@@ -148,7 +172,7 @@
     },
     "reset": {
       "type": "object",
-      "description": "Reset part of the session state.",
+      "description": "Reset part of the session state. Requires an active session.",
       "additionalProperties": false,
       "required": [
         "name",
@@ -169,7 +193,7 @@
           "properties": {
             "scope": {
               "type": "string",
-              "description": "view: model transform back to the default view and clip plane removed. rehearsal: simulation region back to its initial rest state (all manoeuvres discarded). all: both of the above, plus measurements and annotations removed, tool navigate, mode function, playback paused at phase 0.",
+              "description": "view: model transform back to the default view and clip plane removed. rehearsal: simulation region back to its initial rest state (all manoeuvres discarded, pending risk events discarded). all: both of the above, plus measurements and annotations removed, tool navigate, mode function, playback playing at phase 0 with speed 1.",
               "enum": [
                 "view",
                 "rehearsal",
@@ -182,7 +206,7 @@
     },
     "snapshot": {
       "type": "object",
-      "description": "Record a named snapshot of the current plan state (state hash and scene summary) in the session log.",
+      "description": "Save or restore one of the two named alternatives (A/B) of the rehearsal state: simulation state, model transform, clip plane, measurements and annotations. Requires an active session.",
       "additionalProperties": false,
       "required": [
         "name",
@@ -198,21 +222,24 @@
           "description": "Parameters.",
           "additionalProperties": false,
           "required": [
-            "label"
+            "action",
+            "slot"
           ],
           "properties": {
-            "label": {
-              "description": "Optional label; null when absent.",
-              "anyOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "type": "string",
-                  "description": "Label.",
-                  "minLength": 1,
-                  "maxLength": 80
-                }
+            "action": {
+              "type": "string",
+              "description": "save: store the current state in the slot, replacing its previous content. restore: make the stored state current.",
+              "enum": [
+                "save",
+                "restore"
+              ]
+            },
+            "slot": {
+              "type": "string",
+              "description": "Slot name.",
+              "enum": [
+                "a",
+                "b"
               ]
             }
           }
@@ -221,7 +248,7 @@
     },
     "start_recording": {
       "type": "object",
-      "description": "Start recording a session log. Rejected when a recording is already active.",
+      "description": "Start a named take: a marked segment inside the session log. The session log itself is always written during a session and is not affected. Requires an active session.",
       "additionalProperties": false,
       "required": [
         "name",
@@ -241,7 +268,7 @@
           ],
           "properties": {
             "label": {
-              "description": "Optional label; null when absent.",
+              "description": "Optional label of the take; null when absent. Must not contain patient identifiers.",
               "anyOf": [
                 {
                   "type": "null"
@@ -260,7 +287,7 @@
     },
     "stop_recording": {
       "type": "object",
-      "description": "Stop the active recording. Rejected when no recording is active.",
+      "description": "End the current take. Requires an active session with a take in progress.",
       "additionalProperties": false,
       "required": [
         "name",
@@ -269,6 +296,286 @@
       "properties": {
         "name": {
           "const": "stop_recording",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "No parameters.",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      }
+    },
+    "arm_tool": {
+      "type": "object",
+      "description": "Arm the active destructive tool from the console (equivalent to a long press of the auxiliary pedal). The tool named in the parameters must be the active tool, so that a stale console cannot arm a tool the facilitator is not looking at.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "arm_tool",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "tool"
+          ],
+          "properties": {
+            "tool": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/destructive_tool",
+              "description": "Tool to arm; must equal the active tool."
+            }
+          }
+        }
+      }
+    },
+    "disarm_tool": {
+      "type": "object",
+      "description": "Disarm the active tool. Applied even when the tool is not armed (it then has no effect). Requires an active session.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "disarm_tool",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "No parameters.",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      }
+    },
+    "acknowledge_risk": {
+      "type": "object",
+      "description": "Acknowledge one pending risk event. While any risk event is pending, resect and incise remove no tissue.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "acknowledge_risk",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "risk_id"
+          ],
+          "properties": {
+            "risk_id": {
+              "type": "integer",
+              "description": "risk_id of a pending risk event.",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        }
+      }
+    },
+    "set_operator": {
+      "type": "object",
+      "description": "Choose the person who operates with the hands. Before the session it selects the initial operator; during the session it is a handover, which cancels the actions in progress and disarms the tool. The user must be one of the authorised users of the session permit.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "set_operator",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "user_id"
+          ],
+          "properties": {
+            "user_id": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id",
+              "description": "Opaque id of the new operator."
+            }
+          }
+        }
+      }
+    },
+    "submit_plan": {
+      "type": "object",
+      "description": "Record the plan form. Accepted once per stage and per session. Requires an active session.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "submit_plan",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "stage",
+            "plan"
+          ],
+          "properties": {
+            "stage": {
+              "type": "string",
+              "description": "baseline: the plan before the rehearsal. final: the plan at closing.",
+              "enum": [
+                "baseline",
+                "final"
+              ]
+            },
+            "plan": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/plan"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "stage": {
+                    "const": "baseline"
+                  }
+                },
+                "required": [
+                  "stage"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "plan": {
+                    "properties": {
+                      "changed": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "plan": {
+                    "if": {
+                      "properties": {
+                        "skipped": {
+                          "const": false
+                        }
+                      },
+                      "required": [
+                        "skipped"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "changed": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "confirm_case_identity": {
+      "type": "object",
+      "description": "Record that the user has explicitly confirmed the identity of the loaded case. The client echoes the identifiers it showed to the user; the runtime compares them with the loaded case. Required before start_session.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "confirm_case_identity",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "Parameters.",
+          "additionalProperties": false,
+          "required": [
+            "case_id",
+            "case_version",
+            "manifest_sha256"
+          ],
+          "properties": {
+            "case_id": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+            },
+            "case_version": {
+              "type": "integer",
+              "description": "Case version shown to the user.",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "manifest_sha256": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+              "description": "Manifest hash shown to the user."
+            }
+          }
+        }
+      }
+    },
+    "start_session": {
+      "type": "object",
+      "description": "Start the rehearsal session: resets the scene to its initial state and opens the session log. Requires a session permit, a confirmed case identity and an operator.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "start_session",
+          "description": "Command name."
+        },
+        "params": {
+          "type": "object",
+          "description": "No parameters.",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {}
+        }
+      }
+    },
+    "end_session": {
+      "type": "object",
+      "description": "End the rehearsal session: releases grabs, disarms the tool, closes any take and closes the session log.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "params"
+      ],
+      "properties": {
+        "name": {
+          "const": "end_session",
           "description": "Command name."
         },
         "params": {

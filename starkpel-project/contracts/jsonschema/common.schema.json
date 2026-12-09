@@ -117,6 +117,42 @@
       "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{4}|[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])$",
       "minLength": 2
     },
+    "role": {
+      "type": "string",
+      "description": "Role of a principal in the control plane. surgeon: approves models clinically, operates rehearsals. imaging_specialist: prepares and quality-checks models. case_engineer: prepares cases and bundles. tenant_admin: administers one tenant. device: a table. platform_admin: administers tenants, never reads clinical data.",
+      "enum": [
+        "surgeon",
+        "imaging_specialist",
+        "case_engineer",
+        "tenant_admin",
+        "device",
+        "platform_admin"
+      ]
+    },
+    "session_user": {
+      "type": "object",
+      "description": "A person authorised to take part in a rehearsal session, identified by an opaque id and the role under which the authorisation was issued.",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "role"
+      ],
+      "properties": {
+        "user_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role of the user in the tenant. Only human roles of a tenant can be authorised for a session.",
+          "enum": [
+            "surgeon",
+            "imaging_specialist",
+            "case_engineer",
+            "tenant_admin"
+          ]
+        }
+      }
+    },
     "handedness": {
       "type": "string",
       "description": "Which hand of the operator.",
@@ -127,13 +163,21 @@
     },
     "tool": {
       "type": "string",
-      "description": "Active tool mode.",
+      "description": "Active tool mode. navigate, clip, measure and annotate are available in both modes; retract, resect and incise only in rehearsal mode. resect and incise are the destructive tools: they act only while armed.",
       "enum": [
         "navigate",
         "clip",
         "measure",
         "annotate",
         "retract",
+        "resect",
+        "incise"
+      ]
+    },
+    "destructive_tool": {
+      "type": "string",
+      "description": "A tool that removes tissue and therefore needs explicit arming.",
+      "enum": [
         "resect",
         "incise"
       ]
@@ -239,38 +283,99 @@
         }
       }
     },
+    "session_state": {
+      "type": "string",
+      "description": "none: no session permit is in force for the loaded case (or no case is loaded). authorized: a permit is in force and no session is running. active: a session is running and its session log is being written.",
+      "enum": [
+        "none",
+        "authorized",
+        "active"
+      ]
+    },
     "supervisor_state": {
       "type": "string",
-      "description": "nominal: simulation and interaction run. interaction_paused: gestures do not act and grabs are released; the simulation keeps stepping. frozen: simulation, playback and interaction are halted. fault: unrecoverable until reset.",
+      "description": "State of the safety supervisor. idle: no case loaded or no session permit. ready: case loaded and session authorised, no session running. active: session running, interaction possible. degraded: as active, with the simulation quality lowered because the latency budget was exceeded in a sustained way. paused: session running, gestures do not act and grabs are released; simulation and playback keep running. stopped: stop asserted (or peripheral lost); simulation, playback and interaction are frozen. fault: simulation divergence or internal error; frozen until a reset. Precedence when several conditions hold: fault, stopped, paused, degraded, active.",
       "enum": [
-        "nominal",
-        "interaction_paused",
-        "frozen",
+        "idle",
+        "ready",
+        "active",
+        "degraded",
+        "paused",
+        "stopped",
         "fault"
       ]
     },
     "supervisor_reason": {
       "type": "string",
-      "description": "Reason contributing to the supervisor state or to a degraded quality.",
+      "description": "Condition that contributes to the supervisor state.",
       "enum": [
+        "no_case_loaded",
+        "no_session_permit",
         "tracking_lost",
         "stop_asserted",
         "peripheral_lost",
+        "user_request",
+        "operator_handover",
         "latency_budget_exceeded",
         "sim_unstable",
-        "no_case_loaded",
         "integrity_incident",
         "internal_error"
       ]
     },
     "runtime_state": {
       "type": "string",
-      "description": "Coarse runtime state. The same four values, in this order, are the host_state codes 0..3 of the peripheral serial protocol.",
+      "description": "Coarse runtime state. The same four values, in this order, are the host_state codes 0..3 of the peripheral serial protocol. Mapping from the supervisor state: idle and ready -> idle; active and degraded -> session_active; paused and stopped -> paused; fault -> fault.",
       "enum": [
         "idle",
         "session_active",
         "paused",
         "fault"
+      ]
+    },
+    "arming_cause": {
+      "type": "string",
+      "description": "Why a destructive tool became armed or disarmed. Arming: aux_long_press, command. Disarming: every other value, and command (disarm_tool).",
+      "enum": [
+        "aux_long_press",
+        "command",
+        "tool_changed",
+        "mode_changed",
+        "stop_asserted",
+        "peripheral_lost",
+        "tracking_lost",
+        "clutch_released_timeout",
+        "operator_change",
+        "reset",
+        "session_end"
+      ]
+    },
+    "command_reject_reason": {
+      "type": "string",
+      "description": "Why a runtime command was rejected; see the command table in specs/ws-protocol.md.",
+      "enum": [
+        "no_case_loaded",
+        "no_session",
+        "session_active",
+        "not_authorized",
+        "identity_not_confirmed",
+        "no_operator",
+        "case_mismatch",
+        "unauthorized_user",
+        "invalid_in_mode",
+        "tool_not_enabled",
+        "no_sim_region",
+        "rehearsal_not_allowed",
+        "out_of_range",
+        "nothing_to_undo",
+        "unknown_snapshot",
+        "already_recording",
+        "not_recording",
+        "tool_not_destructive",
+        "tool_mismatch",
+        "supervisor_blocked",
+        "unknown_risk",
+        "already_submitted",
+        "internal_error"
       ]
     },
     "latency_stage": {
@@ -460,7 +565,7 @@
         },
         "stale": {
           "type": "boolean",
-          "description": "True when the model state the measurement was taken on is no longer the current one (for instance after undo, reset or a topology change). A stale measurement must not be presented as current."
+          "description": "True when the model state the measurement was taken on is no longer the current one (for instance after undo, reset, a snapshot restore or a topology change). A stale measurement must not be presented as current."
         }
       },
       "allOf": [
@@ -640,7 +745,7 @@
     },
     "warning": {
       "type": "object",
-      "description": "An active advisory condition. Messages describe geometry or system state only; they never qualify a manoeuvre as safe or adequate.",
+      "description": "An active advisory condition. Messages describe geometry or system state only; they never qualify a manoeuvre as safe or adequate. Risk events that need an acknowledgement are not warnings: see $defs/risk_event.",
       "additionalProperties": false,
       "required": [
         "code",
@@ -661,8 +766,8 @@
             "quality_degraded",
             "sim_unstable",
             "landmark_margin_violated",
-            "hard_limit_violated",
             "residual_thickness_below_threshold",
+            "tool_disarmed",
             "storage_low",
             "integrity_incident"
           ]
@@ -698,6 +803,236 @@
           "description": "Simulation tick at which the condition became active."
         }
       }
+    },
+    "risk_event": {
+      "type": "object",
+      "description": "A risk event raised by a destructive manoeuvre (resect or incise). The manoeuvre is not blocked, but no further tissue is removed until every pending risk event has been acknowledged with the acknowledge_risk command.",
+      "additionalProperties": false,
+      "required": [
+        "risk_id",
+        "kind",
+        "severity",
+        "tick",
+        "tool",
+        "region",
+        "landmark_id"
+      ],
+      "properties": {
+        "risk_id": {
+          "type": "integer",
+          "description": "Identifier assigned by the runtime, unique within the session, assigned in increasing order starting at 1, never reused.",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string",
+          "description": "perforation: the removal left zero residual wall thickness (it went through the wall to the opposite face). hard_limit_violated: the removal entered the geometry of a landmark of kind hard_limit.",
+          "enum": [
+            "perforation",
+            "hard_limit_violated"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "description": "Severity. Both kinds defined in v1 are raised with severity high.",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Simulation tick at which the event was raised."
+        },
+        "tool": {
+          "type": "string",
+          "description": "Tool that removed the tissue.",
+          "enum": [
+            "resect",
+            "incise"
+          ]
+        },
+        "region": {
+          "type": "object",
+          "description": "Zone to highlight: a sphere that encloses the affected surface, in the case frame.",
+          "additionalProperties": false,
+          "required": [
+            "center",
+            "radius_m"
+          ],
+          "properties": {
+            "center": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+              "description": "Centre, case frame, metres."
+            },
+            "radius_m": {
+              "type": "number",
+              "description": "Radius in metres.",
+              "maximum": 10,
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "landmark_id": {
+          "description": "Landmark involved, for kind hard_limit_violated; null for perforation.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "hard_limit_violated"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "landmark_id": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "landmark_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "plan": {
+      "type": "object",
+      "description": "Minimal plan form (provisional content, to be validated with a surgeon). Collected once before the rehearsal (stage baseline) and once at closing (stage final). It may be skipped. Values are the surgeon's intent, not measurements; they must not contain patient identifiers.",
+      "additionalProperties": false,
+      "required": [
+        "skipped",
+        "approach",
+        "depth_mm",
+        "length_mm",
+        "width_mm",
+        "changed"
+      ],
+      "properties": {
+        "skipped": {
+          "type": "boolean",
+          "description": "True when the form was explicitly skipped; every other member is then null."
+        },
+        "approach": {
+          "description": "Null when skipped or not stated.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Planned surgical approach: a short label or a vocabulary id.",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          ]
+        },
+        "depth_mm": {
+          "description": "Planned depth of the resection; null when skipped or not stated.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "description": "Millimetres.",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          ]
+        },
+        "length_mm": {
+          "description": "Planned length of the resection; null when skipped or not stated.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "description": "Millimetres.",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          ]
+        },
+        "width_mm": {
+          "description": "Planned width of the resection; null when skipped or not stated.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "description": "Millimetres.",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          ]
+        },
+        "changed": {
+          "description": "Stage final only: whether the plan changed with respect to the baseline, as declared by the surgeon. Always null in stage baseline and when skipped.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "skipped": {
+                "const": true
+              }
+            },
+            "required": [
+              "skipped"
+            ]
+          },
+          "then": {
+            "properties": {
+              "approach": {
+                "type": "null"
+              },
+              "depth_mm": {
+                "type": "null"
+              },
+              "length_mm": {
+                "type": "null"
+              },
+              "width_mm": {
+                "type": "null"
+              },
+              "changed": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

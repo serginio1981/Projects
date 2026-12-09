@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:case-manifest",
   "title": "Case bundle manifest",
-  "description": "manifest.json of a STARKPEL case bundle (bundle_format 1). It describes every binary blob of the bundle and carries the procedure template and, for cases derived from a study, the de-identification attestation. A detached Ed25519 signature over the exact bytes of this file is stored next to it as manifest.sig. Constraints that involve the blobs themselves are listed in specs/case-bundle.md and must be checked by the loader.",
+  "description": "manifest.json of a STARKPEL case bundle (bundle_format 1). It describes every binary blob of the bundle and carries the procedure template and, for cases derived from a study, the de-identification attestation. A detached Ed25519 signature over the exact bytes of this file is stored next to it as manifest.sig. Constraints that involve the blobs themselves are listed in specs/case-bundle.md and must be checked by the loader. The manifest is signed before the clinical approval of the model exists, so it carries neither the approval nor its scope note: those travel in the rehearsal ticket.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -348,7 +348,7 @@
         },
         "rest_phase_index": {
           "type": "integer",
-          "description": "Index of the recorded phase the mesh corresponds to.",
+          "description": "Index of the single recorded phase the mesh corresponds to.",
           "minimum": 0,
           "maximum": 65534
         },
@@ -444,7 +444,7 @@
         },
         "kind": {
           "type": "string",
-          "description": "advisory: entering its margin raises a warning. hard_limit: a manoeuvre that would enter it needs a second explicit confirmation.",
+          "description": "advisory: entering its margin raises a warning. hard_limit: in addition, a removal of tissue that enters its geometry raises a risk event (hard_limit_violated) that must be acknowledged.",
           "enum": [
             "advisory",
             "hard_limit"

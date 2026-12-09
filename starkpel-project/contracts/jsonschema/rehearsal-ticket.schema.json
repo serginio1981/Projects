@@ -14,6 +14,7 @@
     "case_version",
     "manifest_sha256",
     "authorized_users",
+    "scope_note",
     "not_before",
     "not_after",
     "issued_at"
@@ -48,13 +49,17 @@
     },
     "authorized_users": {
       "type": "array",
-      "description": "Users allowed to operate the session.",
+      "description": "Users allowed to take part in the session; the operator is chosen among them. user_id values are unique within the list.",
       "items": {
-        "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id"
+        "$ref": "urn:starkpel:contracts:v1:common#/$defs/session_user"
       },
       "minItems": 1,
-      "maxItems": 64,
-      "uniqueItems": true
+      "maxItems": 16
+    },
+    "scope_note": {
+      "type": "string",
+      "description": "Scope and restrictions stated in the clinical approval of the model, copied when the ticket is issued; the table shows it when the session starts. Empty when the approval has no note. Must not contain patient identifiers.",
+      "maxLength": 1000
     },
     "not_before": {
       "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",

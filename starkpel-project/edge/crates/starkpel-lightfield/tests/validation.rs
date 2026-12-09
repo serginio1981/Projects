@@ -333,6 +333,15 @@ fn look_at_builds_a_right_handed_basis_and_rejects_degenerate_input() {
     );
     assert!((x.cross(y) - z).length() < 1e-6);
 
+    // Looking along world -Z with +Y up is the identity rotation, without
+    // negative zeros in the quaternion.
+    let axis_aligned =
+        RigPose::look_at(Vec3::new(0.0, 0.0, 1.0), Vec3::ZERO, Vec3::Y).expect("valid look_at");
+    assert_eq!(axis_aligned.orientation, Quat::IDENTITY);
+    for component in axis_aligned.orientation.to_array() {
+        assert!(component != 0.0 || component.is_sign_positive());
+    }
+
     assert_eq!(
         RigPose::look_at(eye, eye, Vec3::Y),
         Err(RigError::LookAtCoincidentPoints)
@@ -374,10 +383,18 @@ fn identity_pose_looks_down_negative_z() {
     // Translating the eye to +x moves the world to -x in eye space.
     assert_eq!(views[2].view.w_axis.x, -views[2].offset_m);
     assert_eq!(views[0].view.w_axis.x, -views[0].offset_m);
-    // No negative zeros leak into the matrices.
+    // No negative zeros leak into the outputs.
     for view in &views {
         for entry in view.view.to_cols_array().iter().chain(&view.projection.to_cols_array()) {
             assert!(*entry != 0.0 || entry.is_sign_positive());
         }
+        assert!(view.offset_m != 0.0 || view.offset_m.is_sign_positive());
+        assert!(view.angle_rad != 0.0 || view.angle_rad.is_sign_positive());
+    }
+    for component in rig.focal_plane_center().to_array() {
+        assert!(component != 0.0 || component.is_sign_positive());
+    }
+    for edge in rig.observer_zone_edges_rad() {
+        assert!(edge != 0.0 || edge.is_sign_positive());
     }
 }

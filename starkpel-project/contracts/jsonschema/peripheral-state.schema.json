@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:peripheral-state",
   "title": "Peripheral state",
-  "description": "Decoded state of the peripheral node (clutch pedal, normally-closed stop button, auxiliary button) as seen by the edge runtime, after the fail-safe rule. $defs/inputs is the minimal form used where only the effective inputs matter.",
+  "description": "Decoded state of the peripheral node (clutch pedal, normally-closed stop button, auxiliary pedal) as seen by the edge runtime, after the fail-safe rule. $defs/inputs is the minimal form used where only the effective inputs matter.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -25,14 +25,7 @@
       "description": "Edge runtime time at which this state was computed."
     },
     "source": {
-      "type": "string",
-      "description": "Where the inputs come from: the serial link to the real node, the simulated peripheral driven over WebSocket, an input script, or a session replay.",
-      "enum": [
-        "serial",
-        "sim_ws",
-        "sim_script",
-        "replay"
-      ]
+      "$ref": "#/$defs/source"
     },
     "connected": {
       "type": "boolean",
@@ -48,11 +41,11 @@
     },
     "aux_pressed": {
       "type": "boolean",
-      "description": "Effective auxiliary button state. Always false when 'connected' is false."
+      "description": "Effective auxiliary pedal state, as a level. Always false when 'connected' is false. The node reports only this level: telling a short press from a long press is done by the edge runtime (specs/pedal-protocol.md)."
     },
     "flags": {
       "type": "object",
-      "description": "Flags reported by the node in its last accepted STATUS or EVENT frame. Both false when no frame has been accepted yet or the source is simulated.",
+      "description": "Flags reported by the node in its last accepted STATUS or EVENT frame. Both false when no frame has been accepted yet or the source does not speak the serial protocol.",
       "additionalProperties": false,
       "required": [
         "watchdog_reset",
@@ -110,7 +103,7 @@
       ]
     },
     "firmware": {
-      "description": "Node identity from HELLO; null when no HELLO has been accepted or the source is simulated.",
+      "description": "Node identity from HELLO; null when no HELLO has been accepted or the source does not speak the serial protocol.",
       "anyOf": [
         {
           "type": "null"
@@ -259,7 +252,7 @@
         },
         "aux_pressed": {
           "type": "boolean",
-          "description": "Effective auxiliary button state. Always false when 'connected' is false."
+          "description": "Effective auxiliary pedal state, as a level. Always false when 'connected' is false. The node reports only this level: telling a short press from a long press is done by the edge runtime (specs/pedal-protocol.md)."
         }
       },
       "allOf": [
@@ -288,6 +281,17 @@
             }
           }
         }
+      ]
+    },
+    "source": {
+      "type": "string",
+      "description": "Where the inputs come from. serial: the serial protocol v1 over a physical link to a real node. link_sim: the serial protocol v1 spoken by a simulated node (the firmware built for the host, or an in-process simulated node). sim_ws: simulated peripheral driven by peripheral_state messages over WebSocket. sim_script: an input script. replay: a session replay.",
+      "enum": [
+        "serial",
+        "link_sim",
+        "sim_ws",
+        "sim_script",
+        "replay"
       ]
     }
   }

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:command-request",
   "title": "MQTT command request",
-  "description": "Data of cmd/req/{cmd_id} (schema 'command-request/1'), published by the cloud. Commands are idempotent by cmd_id.",
+  "description": "Data of cmd/req/{cmd_id} (schema 'command-request/1'), published by the cloud. Commands are idempotent by cmd_id. A device that receives a 'name' it does not know answers rejected with code unknown_command; such a request does not validate against this schema, so the device must read cmd_id before it validates the rest.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -148,7 +148,7 @@
     },
     "params_sync_cases": {
       "type": "object",
-      "description": "sync_cases: re-evaluate the retained desired state now, download and verify missing cases, remove cases no longer desired.",
+      "description": "sync_cases: re-evaluate the retained desired state now, download and verify missing cases, retry failed ones, remove cases no longer desired.",
       "additionalProperties": false,
       "required": [
         "reverify"
@@ -156,7 +156,7 @@
       "properties": {
         "reverify": {
           "type": "boolean",
-          "description": "True to re-check the hashes and signature of cases already marked ready."
+          "description": "True to re-check the hashes and signature of cases already marked synced."
         }
       }
     },
@@ -183,13 +183,14 @@
             ]
           },
           "minItems": 1,
+          "maxItems": 5,
           "uniqueItems": true
         }
       }
     },
     "params_collect_diagnostics": {
       "type": "object",
-      "description": "collect_diagnostics: build a diagnostics archive and upload it to the control plane over HTTPS.",
+      "description": "collect_diagnostics: build a diagnostics archive and upload it to the control plane over HTTPS. The archive never contains session logs or case data.",
       "additionalProperties": false,
       "required": [
         "include_logs",
@@ -210,7 +211,7 @@
     },
     "params_start_ota": {
       "type": "object",
-      "description": "start_ota: start the update described by the signed OTA manifest.",
+      "description": "start_ota: start the update described by the signed OTA manifest. Rejected while a rehearsal session is active.",
       "additionalProperties": false,
       "required": [
         "manifest"

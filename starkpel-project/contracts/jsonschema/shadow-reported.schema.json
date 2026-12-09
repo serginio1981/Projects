@@ -8,9 +8,12 @@
   "required": [
     "version",
     "desired_version_applied",
+    "desired_ignored_fields",
+    "desired_error",
     "sim",
     "telemetry",
     "cases",
+    "tickets",
     "software",
     "peripheral",
     "runtime",
@@ -25,7 +28,56 @@
     },
     "desired_version_applied": {
       "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
-      "description": "'version' of the last desired state the device accepted and started to apply; 0 when none yet. Acceptance does not mean that case downloads have finished: see cases[].sync_state."
+      "description": "'version' of the last desired state the device accepted and applied; 0 when none yet. Applied means that the settings are in effect and that the case and ticket lists were taken over; it does not mean that case downloads have finished: see cases[].sync_state."
+    },
+    "desired_ignored_fields": {
+      "type": "array",
+      "description": "Names of the top-level members of the applied desired state that this device does not know and therefore ignored, in ascending order. Empty when there are none.",
+      "items": {
+        "type": "string",
+        "description": "Member name.",
+        "pattern": "^[a-z][a-z0-9_]{0,47}$"
+      },
+      "maxItems": 32,
+      "uniqueItems": true
+    },
+    "desired_error": {
+      "description": "Last desired state newer than desired_version_applied that was not applied; null when there is none. Cleared when a later version is applied.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "description": "A desired state that could not be applied. The previously applied state stays in effect.",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "code",
+            "message"
+          ],
+          "properties": {
+            "version": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+              "description": "'version' of the desired state that was not applied; 0 when it could not be read."
+            },
+            "code": {
+              "type": "string",
+              "description": "invalid_message: the message does not validate against the contract. apply_failed: the runtime refused or failed to apply the settings.",
+              "enum": [
+                "invalid_message",
+                "apply_failed"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "description": "Short English detail.",
+              "minLength": 1,
+              "maxLength": 300
+            }
+          }
+        }
+      ]
     },
     "sim": {
       "type": "object",
@@ -50,7 +102,7 @@
       "properties": {
         "period_s": {
           "type": "integer",
-          "description": "Period of telemetry/metrics messages, seconds.",
+          "description": "Period of telemetry/metrics and telemetry/latency messages, seconds. Default 10.",
           "minimum": 1,
           "maximum": 3600
         }
@@ -63,6 +115,14 @@
         "$ref": "#/$defs/case_sync"
       },
       "maxItems": 64
+    },
+    "tickets": {
+      "type": "array",
+      "description": "One entry per entry of the applied desired 'tickets', in the same order.",
+      "items": {
+        "$ref": "#/$defs/ticket_status"
+      },
+      "maxItems": 32
     },
     "software": {
       "type": "object",
@@ -91,16 +151,16 @@
         },
         "ota_state": {
           "type": "string",
-          "description": "idle: no update in progress. downloading. verifying: checking hash and signature. staging: preparing the inactive slot. awaiting_confirm: new version started, not yet confirmed. confirmed: last update confirmed. rolled_back: last update reverted. failed: last update aborted before activation.",
+          "description": "idle: no update in progress. downloading: fetching the artifacts. verifying: checking sizes and hashes. staged: artifacts verified and handed to the installer, waiting for a moment without an active session. applying: the installer is activating the new version. confirming: the new version is running and its health check is pending; success leads to idle, failure to rolled_back. failed: the last update was aborted before applying; the previous version was never replaced. rolled_back: the last update was applied and then reverted. failed and rolled_back last until the next update starts.",
           "enum": [
             "idle",
             "downloading",
             "verifying",
-            "staging",
-            "awaiting_confirm",
-            "confirmed",
-            "rolled_back",
-            "failed"
+            "staged",
+            "applying",
+            "confirming",
+            "failed",
+            "rolled_back"
           ]
         },
         "ota_target_version": {
@@ -122,7 +182,7 @@
             },
             {
               "type": "string",
-              "description": "Short English reason.",
+              "description": "Machine-readable code followed by an optional detail, in English.",
               "minLength": 1,
               "maxLength": 200
             }
@@ -195,7 +255,28 @@
           "type": "boolean",
           "description": "Flag from the last accepted frame."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "connected": {
+                "const": false
+              }
+            },
+            "required": [
+              "connected"
+            ]
+          },
+          "then": {
+            "properties": {
+              "stop_asserted": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
     },
     "runtime": {
       "type": "object",
@@ -216,7 +297,7 @@
           "description": "Version of the edge runtime."
         },
         "session_id": {
-          "description": "Session being recorded, or null.",
+          "description": "Session in progress, or null.",
           "anyOf": [
             {
               "type": "null"
@@ -248,7 +329,8 @@
         "free_bytes",
         "case_store_bytes",
         "queue_bytes",
-        "queue_messages"
+        "queue_messages",
+        "pending_session_logs"
       ],
       "properties": {
         "total_bytes": {
@@ -268,6 +350,10 @@
         "queue_messages": {
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
           "description": "Messages waiting in the store-and-forward queue."
+        },
+        "pending_session_logs": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Session logs closed and not yet uploaded to the control plane."
         }
       }
     }
@@ -275,7 +361,7 @@
   "$defs": {
     "case_sync": {
       "type": "object",
-      "description": "Synchronisation state of one assigned case.",
+      "description": "Synchronisation state of one case known to the device.",
       "additionalProperties": false,
       "required": [
         "case_id",
@@ -301,12 +387,12 @@
         },
         "sync_state": {
           "type": "string",
-          "description": "pending: known, nothing downloaded yet. downloading. verifying: checking hashes and signature. ready: verified and loadable. failed: see 'error'. removing: being deleted because it is no longer desired.",
+          "description": "pending: desired, nothing downloaded yet. downloading. verifying: checking hashes and signature. synced: verified, stored and loadable. failed: see 'error'; the device retries on sync_cases and on the next desired change. removing: no longer desired (or withdrawn); it will be deleted as soon as no session uses it.",
           "enum": [
             "pending",
             "downloading",
             "verifying",
-            "ready",
+            "synced",
             "failed",
             "removing"
           ]
@@ -371,6 +457,98 @@
             "properties": {
               "error": {
                 "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ticket_status": {
+      "type": "object",
+      "description": "Result of the offline verification of one entry of desired 'tickets'. Validity in time, the case and the user are checked when a session is authorised, not here.",
+      "additionalProperties": false,
+      "required": [
+        "payload_sha256",
+        "ticket_id",
+        "status",
+        "error",
+        "revoked"
+      ],
+      "properties": {
+        "payload_sha256": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+          "description": "SHA-256 of the payload bytes of the envelope (the bytes that are signed). Identifies the entry even when the payload cannot be parsed."
+        },
+        "ticket_id": {
+          "description": "ticket_id read from the payload; null when the payload could not be parsed.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "accepted: signature, format, tenant and device are correct; the ticket is in the local store. rejected: see 'error'; the ticket is not stored.",
+          "enum": [
+            "accepted",
+            "rejected"
+          ]
+        },
+        "error": {
+          "description": "Rejection code when status is rejected; null otherwise.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Rejection code.",
+              "enum": [
+                "signature_invalid",
+                "unknown_key",
+                "payload_invalid",
+                "unsupported_format",
+                "wrong_tenant",
+                "wrong_device"
+              ]
+            }
+          ]
+        },
+        "revoked": {
+          "type": "boolean",
+          "description": "True when the ticket_id is listed in desired revoked_ticket_ids."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "accepted"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "error": {
+                "type": "null"
+              },
+              "ticket_id": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "error": {
+                "type": "string"
               }
             }
           }

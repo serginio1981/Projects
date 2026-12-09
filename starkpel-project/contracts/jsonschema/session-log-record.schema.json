@@ -17,6 +17,9 @@
       "$ref": "#/$defs/command"
     },
     {
+      "$ref": "#/$defs/sim_config"
+    },
+    {
       "$ref": "#/$defs/gesture_event"
     },
     {
@@ -35,13 +38,25 @@
       "$ref": "#/$defs/measurement"
     },
     {
+      "$ref": "#/$defs/operator_change"
+    },
+    {
+      "$ref": "#/$defs/tool_arming"
+    },
+    {
+      "$ref": "#/$defs/risk_event"
+    },
+    {
+      "$ref": "#/$defs/risk_ack"
+    },
+    {
       "$ref": "#/$defs/session_end"
     }
   ],
   "$defs": {
     "session_start": {
       "type": "object",
-      "description": "First record of every log.",
+      "description": "First record of every log. Written when start_session is applied.",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -72,17 +87,21 @@
             "session_id",
             "started_at",
             "runtime",
+            "device",
             "tick_rate_hz",
             "start_tick",
             "sim",
             "mode",
             "tool",
             "case",
+            "case_signature_verified",
+            "case_identity_confirmed",
             "hands_source",
             "peripheral_source",
             "operator",
+            "authorized_users",
             "ticket_id",
-            "label"
+            "scope_note"
           ],
           "properties": {
             "log_format": {
@@ -123,6 +142,31 @@
                 }
               }
             },
+            "device": {
+              "description": "Table that ran the session; null when the runtime is not enrolled (development).",
+              "anyOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "description": "Enrolled identity of the table.",
+                  "additionalProperties": false,
+                  "required": [
+                    "tenant_id",
+                    "device_id"
+                  ],
+                  "properties": {
+                    "tenant_id": {
+                      "$ref": "urn:starkpel:contracts:v1:common#/$defs/topic_id"
+                    },
+                    "device_id": {
+                      "$ref": "urn:starkpel:contracts:v1:common#/$defs/topic_id"
+                    }
+                  }
+                }
+              ]
+            },
             "tick_rate_hz": {
               "type": "integer",
               "description": "Fixed step rate.",
@@ -131,7 +175,7 @@
             },
             "start_tick": {
               "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
-              "description": "Tick counter value when recording started."
+              "description": "Tick counter value when the session started."
             },
             "sim": {
               "type": "object",
@@ -154,49 +198,48 @@
               }
             },
             "mode": {
-              "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode"
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode",
+              "description": "Mode at the start; start_session resets it to function."
             },
             "tool": {
-              "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool"
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/tool",
+              "description": "Tool at the start; start_session resets it to navigate."
             },
             "case": {
-              "description": "Loaded case, or null.",
-              "anyOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/case_ref"
-                }
-              ]
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/case_ref",
+              "description": "Case of the session."
+            },
+            "case_signature_verified": {
+              "type": "boolean",
+              "description": "False only when the bundle was loaded with the development policy that accepts unsigned bundles."
+            },
+            "case_identity_confirmed": {
+              "const": true,
+              "description": "The case identity was explicitly confirmed (confirm_case_identity) before the session started."
             },
             "hands_source": {
               "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug",
               "description": "'source' of the hand adapter."
             },
             "peripheral_source": {
-              "type": "string",
-              "description": "Source of the peripheral inputs.",
-              "enum": [
-                "serial",
-                "sim_ws",
-                "sim_script",
-                "replay"
-              ]
+              "$ref": "urn:starkpel:contracts:v1:peripheral-state#/$defs/source",
+              "description": "Source of the peripheral inputs."
             },
             "operator": {
-              "description": "Opaque id of the operator, or null when unknown.",
-              "anyOf": [
-                {
-                  "type": "null"
-                },
-                {
-                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id"
-                }
-              ]
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id",
+              "description": "Operator at the start of the session."
+            },
+            "authorized_users": {
+              "type": "array",
+              "description": "Users of the session permit.",
+              "items": {
+                "$ref": "urn:starkpel:contracts:v1:common#/$defs/session_user"
+              },
+              "minItems": 1,
+              "maxItems": 16
             },
             "ticket_id": {
-              "description": "Rehearsal ticket that authorised the session, or null.",
+              "description": "Rehearsal ticket that authorised the session; null when the permit comes from development configuration.",
               "anyOf": [
                 {
                   "type": "null"
@@ -206,17 +249,16 @@
                 }
               ]
             },
-            "label": {
-              "description": "Label given to start_recording, or null.",
+            "scope_note": {
+              "description": "Scope note of the clinical approval, as carried by the ticket; null when there is no ticket.",
               "anyOf": [
                 {
                   "type": "null"
                 },
                 {
                   "type": "string",
-                  "description": "Label.",
-                  "minLength": 1,
-                  "maxLength": 80
+                  "description": "Scope note.",
+                  "maxLength": 1000
                 }
               ]
             }
@@ -230,7 +272,7 @@
     },
     "input_hands": {
       "type": "object",
-      "description": "A hand frame consumed by the runtime.",
+      "description": "A hand frame consumed by the runtime. Input record: a replay injects it again.",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -279,7 +321,7 @@
     },
     "input_peripheral": {
       "type": "object",
-      "description": "Effective peripheral inputs; written at the start and on every change.",
+      "description": "Effective peripheral inputs; written at the start and on every change. Input record.",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -327,7 +369,7 @@
     },
     "command": {
       "type": "object",
-      "description": "A command evaluated by the runtime, applied or not.",
+      "description": "A command evaluated by the runtime, applied or not. Input record.",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -393,10 +435,102 @@
                   "type": "null"
                 },
                 {
-                  "type": "string",
-                  "description": "Rejection reason code, as in the WebSocket command_result event.",
-                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  "$ref": "urn:starkpel:contracts:v1:common#/$defs/command_reject_reason"
                 }
+              ]
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "applied"
+                  }
+                },
+                "required": [
+                  "status"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "reason": {
+                    "type": "null"
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "prev": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+          "description": "SHA-256 of the exact bytes of the previous line (without its line feed); 64 zeros in the first record."
+        }
+      }
+    },
+    "sim_config": {
+      "type": "object",
+      "description": "The simulation settings changed during the session. Input record: a replay applies the new settings at 'tick' instead of recomputing the decision.",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "t_ns",
+        "kind",
+        "data",
+        "prev"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Record index: 0 for the first record, +1 per record."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Edge runtime monotonic time at which the record was produced; never decreases along the log."
+        },
+        "kind": {
+          "const": "sim_config",
+          "description": "Record kind."
+        },
+        "data": {
+          "type": "object",
+          "description": "Simulation settings.",
+          "additionalProperties": false,
+          "required": [
+            "tick",
+            "quality",
+            "substeps",
+            "cause"
+          ],
+          "properties": {
+            "tick": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+              "description": "The new settings are in effect from the fixed step that follows this tick counter value."
+            },
+            "quality": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/quality"
+            },
+            "substeps": {
+              "type": "integer",
+              "description": "Substeps per fixed step.",
+              "minimum": 1,
+              "maximum": 1024
+            },
+            "cause": {
+              "type": "string",
+              "description": "shadow: the configured quality changed. latency_degrade: the supervisor lowered the quality because the latency budget was exceeded. latency_restore: the supervisor restored the configured quality. local: local configuration or tooling.",
+              "enum": [
+                "shadow",
+                "latency_degrade",
+                "latency_restore",
+                "local"
               ]
             }
           }
@@ -409,7 +543,7 @@
     },
     "gesture_event": {
       "type": "object",
-      "description": "A gesture event. Derived data: a replay recomputes it from the inputs.",
+      "description": "A gesture event. Derived record: a replay recomputes it from the inputs.",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -452,7 +586,7 @@
     },
     "supervisor": {
       "type": "object",
-      "description": "A supervisor state transition.",
+      "description": "A supervisor state transition. Derived record.",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -501,7 +635,7 @@
                 "$ref": "urn:starkpel:contracts:v1:common#/$defs/supervisor_reason"
               },
               "uniqueItems": true,
-              "maxItems": 8
+              "maxItems": 11
             }
           }
         },
@@ -578,7 +712,7 @@
     },
     "metric": {
       "type": "object",
-      "description": "A measured value for later analysis (for instance pointing error).",
+      "description": "A value recorded for later analysis: a numeric sample (for instance pointing error), or the plan form (names plan_baseline and plan_final).",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -601,67 +735,15 @@
           "description": "Record kind."
         },
         "data": {
-          "type": "object",
-          "description": "Metric sample.",
-          "additionalProperties": false,
-          "required": [
-            "tick",
-            "name",
-            "value",
-            "unit",
-            "attrs"
-          ],
-          "properties": {
-            "tick": {
-              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+          "description": "Metric payload: a numeric sample or a plan form.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/metric_sample"
             },
-            "name": {
-              "type": "string",
-              "description": "Dotted lowercase metric name, for instance 'pointing.error_norm'.",
-              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,5}$",
-              "maxLength": 96
-            },
-            "value": {
-              "type": "number",
-              "description": "Value.",
-              "minimum": -1000000000000000.0,
-              "maximum": 1000000000000000.0
-            },
-            "unit": {
-              "type": "string",
-              "description": "Unit of the value.",
-              "enum": [
-                "m",
-                "mm",
-                "mm3",
-                "s",
-                "ms",
-                "us",
-                "deg",
-                "ratio",
-                "count"
-              ]
-            },
-            "attrs": {
-              "type": "object",
-              "description": "Extension point: free-form scalar attributes of the sample (for instance target id, hand, aids in use). Must not contain personal data.",
-              "$comment": "extension-point: keys are lowercase identifiers, values are scalars.",
-              "propertyNames": {
-                "pattern": "^[a-z][a-z0-9_]{0,47}$"
-              },
-              "required": [],
-              "maxProperties": 32,
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "null"
-                ],
-                "maxLength": 200
-              }
+            {
+              "$ref": "#/$defs/metric_plan"
             }
-          }
+          ]
         },
         "prev": {
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
@@ -671,7 +753,7 @@
     },
     "annotation": {
       "type": "object",
-      "description": "An annotation was created, updated or deleted.",
+      "description": "An annotation was created, updated or deleted. Derived record.",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -729,7 +811,7 @@
     },
     "measurement": {
       "type": "object",
-      "description": "A measurement was created, updated or deleted.",
+      "description": "A measurement was created, updated or deleted. Derived record.",
       "additionalProperties": false,
       "required": [
         "seq",
@@ -785,6 +867,213 @@
         }
       }
     },
+    "operator_change": {
+      "type": "object",
+      "description": "Handover of control during the session (set_operator applied with a different user). Derived record.",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "t_ns",
+        "kind",
+        "data",
+        "prev"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Record index: 0 for the first record, +1 per record."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Edge runtime monotonic time at which the record was produced; never decreases along the log."
+        },
+        "kind": {
+          "const": "operator_change",
+          "description": "Record kind."
+        },
+        "data": {
+          "type": "object",
+          "description": "Handover.",
+          "additionalProperties": false,
+          "required": [
+            "tick",
+            "from",
+            "to"
+          ],
+          "properties": {
+            "tick": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+            },
+            "from": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id",
+              "description": "Previous operator."
+            },
+            "to": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id",
+              "description": "New operator."
+            }
+          }
+        },
+        "prev": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+          "description": "SHA-256 of the exact bytes of the previous line (without its line feed); 64 zeros in the first record."
+        }
+      }
+    },
+    "tool_arming": {
+      "type": "object",
+      "description": "A destructive tool was armed or disarmed. Derived record.",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "t_ns",
+        "kind",
+        "data",
+        "prev"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Record index: 0 for the first record, +1 per record."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Edge runtime monotonic time at which the record was produced; never decreases along the log."
+        },
+        "kind": {
+          "const": "tool_arming",
+          "description": "Record kind."
+        },
+        "data": {
+          "type": "object",
+          "description": "Arming change.",
+          "additionalProperties": false,
+          "required": [
+            "tick",
+            "tool",
+            "armed",
+            "cause"
+          ],
+          "properties": {
+            "tick": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+            },
+            "tool": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/destructive_tool"
+            },
+            "armed": {
+              "type": "boolean",
+              "description": "State after the change."
+            },
+            "cause": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/arming_cause"
+            }
+          }
+        },
+        "prev": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+          "description": "SHA-256 of the exact bytes of the previous line (without its line feed); 64 zeros in the first record."
+        }
+      }
+    },
+    "risk_event": {
+      "type": "object",
+      "description": "A risk event was raised. Derived record.",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "t_ns",
+        "kind",
+        "data",
+        "prev"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Record index: 0 for the first record, +1 per record."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Edge runtime monotonic time at which the record was produced; never decreases along the log."
+        },
+        "kind": {
+          "const": "risk_event",
+          "description": "Record kind."
+        },
+        "data": {
+          "type": "object",
+          "description": "Risk.",
+          "additionalProperties": false,
+          "required": [
+            "risk"
+          ],
+          "properties": {
+            "risk": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/risk_event"
+            }
+          }
+        },
+        "prev": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+          "description": "SHA-256 of the exact bytes of the previous line (without its line feed); 64 zeros in the first record."
+        }
+      }
+    },
+    "risk_ack": {
+      "type": "object",
+      "description": "A pending risk event was acknowledged (acknowledge_risk applied). Derived record.",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "t_ns",
+        "kind",
+        "data",
+        "prev"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Record index: 0 for the first record, +1 per record."
+        },
+        "t_ns": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/time_ns",
+          "description": "Edge runtime monotonic time at which the record was produced; never decreases along the log."
+        },
+        "kind": {
+          "const": "risk_ack",
+          "description": "Record kind."
+        },
+        "data": {
+          "type": "object",
+          "description": "Acknowledgement.",
+          "additionalProperties": false,
+          "required": [
+            "tick",
+            "risk_id",
+            "acknowledged_by"
+          ],
+          "properties": {
+            "tick": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+            },
+            "risk_id": {
+              "type": "integer",
+              "description": "risk_id of the acknowledged event.",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "acknowledged_by": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id",
+              "description": "Operator at the time of the acknowledgement."
+            }
+          }
+        },
+        "prev": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+          "description": "SHA-256 of the exact bytes of the previous line (without its line feed); 64 zeros in the first record."
+        }
+      }
+    },
     "session_end": {
       "type": "object",
       "description": "Last record of a log that was closed in an orderly way. A log without it is incomplete (for instance after a crash) but still usable.",
@@ -823,13 +1112,13 @@
           "properties": {
             "tick": {
               "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
-              "description": "Tick counter value when recording stopped."
+              "description": "Tick counter value when the session ended."
             },
             "reason": {
               "type": "string",
-              "description": "Why the session ended.",
+              "description": "Why the session ended. completed: end_session was applied. shutdown: the runtime was shut down in an orderly way. fault: the runtime closed the session after an unrecoverable fault.",
               "enum": [
-                "stopped",
+                "completed",
                 "shutdown",
                 "fault"
               ]
@@ -862,6 +1151,154 @@
           "description": "SHA-256 of the exact bytes of the previous line (without its line feed); 64 zeros in the first record."
         }
       }
+    },
+    "metric_sample": {
+      "type": "object",
+      "description": "Numeric metric sample.",
+      "additionalProperties": false,
+      "required": [
+        "tick",
+        "name",
+        "value",
+        "unit",
+        "attrs"
+      ],
+      "properties": {
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "name": {
+          "type": "string",
+          "description": "Dotted lowercase metric name, for instance 'pointing.error_norm'. The names plan_baseline and plan_final are reserved for the plan form.",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,5}$",
+          "maxLength": 96,
+          "not": {
+            "enum": [
+              "plan_baseline",
+              "plan_final"
+            ]
+          }
+        },
+        "value": {
+          "type": "number",
+          "description": "Value.",
+          "minimum": -1000000000000000.0,
+          "maximum": 1000000000000000.0
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unit of the value.",
+          "enum": [
+            "m",
+            "mm",
+            "mm3",
+            "s",
+            "ms",
+            "us",
+            "deg",
+            "ratio",
+            "count"
+          ]
+        },
+        "attrs": {
+          "type": "object",
+          "description": "Extension point: free-form scalar attributes of the sample (for instance target id, hand, aids in use). Must not contain personal data.",
+          "$comment": "extension-point: keys are lowercase identifiers, values are scalars.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,47}$"
+          },
+          "required": [],
+          "maxProperties": 32,
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ],
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "metric_plan": {
+      "type": "object",
+      "description": "Plan form recorded by submit_plan: name plan_baseline for stage baseline, plan_final for stage final. It is what allows measuring whether the rehearsal changed the plan.",
+      "additionalProperties": false,
+      "required": [
+        "tick",
+        "name",
+        "operator",
+        "plan"
+      ],
+      "properties": {
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+        },
+        "name": {
+          "type": "string",
+          "description": "Reserved metric name.",
+          "enum": [
+            "plan_baseline",
+            "plan_final"
+          ]
+        },
+        "operator": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id",
+          "description": "Operator when the form was submitted."
+        },
+        "plan": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/plan"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "name": {
+                "const": "plan_baseline"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "then": {
+            "properties": {
+              "plan": {
+                "properties": {
+                  "changed": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "plan": {
+                "if": {
+                  "properties": {
+                    "skipped": {
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "skipped"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "changed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

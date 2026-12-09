@@ -43,6 +43,13 @@ int pn_test_finish(void);
         }                                                \
     } while (0)
 
+/* Records a failure unconditionally (for branches that must not be reached). */
+#define PN_FAIL(message)                                 \
+    do {                                                 \
+        pn_test_count_check();                           \
+        pn_test_fail(__FILE__, __LINE__, (message));     \
+    } while (0)
+
 /* Compares two values as unsigned long (use only with non-negative values). */
 #define PN_CHECK_EQ(a, b)                                                        \
     do {                                                                         \

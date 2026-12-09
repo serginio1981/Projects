@@ -87,7 +87,12 @@ impl RigPose {
         let orientation = DQuat::from_mat3(&DMat3::from_cols(right, true_up, -forward));
         Ok(Self {
             position,
-            orientation: orientation.as_quat(),
+            orientation: Quat::from_xyzw(
+                to_f32(orientation.x),
+                to_f32(orientation.y),
+                to_f32(orientation.z),
+                to_f32(orientation.w),
+            ),
         })
     }
 }
@@ -358,7 +363,8 @@ impl ViewRig {
     #[must_use]
     pub fn focal_plane_center(&self) -> Vec3 {
         let g = &self.geometry;
-        (g.position - g.back * g.focal_distance).as_vec3()
+        let center = g.position - g.back * g.focal_distance;
+        Vec3::new(to_f32(center.x), to_f32(center.y), to_f32(center.z))
     }
 
     /// Half width and half height of the focal plane window, in metres.
@@ -369,8 +375,8 @@ impl ViewRig {
     #[must_use]
     pub fn focal_plane_half_size_m(&self) -> Vec2 {
         Vec2::new(
-            self.geometry.half_width as f32,
-            self.geometry.half_height as f32,
+            to_f32(self.geometry.half_width),
+            to_f32(self.geometry.half_height),
         )
     }
 
@@ -447,7 +453,7 @@ impl ViewRig {
                     ViewSpacing::EqualAngle => fraction * g.half_cone,
                     ViewSpacing::EqualOffset => (fraction * g.tan_half_cone).atan(),
                 };
-                (angle + 0.0) as f32
+                to_f32(angle)
             })
             .collect()
     }
@@ -529,8 +535,8 @@ impl ViewRig {
         let offset = self.offset(index);
         ViewCamera {
             index,
-            offset_m: offset as f32,
-            angle_rad: (offset / self.geometry.focal_distance).atan() as f32,
+            offset_m: to_f32(offset),
+            angle_rad: to_f32((offset / self.geometry.focal_distance).atan()),
             view: to_mat4(self.view_matrix(offset)),
             projection: to_mat4(self.projection_matrix(offset, clip_depth)),
         }
@@ -576,9 +582,14 @@ impl ViewRig {
     }
 }
 
-/// Rounds a matrix to `f32`. Adding `0.0` after the rounding turns `-0.0`
-/// (an exact negative zero, or a tiny negative entry that underflowed) into
-/// `+0.0`, so that serialised matrices never contain negative zeros.
+/// Rounds to `f32`. Adding `0.0` after the rounding turns `-0.0` (an exact
+/// negative zero, or a tiny negative value that underflowed) into `+0.0`, so
+/// that serialised poses and matrices never contain negative zeros.
+fn to_f32(value: f64) -> f32 {
+    value as f32 + 0.0
+}
+
+/// Rounds a matrix to `f32` entry by entry with [`to_f32`].
 fn to_mat4(matrix: DMat4) -> Mat4 {
-    Mat4::from_cols_array(&matrix.to_cols_array().map(|entry| entry as f32 + 0.0))
+    Mat4::from_cols_array(&matrix.to_cols_array().map(to_f32))
 }

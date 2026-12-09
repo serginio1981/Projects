@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:command-response",
   "title": "MQTT command response",
-  "description": "Data of cmd/res/{cmd_id} (schema 'command-response/1'), published by the device. A command gets at most one 'accepted' response followed by exactly one terminal response (rejected, succeeded, failed or expired).",
+  "description": "Data of cmd/res/{cmd_id} (schema 'command-response/1'), published by the device. A command gets at most one 'accepted' response followed by exactly one terminal response (rejected, succeeded, failed or expired); rejected and expired are never preceded by accepted.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -38,7 +38,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "Machine-readable code, 'ok' when there is nothing to report.",
+          "description": "Machine-readable code; 'ok' when there is nothing to report. The codes defined in v1 are listed in specs/mqtt-topics.md; new codes may be added without a version change, so a receiver must accept any value that matches the pattern.",
           "pattern": "^[a-z][a-z0-9_]{0,63}$"
         },
         "message": {

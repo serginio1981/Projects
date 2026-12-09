@@ -51,7 +51,7 @@
     },
     "hand_frame": {
       "type": "object",
-      "description": "Simulated hand-tracking sample. Consumed only when the server hello said inputs.hand_frames_accepted and this connection is the operator.",
+      "description": "Simulated hand-tracking sample. Consumed only when the server hello said inputs.hand_frames_accepted and this connection is the controller.",
       "additionalProperties": false,
       "required": [
         "type",
@@ -80,7 +80,7 @@
     },
     "peripheral_state": {
       "type": "object",
-      "description": "Simulated pedal and stop inputs. Consumed only when the server hello said inputs.peripheral_state_accepted and this connection is the operator. Sent on every change and repeated periodically (see hello inputs.peripheral_timeout_ms).",
+      "description": "Simulated pedal and stop inputs. Consumed only when the server hello said inputs.peripheral_state_accepted and this connection is the controller. Sent on every change and repeated periodically (see hello inputs.peripheral_timeout_ms).",
       "additionalProperties": false,
       "required": [
         "type",
@@ -108,7 +108,7 @@
     },
     "command": {
       "type": "object",
-      "description": "Command for the runtime.",
+      "description": "Command for the runtime. Accepted only from the controller connection.",
       "additionalProperties": false,
       "required": [
         "type",
@@ -217,9 +217,9 @@
         },
         "role": {
           "type": "string",
-          "description": "Requested role. Only the operator connection may send hand_frame, peripheral_state and command.",
+          "description": "Requested role of the connection. Only the controller connection may send hand_frame, peripheral_state and command.",
           "enum": [
-            "operator",
+            "controller",
             "observer"
           ]
         },

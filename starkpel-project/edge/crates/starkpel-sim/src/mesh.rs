@@ -57,7 +57,11 @@ impl TetMesh {
             let t = t as u32;
             for &node in tet.iter() {
                 if node >= node_count {
-                    return Err(MeshError::IndexOutOfRange { tet: t, node, node_count });
+                    return Err(MeshError::IndexOutOfRange {
+                        tet: t,
+                        node,
+                        node_count,
+                    });
                 }
             }
             for [a, b] in TET_EDGES {
@@ -83,25 +87,37 @@ impl TetMesh {
         }
         check_duplicates(&tets)?;
         let neighbors = build_neighbors(&tets)?;
-        Ok(Self { nodes, tets, neighbors, flipped })
+        Ok(Self {
+            nodes,
+            tets,
+            neighbors,
+            flipped,
+        })
     }
 
     /// Structured block of `cells[0] x cells[1] x cells[2]` hexahedra spanning `size` metres
-    /// from the corner `origin`, each hexahedron split into six tetrahedra that share the
-    /// cell diagonal from its minimum to its maximum corner.
+    /// from the corner `origin`, each hexahedron split into six tetrahedra around one of its
+    /// body diagonals.
     ///
-    /// The six tetrahedra of a cell are the six monotone lattice paths from the minimum to
-    /// the maximum corner (one per ordering of the three axes). Every cell uses the same
-    /// pattern, so the face diagonals of neighbouring cells coincide and the mesh is
-    /// conforming. The pattern is invariant under permutations of the axes and under point
-    /// inversion, but **not** under mirror reflections: the block is slightly anisotropic.
+    /// Inside a cell the six tetrahedra are the six monotone lattice paths between the two
+    /// ends of the chosen body diagonal (one per ordering of the three axes). The diagonal
+    /// alternates from cell to cell: the pattern of cell `(i, j, k)` is the mirror image, along
+    /// every axis whose cell index is odd, of the pattern of cell `(0, 0, 0)`. Neighbouring
+    /// cells are therefore mirror images of each other across their shared face, which makes
+    /// the face diagonals coincide (the mesh is conforming) and, when every cell count is even,
+    /// makes the whole block symmetric under reflection in its three mid-planes. A block with
+    /// equal cell counts and sizes along two axes is also symmetric under their exchange.
     ///
     /// Node `(i, j, k)` has index [`TetMesh::block_node`]`(cells, i, j, k)`; the tetrahedra of
     /// cell `(i, j, k)` occupy indices `6 * c .. 6 * c + 6` with
-    /// `c = i + cells[0] * (j + cells[1] * k)`.
+    /// `c = i + cells[0] * (j + cells[1] * k)`. All tetrahedra are generated with positive
+    /// orientation and have one sixth of the cell volume. The centroid of each one lies at the
+    /// middle of its cell along one axis and at one or three quarters along the other two.
     pub fn block(cells: [u32; 3], size: Vec3, origin: Vec3) -> Result<Self, MeshError> {
         if cells.contains(&0) {
-            return Err(MeshError::InvalidBlock("every cell count must be at least 1"));
+            return Err(MeshError::InvalidBlock(
+                "every cell count must be at least 1",
+            ));
         }
         if !size.is_finite() || size.min_element() <= 0.0 {
             return Err(MeshError::InvalidBlock("size must be finite and positive"));
@@ -128,8 +144,8 @@ impl TetMesh {
                 }
             }
         }
-        // Axis orderings; the odd permutations get their two middle nodes swapped so that
-        // every tetrahedron is generated with positive orientation.
+        // Axis orderings; in the unmirrored cell the odd permutations get their two middle
+        // nodes swapped so that every tetrahedron is generated with positive orientation.
         const ORDERS: [([usize; 3], bool); 6] = [
             ([0, 1, 2], false),
             ([1, 2, 0], false),
@@ -143,16 +159,32 @@ impl TetMesh {
             for j in 0..cells[1] {
                 for i in 0..cells[0] {
                     let base = [i, j, k];
-                    let far = Self::block_node(cells, i + 1, j + 1, k + 1);
-                    let v0 = Self::block_node(cells, i, j, k);
+                    // Mirror flag per axis, and whether the cell pattern is an odd number of
+                    // reflections away from the reference pattern (which flips orientation).
+                    let mirror = base.map(|c| c % 2);
+                    let reflected = (mirror[0] + mirror[1] + mirror[2]) % 2 == 1;
+                    // Maps a corner of the reference cell (bits 0/1 per axis) to a grid node.
+                    let corner = |bits: [u32; 3]| {
+                        Self::block_node(
+                            cells,
+                            base[0] + (bits[0] ^ mirror[0]),
+                            base[1] + (bits[1] ^ mirror[1]),
+                            base[2] + (bits[2] ^ mirror[2]),
+                        )
+                    };
+                    let v0 = corner([0, 0, 0]);
+                    let far = corner([1, 1, 1]);
                     for (order, odd) in ORDERS {
-                        let mut c1 = base;
-                        c1[order[0]] += 1;
+                        let mut c1 = [0u32; 3];
+                        c1[order[0]] = 1;
                         let mut c2 = c1;
-                        c2[order[1]] += 1;
-                        let v1 = Self::block_node(cells, c1[0], c1[1], c1[2]);
-                        let v2 = Self::block_node(cells, c2[0], c2[1], c2[2]);
-                        tets.push(if odd { [v0, v2, v1, far] } else { [v0, v1, v2, far] });
+                        c2[order[1]] = 1;
+                        let (v1, v2) = (corner(c1), corner(c2));
+                        tets.push(if odd != reflected {
+                            [v0, v2, v1, far]
+                        } else {
+                            [v0, v1, v2, far]
+                        });
                     }
                 }
             }
@@ -195,7 +227,9 @@ impl TetMesh {
 
     /// Sum of the rest volumes of all tetrahedra, in cubic metres.
     pub fn total_volume(&self) -> f64 {
-        (0..self.tets.len()).filter_map(|t| self.tet_volume(t)).sum()
+        (0..self.tets.len())
+            .filter_map(|t| self.tet_volume(t))
+            .sum()
     }
 }
 
@@ -212,7 +246,10 @@ fn check_duplicates(tets: &[[u32; 4]]) -> Result<(), MeshError> {
     keys.sort_unstable();
     for pair in keys.windows(2) {
         if pair[0].0 == pair[1].0 {
-            return Err(MeshError::DuplicateTet { first: pair[0].1, second: pair[1].1 });
+            return Err(MeshError::DuplicateTet {
+                first: pair[0].1,
+                second: pair[1].1,
+            });
         }
     }
     Ok(())
@@ -262,13 +299,20 @@ fn build_neighbors(tets: &[[u32; 4]]) -> Result<Vec<[u32; 4]>, MeshError> {
                 // Both faces are outward for positively oriented tetrahedra, so two
                 // tetrahedra on opposite sides see the shared face with opposite winding.
                 if a_odd == b_odd {
-                    return Err(MeshError::FoldedFace { first: a / 4, second: b / 4 });
+                    return Err(MeshError::FoldedFace {
+                        first: a / 4,
+                        second: b / 4,
+                    });
                 }
                 neighbors[(a / 4) as usize][(a % 4) as usize] = b / 4;
                 neighbors[(b / 4) as usize][(b % 4) as usize] = a / 4;
             }
             _ => {
-                return Err(MeshError::NonManifoldFace { a: key[0], b: key[1], c: key[2] });
+                return Err(MeshError::NonManifoldFace {
+                    a: key[0],
+                    b: key[1],
+                    c: key[2],
+                });
             }
         }
         start = end;
@@ -313,11 +357,18 @@ mod tests {
     #[test]
     fn rejects_invalid_input() {
         let nodes = corner_tet_nodes();
-        assert_eq!(TetMesh::new(vec![], vec![[0, 1, 2, 3]]), Err(MeshError::NoNodes));
+        assert_eq!(
+            TetMesh::new(vec![], vec![[0, 1, 2, 3]]),
+            Err(MeshError::NoNodes)
+        );
         assert_eq!(TetMesh::new(nodes.clone(), vec![]), Err(MeshError::NoTets));
         assert_eq!(
             TetMesh::new(nodes.clone(), vec![[0, 1, 2, 4]]),
-            Err(MeshError::IndexOutOfRange { tet: 0, node: 4, node_count: 4 })
+            Err(MeshError::IndexOutOfRange {
+                tet: 0,
+                node: 4,
+                node_count: 4
+            })
         );
         assert_eq!(
             TetMesh::new(nodes.clone(), vec![[0, 1, 2, 2]]),
@@ -339,7 +390,10 @@ mod tests {
         // The same tetrahedron listed twice (in a different node order).
         assert_eq!(
             TetMesh::new(nodes, vec![[0, 1, 2, 3], [1, 0, 3, 2]]),
-            Err(MeshError::DuplicateTet { first: 0, second: 1 })
+            Err(MeshError::DuplicateTet {
+                first: 0,
+                second: 1
+            })
         );
     }
 
@@ -350,19 +404,33 @@ mod tests {
         nodes.push(Vec3::new(0.0, 0.0, -1.0));
         nodes.push(Vec3::new(0.2, 0.2, 2.0));
         assert_eq!(
-            TetMesh::new(nodes.clone(), vec![[0, 1, 2, 3], [0, 1, 2, 4], [0, 1, 2, 5]]),
+            TetMesh::new(
+                nodes.clone(),
+                vec![[0, 1, 2, 3], [0, 1, 2, 4], [0, 1, 2, 5]]
+            ),
             Err(MeshError::NonManifoldFace { a: 0, b: 1, c: 2 })
         );
         // Two tetrahedra on the same side of the shared face overlap each other.
         assert_eq!(
             TetMesh::new(nodes.clone(), vec![[0, 1, 2, 3], [0, 1, 2, 5]]),
-            Err(MeshError::FoldedFace { first: 0, second: 1 })
+            Err(MeshError::FoldedFace {
+                first: 0,
+                second: 1
+            })
         );
         // On opposite sides they form a valid two-element mesh with mutual adjacency.
         let mesh = TetMesh::new(nodes, vec![[0, 1, 2, 3], [0, 1, 2, 4]]).unwrap();
         assert_eq!(mesh.flipped_count(), 1);
-        assert_eq!(mesh.neighbors()[0][3], 1, "face opposite local node 3 of tet 0");
-        let shared: Vec<u32> = mesh.neighbors()[1].iter().copied().filter(|&n| n != NO_TET).collect();
+        assert_eq!(
+            mesh.neighbors()[0][3],
+            1,
+            "face opposite local node 3 of tet 0"
+        );
+        let shared: Vec<u32> = mesh.neighbors()[1]
+            .iter()
+            .copied()
+            .filter(|&n| n != NO_TET)
+            .collect();
         assert_eq!(shared, vec![0]);
     }
 
@@ -373,7 +441,11 @@ mod tests {
         let mesh = TetMesh::block(cells, size, Vec3::new(-0.01, 0.2, 0.3)).unwrap();
         assert_eq!(mesh.nodes().len(), 4 * 3 * 5);
         assert_eq!(mesh.tets().len(), 6 * 3 * 2 * 4);
-        assert_eq!(mesh.flipped_count(), 0, "block tetrahedra must be generated positive");
+        assert_eq!(
+            mesh.flipped_count(),
+            0,
+            "block tetrahedra must be generated positive"
+        );
         let expected = f64::from(size.x) * f64::from(size.y) * f64::from(size.z);
         assert!(
             (mesh.total_volume() - expected).abs() < 1e-6 * expected,
@@ -384,7 +456,10 @@ mod tests {
         let cell_volume = expected / 24.0;
         for t in 0..mesh.tets().len() {
             let v = mesh.tet_volume(t).unwrap();
-            assert!((v - cell_volume / 6.0).abs() < 1e-4 * cell_volume, "tet {t}: {v}");
+            assert!(
+                (v - cell_volume / 6.0).abs() < 1e-4 * cell_volume,
+                "tet {t}: {v}"
+            );
         }
         // Corner nodes are where the indexing helper says they are.
         let far = TetMesh::block_node(cells, 3, 2, 4) as usize;
@@ -398,7 +473,12 @@ mod tests {
         // cell face on the boundary.
         let cells = [3u32, 4, 2];
         let mesh = TetMesh::block(cells, Vec3::splat(0.1), Vec3::ZERO).unwrap();
-        let boundary = mesh.neighbors().iter().flatten().filter(|&&n| n == NO_TET).count();
+        let boundary = mesh
+            .neighbors()
+            .iter()
+            .flatten()
+            .filter(|&&n| n == NO_TET)
+            .count();
         let [nx, ny, nz] = cells.map(|c| c as usize);
         assert_eq!(boundary, 2 * 2 * (nx * ny + ny * nz + nx * nz));
         // Adjacency is symmetric.
@@ -408,6 +488,105 @@ mod tests {
                     assert!(mesh.neighbors()[other as usize].contains(&(t as u32)));
                 }
             }
+        }
+    }
+
+    /// Sorted list of the tetrahedra after mapping every node through `map` (node sets only).
+    fn mapped_tet_sets(mesh: &TetMesh, map: impl Fn(u32) -> u32) -> Vec<[u32; 4]> {
+        let mut out: Vec<[u32; 4]> = mesh
+            .tets()
+            .iter()
+            .map(|tet| {
+                let mut t = tet.map(&map);
+                t.sort_unstable();
+                t
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn block_with_even_cell_counts_is_mirror_and_exchange_symmetric() {
+        let cells = [4u32, 2, 4];
+        let mesh = TetMesh::block(cells, Vec3::new(0.04, 0.02, 0.04), Vec3::ZERO).unwrap();
+        let grid = |n: u32| {
+            let i = n % 5;
+            let j = (n / 5) % 3;
+            let k = n / 15;
+            assert_eq!(TetMesh::block_node(cells, i, j, k), n);
+            (i, j, k)
+        };
+        let identity = mapped_tet_sets(&mesh, |n| n);
+        // Reflection in each mid-plane maps the set of tetrahedra onto itself.
+        let mirror_x = mapped_tet_sets(&mesh, |n| {
+            let (i, j, k) = grid(n);
+            TetMesh::block_node(cells, 4 - i, j, k)
+        });
+        let mirror_y = mapped_tet_sets(&mesh, |n| {
+            let (i, j, k) = grid(n);
+            TetMesh::block_node(cells, i, 2 - j, k)
+        });
+        let mirror_z = mapped_tet_sets(&mesh, |n| {
+            let (i, j, k) = grid(n);
+            TetMesh::block_node(cells, i, j, 4 - k)
+        });
+        assert_eq!(mirror_x, identity);
+        assert_eq!(mirror_y, identity);
+        assert_eq!(mirror_z, identity);
+        // So does the exchange of the two axes that have the same number of cells.
+        let exchange = mapped_tet_sets(&mesh, |n| {
+            let (i, j, k) = grid(n);
+            TetMesh::block_node(cells, k, j, i)
+        });
+        assert_eq!(exchange, identity);
+
+        // With an odd count the reflection along that axis is not a symmetry (documented).
+        let odd = TetMesh::block([3, 2, 2], Vec3::new(0.03, 0.02, 0.02), Vec3::ZERO).unwrap();
+        let odd_grid = |n: u32| (n % 4, (n / 4) % 3, n / 12);
+        let flipped = mapped_tet_sets(&odd, |n| {
+            let (i, j, k) = odd_grid(n);
+            TetMesh::block_node([3, 2, 2], 3 - i, j, k)
+        });
+        assert_ne!(flipped, mapped_tet_sets(&odd, |n| n));
+    }
+
+    #[test]
+    fn block_tet_centroids_sit_at_quarters_of_their_cell() {
+        let cells = [2u32, 3, 2];
+        let mesh = TetMesh::block(cells, Vec3::new(2.0, 3.0, 2.0), Vec3::ZERO).unwrap();
+        for (t, tet) in mesh.tets().iter().enumerate() {
+            let cell = t / 6;
+            let base = Vec3::new(
+                (cell % 2) as f32,
+                ((cell / 2) % 3) as f32,
+                (cell / 6) as f32,
+            );
+            let centroid = tet.iter().map(|n| mesh.nodes()[*n as usize]).sum::<Vec3>() / 4.0 - base;
+            let fractions = centroid.to_array();
+            let middles = fractions.iter().filter(|f| **f == 0.5).count();
+            let quarters = fractions
+                .iter()
+                .filter(|f| **f == 0.25 || **f == 0.75)
+                .count();
+            assert_eq!(
+                (middles, quarters),
+                (1, 2),
+                "tet {t} of cell {cell}: {fractions:?}"
+            );
+        }
+        // The six centroids of a cell are distinct.
+        for cell in mesh.tets().chunks(6) {
+            let mut centroids: Vec<[u32; 3]> = cell
+                .iter()
+                .map(|tet| {
+                    let c = tet.iter().map(|n| mesh.nodes()[*n as usize]).sum::<Vec3>() / 4.0;
+                    c.to_array().map(f32::to_bits)
+                })
+                .collect();
+            centroids.sort_unstable();
+            centroids.dedup();
+            assert_eq!(centroids.len(), 6);
         }
     }
 

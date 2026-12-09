@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:starkpel:contracts:v1:gesture-event",
   "title": "Gesture event",
-  "description": "One event of a recognised gesture instance. A gesture instance emits exactly one 'start', zero or more 'update' and exactly one 'end' event, all with the same gesture_id. Gestures are recognised regardless of the clutch; 'acting' tells whether the gesture was allowed to act on the scene.",
+  "description": "One event of a recognised gesture instance. A gesture instance emits exactly one 'start', zero or more 'update' and exactly one 'end' event, all with the same gesture_id. Gestures are recognised regardless of the clutch, the stop and the session; 'acting' tells whether the gesture was allowed to act on the scene.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -73,7 +73,7 @@
     },
     "acting": {
       "type": "boolean",
-      "description": "True when the gesture is allowed to act on the scene at this event: clutch pressed, stop not asserted, supervisor state nominal."
+      "description": "True when the gesture is allowed to act on the scene at this event: a session is active, the peripheral is connected, the clutch is pressed, the stop is not asserted and the supervisor state is active or degraded. For the destructive tools the tool must also be armed and no risk event may be pending; that extra condition is not part of this flag."
     },
     "position": {
       "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
@@ -85,12 +85,10 @@
     },
     "end_reason": {
       "type": "string",
-      "description": "Why the gesture ended. Present if and only if phase is 'end'.",
+      "description": "Why the gesture ended. Present if and only if phase is 'end'. released: the hand left the pose. tracking_lost: the hand was lost or fell below the confidence gate. superseded: another gesture took over the same hand (for instance pinch became two_hand_pinch). cancelled: the recognisers were reset (session end, operator change, shutdown).",
       "enum": [
         "released",
         "tracking_lost",
-        "clutch_released",
-        "stop",
         "superseded",
         "cancelled"
       ]

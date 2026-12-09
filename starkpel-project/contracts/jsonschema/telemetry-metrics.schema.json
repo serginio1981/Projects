@@ -156,14 +156,16 @@
           "description": "Link alive."
         },
         "frames_ok_total": {
-          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Frames accepted."
         },
         "frames_rejected_total": {
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
           "description": "Sum of all discard counters."
         },
         "link_losses_total": {
-          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53"
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Transitions from connected to lost."
         }
       }
     },
@@ -185,7 +187,7 @@
         },
         "dropped_total": {
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
-          "description": "Messages dropped because the queue was full."
+          "description": "Telemetry messages dropped because the queue was full. Events are never dropped."
         }
       }
     },
@@ -194,12 +196,17 @@
       "description": "Broker connection.",
       "additionalProperties": false,
       "required": [
-        "reconnects_total"
+        "reconnects_total",
+        "discarded_total"
       ],
       "properties": {
         "reconnects_total": {
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
           "description": "Reconnections after the first connection."
+        },
+        "discarded_total": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Incoming messages discarded: invalid JSON, contract violation, foreign tenant or device, unknown schema, unexpected topic."
         }
       }
     }

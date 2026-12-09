@@ -25,8 +25,8 @@
         "occurred_at",
         "session_id",
         "case",
-        "mode",
-        "ticket_id"
+        "ticket_id",
+        "operator"
       ],
       "properties": {
         "event": {
@@ -47,11 +47,8 @@
         "case": {
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/case_ref"
         },
-        "mode": {
-          "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode"
-        },
         "ticket_id": {
-          "description": "Rehearsal ticket that authorised it, or null.",
+          "description": "Rehearsal ticket that authorised it; null when the permit comes from development configuration.",
           "anyOf": [
             {
               "type": "null"
@@ -60,12 +57,16 @@
               "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
             }
           ]
+        },
+        "operator": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id",
+          "description": "Operator at the start of the session."
         }
       }
     },
     "session_ended": {
       "type": "object",
-      "description": "A rehearsal session ended.",
+      "description": "A rehearsal session ended and its log was closed.",
       "additionalProperties": false,
       "required": [
         "event",
@@ -95,9 +96,9 @@
         },
         "reason": {
           "type": "string",
-          "description": "Why.",
+          "description": "Why; the same value as the session_end record of the log.",
           "enum": [
-            "stopped",
+            "completed",
             "shutdown",
             "fault"
           ]
@@ -109,8 +110,10 @@
           "maximum": 604800
         },
         "record_count": {
-          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
-          "description": "Records in the session log."
+          "type": "integer",
+          "description": "Records in the session log.",
+          "minimum": 2,
+          "maximum": 9007199254740991
         },
         "last_record_sha256": {
           "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
@@ -157,6 +160,8 @@
             "storage_low",
             "queue_overflow",
             "case_verification_failed",
+            "ticket_rejected",
+            "session_denied",
             "ota_failed",
             "clock_unsynchronised",
             "integrity_incident",
@@ -174,7 +179,7 @@
         },
         "state": {
           "type": "string",
-          "description": "Whether the condition started or ended.",
+          "description": "Whether the condition started or ended. Alarms about a single occurrence (ticket_rejected, session_denied, ota_failed, case_verification_failed, self_test_failed, integrity_incident) are only raised, never cleared.",
           "enum": [
             "raised",
             "cleared"
@@ -182,7 +187,7 @@
         },
         "message": {
           "type": "string",
-          "description": "Short English detail.",
+          "description": "Short English detail. Must not contain personal data.",
           "minLength": 1,
           "maxLength": 300
         },
