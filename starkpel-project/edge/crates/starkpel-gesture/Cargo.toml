@@ -1,0 +1,15 @@
+[package]
+name = "starkpel-gesture"
+description = "Hand filtering, features, gesture recognizers and interaction state machine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+starkpel-core.workspace = true
+glam.workspace = true
+serde.workspace = true
+thiserror.workspace = true

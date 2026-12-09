@@ -1,0 +1,21 @@
+[package]
+name = "starkpel-runtime"
+description = "Fixed-step real-time loop, adapters, session recorder and WebSocket server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+starkpel-core.workspace = true
+starkpel-gesture.workspace = true
+starkpel-sim.workspace = true
+starkpel-scene.workspace = true
+starkpel-lightfield.workspace = true
+starkpel-hid.workspace = true
+starkpel-agent.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

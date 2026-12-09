@@ -1,0 +1,14 @@
+[package]
+name = "starkpel-lightfield"
+description = "Multi-view camera rig and quilt layout math for light-field displays"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+thiserror.workspace = true

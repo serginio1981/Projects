@@ -1,0 +1,15 @@
+[package]
+name = "starkpel-core"
+description = "Shared types, math, time and identifiers for the STARKPEL edge runtime"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+glam.workspace = true
+thiserror.workspace = true
