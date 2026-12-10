@@ -9,8 +9,8 @@ use crate::geom::{
     unpack_bits, TET_EDGES, TET_FACES,
 };
 use crate::kernel::{
-    substep, AttachConstraint, ConstraintSet, DistanceConstraint, Particles, SubstepParams,
-    VolumeConstraint,
+    substep, tet_volume, AttachConstraint, ConstraintSet, DistanceConstraint, Particles,
+    SubstepParams, VolumeConstraint,
 };
 use crate::mesh::{TetMesh, NO_TET};
 use crate::model::{
@@ -30,6 +30,10 @@ const RAY_MERGE_TOLERANCE: f64 = 1.0e-7;
 /// lumped: each live tetrahedron gives a quarter of `density * rest volume` to each of its
 /// nodes. Fixed nodes and nodes without live tetrahedra have zero inverse mass.
 ///
+/// The rest values of the constraints (edge lengths and element volumes) are computed in `f32`
+/// with the same expressions the solver evaluates, so the rest configuration is a bit-exact
+/// fixed point: with no gravity, no grab and no kinematic motion, a step changes nothing.
+///
 /// Everything is single threaded and iterates in a fixed order, so the results depend only on
 /// the sequence of calls and their arguments. Within a substep the constraints are solved in
 /// the order distances, volumes, grab attachments; distances and volumes are each sorted by
@@ -45,8 +49,12 @@ pub struct XpbdTissue {
     tets: Vec<[u32; 4]>,
     neighbors: Vec<[u32; 4]>,
     rest_positions: Vec<Vec3>,
+    /// Rest volumes in `f64`: masses and removed-volume accounting.
     rest_volume: Vec<f64>,
+    /// Rest volumes as the solver rounds them ([`tet_volume`]): volume-constraint targets.
+    rest_volume_f32: Vec<f32>,
     total_rest_volume: f64,
+    mesh_fingerprint: [u8; 32],
     edges: Vec<[u32; 2]>,
     edge_rest: Vec<f32>,
     tet_edges: Vec<[u32; 6]>,
@@ -78,7 +86,8 @@ pub struct XpbdTissue {
     removed_volume: f64,
     removed_count: u32,
 
-    // Scratch buffers.
+    // Scratch buffers. `attach` is rebuilt at the start of every step; its capacity is
+    // reserved whenever the grabs change, so that the step itself does not allocate.
     disp: Vec<Vec3>,
     backup_pos: Vec<Vec3>,
     backup_vel: Vec<Vec3>,
@@ -101,6 +110,15 @@ impl XpbdTissue {
             })
             .collect();
         let total_rest_volume = rest_volume.iter().sum();
+        // The targets of the volume constraints, rounded exactly as the solver rounds the
+        // current volume (see `kernel::tet_volume`).
+        let rest_volume_f32: Vec<f32> = tets
+            .iter()
+            .map(|tet| {
+                let p = tet.map(|n| nodes[n as usize]);
+                tet_volume(p[0], p[1], p[2], p[3])
+            })
+            .collect();
 
         // Unique edges, sorted by (lower node, higher node). Each (tet, slot) entry is tagged
         // with its key, sorted, and numbered while scanning the runs of equal keys.
@@ -135,6 +153,7 @@ impl XpbdTissue {
         let representable = |x: f32| x.is_finite() && x > 0.0;
         if !edge_rest.iter().all(|l| representable(*l))
             || !rest_volume.iter().all(|v| representable(*v as f32))
+            || !rest_volume_f32.iter().all(|v| representable(*v))
             || !rest_volume
                 .iter()
                 .all(|v| representable((f64::from(material.density) * *v * 0.25) as f32))
@@ -156,7 +175,9 @@ impl XpbdTissue {
             neighbors: mesh.neighbors().to_vec(),
             rest_positions: nodes.to_vec(),
             rest_volume,
+            rest_volume_f32,
             total_rest_volume,
+            mesh_fingerprint: mesh.fingerprint(),
             edge_use: vec![0; edges.len()],
             edges,
             edge_rest,
@@ -330,6 +351,12 @@ impl XpbdTissue {
         self.total_rest_volume
     }
 
+    /// Fingerprint of the mesh the model was built from ([`TetMesh::fingerprint`]); stored in
+    /// every snapshot and checked by [`TissueModel::restore`].
+    pub fn mesh_fingerprint(&self) -> [u8; 32] {
+        self.mesh_fingerprint
+    }
+
     /// Sum of the current (deformed) volumes of the live tetrahedra, in cubic metres.
     pub fn live_volume(&self) -> f64 {
         self.active_tets
@@ -416,7 +443,7 @@ impl XpbdTissue {
             if !self.removed[t] {
                 self.active_tets.push(VolumeConstraint {
                     nodes: self.tets[t],
-                    rest: self.rest_volume[t] as f32,
+                    rest: self.rest_volume_f32[t],
                     compliance: self.material.volume_compliance,
                 });
             }
@@ -452,6 +479,15 @@ impl XpbdTissue {
         for grab in &mut self.grabs {
             grab.nodes.retain(|g| inv_mass[g.node as usize] > 0.0);
         }
+        self.reserve_attachments();
+    }
+
+    /// Makes room for one attachment per grabbed node. Called whenever the grabs change, so
+    /// that [`TissueModel::step`] never has to grow the buffer.
+    fn reserve_attachments(&mut self) {
+        let needed: usize = self.grabs.iter().map(|g| g.nodes.len()).sum();
+        self.attach.clear();
+        self.attach.reserve(needed);
     }
 
     /// Marks the listed live tetrahedra as removed and refreshes the derived data.
@@ -487,11 +523,8 @@ impl XpbdTissue {
         }
         let mut max_volume_error = 0.0_f32;
         for c in &self.active_tets {
-            let p0 = self.pos[c.nodes[0] as usize];
-            let e1 = self.pos[c.nodes[1] as usize] - p0;
-            let e2 = self.pos[c.nodes[2] as usize] - p0;
-            let e3 = self.pos[c.nodes[3] as usize] - p0;
-            let volume = e1.cross(e2).dot(e3) * (1.0 / 6.0);
+            let [p0, p1, p2, p3] = c.nodes.map(|n| self.pos[n as usize]);
+            let volume = tet_volume(p0, p1, p2, p3);
             max_volume_error = max_volume_error.max(((volume - c.rest) / c.rest).abs());
         }
         let mut kinetic = 0.0_f64;
@@ -673,6 +706,7 @@ impl TissueModel for XpbdTissue {
             target: center,
             nodes,
         });
+        self.reserve_attachments();
         Some(id)
     }
 
@@ -780,6 +814,7 @@ impl TissueModel for XpbdTissue {
 
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            mesh_fingerprint: self.mesh_fingerprint,
             positions: self.pos.clone(),
             velocities: self.vel.clone(),
             tet_count: self.tets.len() as u32,
@@ -799,6 +834,10 @@ impl TissueModel for XpbdTissue {
         if snapshot.tet_count as usize != self.tets.len() {
             return Err(SimError::SnapshotMismatch("tetrahedron count differs"));
         }
+        // Equal counts do not make it the same mesh.
+        if snapshot.mesh_fingerprint != self.mesh_fingerprint {
+            return Err(SimError::SnapshotMismatch("mesh fingerprint differs"));
+        }
         let removed = unpack_bits(&snapshot.removed_bitmap, self.tets.len())
             .ok_or(SimError::SnapshotMismatch("removed bitmap is malformed"))?;
         let fixed = unpack_bits(&snapshot.fixed_bitmap, n)
@@ -810,9 +849,13 @@ impl TissueModel for XpbdTissue {
                 "non-finite position or velocity",
             ));
         }
+        // Grabs are stored in creation order, so their ids are strictly increasing and below
+        // the id counter.
+        let mut previous_id: Option<u32> = None;
         for grab in &snapshot.grabs {
             let ok = grab.target.is_finite()
                 && grab.id.0 < snapshot.next_grab_id
+                && previous_id.is_none_or(|p| p < grab.id.0)
                 && grab.nodes.iter().all(|g| {
                     (g.node as usize) < n
                         && g.offset.is_finite()
@@ -822,6 +865,7 @@ impl TissueModel for XpbdTissue {
             if !ok {
                 return Err(SimError::SnapshotMismatch("grab data is malformed"));
             }
+            previous_id = Some(grab.id.0);
         }
 
         let topology_changed = removed != self.removed;
@@ -1013,5 +1057,78 @@ mod tests {
         // The corner node of the removed cell is orphaned.
         assert!(!tissue.is_node_active(0));
         assert_eq!(tissue.inverse_masses()[0], 0.0);
+    }
+
+    /// `step` must not allocate: the attachment buffer is sized when the grabs change (a new
+    /// grab, a removal that drops grabbed nodes, a restore), not when the step fills it.
+    #[test]
+    fn the_attachment_buffer_is_sized_when_the_grabs_change() {
+        fn grabbed(tissue: &XpbdTissue) -> usize {
+            tissue.grabs.iter().map(|g| g.nodes.len()).sum()
+        }
+        let mesh = TetMesh::block([4, 4, 4], Vec3::splat(0.04), Vec3::ZERO).unwrap();
+        let mut tissue = XpbdTissue::new(&mesh, Material::default(), SimConfig::default()).unwrap();
+        assert_eq!(tissue.attach.capacity(), 0);
+
+        let first = tissue.grab_begin(Vec3::splat(0.02), 0.015).unwrap();
+        let after_first = grabbed(&tissue);
+        assert!(after_first > 1);
+        assert!(tissue.attach.capacity() >= after_first);
+        let (capacity, pointer) = (tissue.attach.capacity(), tissue.attach.as_ptr());
+        tissue.step().unwrap();
+        assert_eq!(tissue.attach.len(), after_first);
+        assert_eq!(
+            (tissue.attach.capacity(), tissue.attach.as_ptr()),
+            (capacity, pointer),
+            "the step reallocated the attachment buffer"
+        );
+
+        tissue
+            .grab_begin(Vec3::new(0.04, 0.04, 0.04), 0.012)
+            .unwrap();
+        let after_second = grabbed(&tissue);
+        assert!(after_second > after_first);
+        assert!(tissue.attach.capacity() >= after_second);
+        let (capacity, pointer) = (tissue.attach.capacity(), tissue.attach.as_ptr());
+        tissue.step().unwrap();
+        assert_eq!(tissue.attach.len(), after_second);
+        assert_eq!(
+            (tissue.attach.capacity(), tissue.attach.as_ptr()),
+            (capacity, pointer)
+        );
+
+        // A fresh model that receives the grabs through a snapshot is ready as well.
+        let snapshot = tissue.snapshot();
+        let mut other = XpbdTissue::new(&mesh, Material::default(), SimConfig::default()).unwrap();
+        other.restore(&snapshot).unwrap();
+        assert!(other.attach.capacity() >= after_second);
+        let (capacity, pointer) = (other.attach.capacity(), other.attach.as_ptr());
+        other.step().unwrap();
+        assert_eq!(
+            (other.attach.capacity(), other.attach.as_ptr()),
+            (capacity, pointer)
+        );
+        assert!(tissue.grab_end(first));
+    }
+
+    /// The rest values of the constraints are the `f32` values that the kernel computes from
+    /// the rest positions, so that the rest configuration has a residual of exactly zero.
+    #[test]
+    fn constraint_rest_values_are_evaluated_like_the_kernel_does() {
+        let mesh = TetMesh::block([3, 2, 3], Vec3::new(0.031, 0.017, 0.029), Vec3::ZERO).unwrap();
+        let tissue = XpbdTissue::new(&mesh, Material::default(), SimConfig::default()).unwrap();
+        for c in &tissue.active_tets {
+            let [p0, p1, p2, p3] = c.nodes.map(|n| mesh.nodes()[n as usize]);
+            assert_eq!(c.rest.to_bits(), tet_volume(p0, p1, p2, p3).to_bits());
+            assert!(c.rest > 0.0);
+        }
+        for c in &tissue.active_edges {
+            let length = (mesh.nodes()[c.i as usize] - mesh.nodes()[c.j as usize]).length();
+            assert_eq!(c.rest.to_bits(), length.to_bits());
+        }
+        // The exact volumes stay in f64 for the mass and removed-volume bookkeeping.
+        for t in 0..mesh.tets().len() {
+            assert_eq!(tissue.tet_rest_volume(t), mesh.tet_volume(t));
+        }
     }
 }

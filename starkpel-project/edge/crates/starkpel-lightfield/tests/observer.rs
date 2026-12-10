@@ -198,3 +198,115 @@ fn positive_angles_are_on_the_side_of_positive_offsets() {
     assert!(views[left as usize].offset_m < 0.0);
     assert_eq!(left + right, params.view_count - 1);
 }
+
+/// Next representable `f32` towards `+inf` (finite, non-NaN input).
+fn next_up(x: f32) -> f32 {
+    if x == 0.0 {
+        return f32::from_bits(1);
+    }
+    let bits = x.to_bits();
+    f32::from_bits(if x > 0.0 { bits + 1 } else { bits - 1 })
+}
+
+/// Next representable `f32` towards `-inf`.
+fn next_down(x: f32) -> f32 {
+    -next_up(-x)
+}
+
+#[test]
+fn exact_ties_resolve_to_the_higher_index() {
+    // Cones chosen so that the boundaries between views are exact in binary:
+    // the tie is then real, not a matter of rounding.
+    let rig = |view_count, view_cone_rad, spacing, placement| {
+        ViewRig::new(ViewRigParams {
+            view_count,
+            view_cone_rad,
+            spacing,
+            placement,
+            ..base_params()
+        })
+        .expect("valid parameters")
+    };
+    // An even number of views: the display axis is the boundary between the
+    // two central views, for every distribution.
+    for (spacing, placement) in DISTRIBUTIONS {
+        for view_count in [2_u32, 4, 8, 64, 1024] {
+            let rig = rig(view_count, 1.0, spacing, placement);
+            let what = format!("{spacing:?}/{placement:?}, {view_count} views");
+            assert_eq!(rig.view_for_observer_angle(0.0), Some(view_count / 2), "{what}");
+            assert_eq!(rig.view_for_observer_angle(-0.0), Some(view_count / 2), "{what}");
+        }
+    }
+    // Three edge-aligned views in a cone of 1 rad: eyes at -0.5, 0 and 0.5,
+    // boundaries at -0.25 and +0.25.
+    let three = rig(3, 1.0, ViewSpacing::EqualAngle, ViewPlacement::EdgeAligned);
+    assert_eq!(three.observer_zone_edges_rad(), vec![-0.5, -0.25, 0.25, 0.5]);
+    assert_eq!(three.view_for_observer_angle(-0.25), Some(1));
+    assert_eq!(three.view_for_observer_angle(next_down(-0.25)), Some(0));
+    assert_eq!(three.view_for_observer_angle(0.25), Some(2));
+    assert_eq!(three.view_for_observer_angle(next_down(0.25)), Some(1));
+    // Four zone-centred views in a cone of 2 rad: zones of 0.5 rad.
+    let four = rig(4, 2.0, ViewSpacing::EqualAngle, ViewPlacement::ZoneCentered);
+    assert_eq!(four.observer_zone_edges_rad(), vec![-1.0, -0.5, 0.0, 0.5, 1.0]);
+    for (angle, view) in [(-1.0, 0), (-0.5, 1), (0.0, 2), (0.5, 3), (1.0, 3)] {
+        assert_eq!(four.view_for_observer_angle(angle), Some(view), "angle {angle}");
+    }
+    assert_eq!(four.view_for_observer_angle(next_down(-0.5)), Some(0));
+    assert_eq!(four.view_for_observer_angle(next_down(0.5)), Some(2));
+}
+
+#[test]
+fn every_angle_strictly_inside_a_zone_gets_the_view_of_that_zone() {
+    // Probes the representable angles closest to each zone boundary, and the
+    // smallest angles on both sides of the display axis. An angle such as
+    // -1e-30 rad is absorbed when it is added to a number of order one; the
+    // lookup must still keep it on its own side of the axis.
+    let tiny = [1.0e-30_f32, f32::MIN_POSITIVE, f32::from_bits(1)];
+    for (spacing, placement) in DISTRIBUTIONS {
+        for view_count in [1_u32, 2, 3, 4, 8, 9, 64, 1024] {
+            for view_cone_rad in [1.0e-3_f32, 0.3, 0.7, 2.0, 3.0] {
+                let rig = ViewRig::new(ViewRigParams {
+                    view_count,
+                    view_cone_rad,
+                    spacing,
+                    placement,
+                    ..base_params()
+                })
+                .expect("valid parameters");
+                let edges = rig.observer_zone_edges_rad();
+                for zone in 0..view_count {
+                    let (low, high) = (edges[zone as usize], edges[zone as usize + 1]);
+                    assert!(low < high);
+                    let mut probes = Vec::new();
+                    let (mut above, mut below) = (low, high);
+                    for _ in 0..3 {
+                        above = next_up(above);
+                        below = next_down(below);
+                        probes.extend([above, below]);
+                    }
+                    probes.extend(tiny.iter().flat_map(|&t| [t, -t]));
+                    for angle in probes {
+                        if angle > low && angle < high {
+                            assert_eq!(
+                                rig.view_for_observer_angle(angle),
+                                Some(zone),
+                                "{spacing:?}/{placement:?}, {view_count} views, cone \
+                                 {view_cone_rad}: angle {angle:e} is inside zone {zone} \
+                                 ({low:e}, {high:e})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // The case that used to fail, spelled out: two views, an observer a hair
+    // to the left of the axis belongs to the left view.
+    let two = ViewRig::new(ViewRigParams {
+        view_count: 2,
+        ..base_params()
+    })
+    .expect("valid parameters");
+    assert_eq!(two.view_for_observer_angle(-1.0e-30), Some(0));
+    assert_eq!(two.view_for_observer_angle(1.0e-30), Some(1));
+}

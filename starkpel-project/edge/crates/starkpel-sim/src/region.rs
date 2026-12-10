@@ -95,6 +95,18 @@ impl Region {
 /// The swept quadrilateral `(a0, b0, b1, a1)` is treated as the two triangles
 /// `(a0, b0, b1)` and `(a0, b1, a1)`; `incise` removes every live tetrahedron that has an edge
 /// crossing either triangle. A blade that did not move sweeps no area and removes nothing.
+///
+/// Limit of the two-triangle approximation. The triangles are exactly the swept surface when
+/// the quadrilateral is planar and convex: a blade that translates, or that turns about a
+/// point outside its edge. Two cases are only approximated:
+/// - a blade that turns about a point of its own edge, so that the two positions cross (a
+///   "bow-tie" quadrilateral): the real swept area is two small triangles that meet at the
+///   crossing point, and the two triangles used here contain them but cover more;
+/// - a blade that twists out of plane between the two instants: the real swept surface is
+///   ruled and curved, and the two flat triangles deviate from it.
+///
+/// In both cases the error shrinks with the motion between the two instants, so the caller
+/// must sample the blade often enough for that motion to be small against the blade length.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BladeSweep {
     /// First end of the blade edge at the first instant.
@@ -198,6 +210,38 @@ mod tests {
         assert!(json.contains("\"kind\":\"sphere\""), "{json}");
         assert!(json.contains("\"kind\":\"capsule\""), "{json}");
         assert_eq!(serde_json::from_str::<Region>(&json).unwrap(), region);
+    }
+
+    /// Documents the declared limit: for two blade positions that cross, the triangles cover
+    /// a point that the blade never passed over.
+    #[test]
+    fn blade_sweep_of_crossing_positions_covers_more_than_the_swept_area() {
+        // The blade turns by 90 degrees about its midpoint, in the plane z = 0.
+        let sweep = BladeSweep::new(
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        // Barycentric test in the plane.
+        let inside = |tri: [Vec3; 3], p: Vec3| {
+            let cross = |a: Vec3, b: Vec3, c: Vec3| (b - a).cross(c - a).z;
+            let s = [
+                cross(tri[0], tri[1], p),
+                cross(tri[1], tri[2], p),
+                cross(tri[2], tri[0], p),
+            ];
+            s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0)
+        };
+        let covered = |p: Vec3| sweep.triangles().iter().any(|t| inside(*t, p));
+        // Really swept while turning from +x to +y: the quarter discs between a0 and a1 and
+        // between b0 and b1. A point between b0 = +x and b1 = +y is covered.
+        assert!(covered(Vec3::new(0.3, 0.3, 0.0)));
+        // Not swept: the blade end a moved from -x to -y and never came near (-0.3, 0.3), but
+        // the triangle (a0, b0, b1) contains it.
+        assert!(covered(Vec3::new(-0.3, 0.3, 0.0)));
+        // The opposite quadrant, between +x and -y, is not covered.
+        assert!(!covered(Vec3::new(0.5, -0.4, 0.0)));
     }
 
     #[test]

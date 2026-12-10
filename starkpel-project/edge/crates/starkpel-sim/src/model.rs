@@ -120,41 +120,64 @@ pub fn state_hash_of(positions: &[Vec3], removed: &[bool]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-/// One grabbed node of a grab.
+/// One node held by a grab.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub(crate) struct GrabNode {
+pub struct GrabNode {
+    /// Index of the held node.
     pub node: u32,
-    /// Node position minus grab centre at the moment of grabbing.
+    /// Node position minus grab centre at the moment of grabbing (metres).
     pub offset: Vec3,
     /// Weight in `(0, 1]`, falling linearly with the distance to the grab centre.
     pub weight: f32,
 }
 
-/// State of an active grab.
+/// State of an active grab, as stored in a [`Snapshot`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct GrabState {
+pub struct GrabState {
+    /// Handle of the grab.
     pub id: GrabId,
-    /// Current target of the grab centre.
+    /// Current target of the grab centre (metres).
     pub target: Vec3,
+    /// Nodes held by the grab.
     pub nodes: Vec<GrabNode>,
 }
 
 /// Complete dynamic state of a model, for undo.
 ///
 /// A snapshot holds the positions, velocities, removed-tetrahedron bitmap, fixed-node bitmap,
-/// active grabs, grab-id counter and step counter. Configuration (material, quality, gravity)
-/// and the surface version are not part of it. Restoring a snapshot and replaying the same
-/// inputs reproduces the original trajectory bit for bit.
+/// active grabs, grab-id counter and step counter, together with the fingerprint of the mesh
+/// they belong to. Configuration (material, quality, gravity) and the surface version are not
+/// part of it. Restoring a snapshot and replaying the same inputs reproduces the original
+/// trajectory bit for bit.
+///
+/// The fields are public so that a tissue model defined outside this crate can produce and
+/// consume snapshots. A snapshot is therefore untrusted input: [`TissueModel::restore`] must
+/// validate every field (sizes, bitmaps, finiteness, node indices, fingerprint) and reject the
+/// snapshot as a whole without modifying the model. Bitmaps use the packing of
+/// [`crate::pack_bits`].
+///
+/// A model with internal state beyond these fields (for instance a history-dependent
+/// material) cannot be captured by this type; that is a declared limit of the interface.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
-    pub(crate) positions: Vec<Vec3>,
-    pub(crate) velocities: Vec<Vec3>,
-    pub(crate) tet_count: u32,
-    pub(crate) removed_bitmap: Vec<u8>,
-    pub(crate) fixed_bitmap: Vec<u8>,
-    pub(crate) grabs: Vec<GrabState>,
-    pub(crate) next_grab_id: u32,
-    pub(crate) step_index: u64,
+    /// Fingerprint of the mesh the state belongs to ([`crate::TetMesh::fingerprint`]).
+    pub mesh_fingerprint: [u8; 32],
+    /// Node positions in metres, indexed by node.
+    pub positions: Vec<Vec3>,
+    /// Node velocities in m/s, indexed by node.
+    pub velocities: Vec<Vec3>,
+    /// Number of tetrahedra of the mesh (including removed ones).
+    pub tet_count: u32,
+    /// Removed-tetrahedron bitmap (bit `i % 8` of byte `i / 8`, least significant bit first).
+    pub removed_bitmap: Vec<u8>,
+    /// Fixed-node bitmap, with the same packing.
+    pub fixed_bitmap: Vec<u8>,
+    /// Active grabs, in creation order.
+    pub grabs: Vec<GrabState>,
+    /// Id that the next grab will receive.
+    pub next_grab_id: u32,
+    /// Number of steps completed when the snapshot was taken.
+    pub step_index: u64,
 }
 
 impl Snapshot {
@@ -182,7 +205,11 @@ impl Snapshot {
 /// Interface of a pluggable soft-tissue model.
 ///
 /// The edge runtime drives the tissue only through this trait, so that the XPBD
-/// implementation of this crate can be replaced by another model. The trait is object safe.
+/// implementation of this crate can be replaced by another model. The trait is object safe,
+/// and every type that crosses it can be built outside this crate (the integration test
+/// `tests/plugin.rs` implements the trait for a second, non-XPBD model and drives both through
+/// the same code). Building a model (mesh, material, fixed nodes) is not part of the trait:
+/// each implementation has its own constructor.
 ///
 /// Conventions shared by all implementations:
 /// - SI units (metres, kilograms, seconds); positions are `f32`;
@@ -257,6 +284,10 @@ pub trait TissueModel {
     fn snapshot(&self) -> Snapshot;
 
     /// Restores a state captured by [`TissueModel::snapshot`] on a model with the same mesh.
+    ///
+    /// A snapshot of another mesh (different [`Snapshot::mesh_fingerprint`]) or with
+    /// inconsistent contents is rejected with [`SimError::SnapshotMismatch`] and the model is
+    /// left untouched.
     fn restore(&mut self, snapshot: &Snapshot) -> Result<(), SimError>;
 
     /// Accumulated rest volume of all removed tetrahedra, in cubic metres.

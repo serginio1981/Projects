@@ -1,6 +1,7 @@
 //! Validated tetrahedral mesh and test-mesh constructors.
 
 use glam::Vec3;
+use sha2::{Digest, Sha256};
 
 use crate::error::MeshError;
 use crate::geom::{signed_volume, TET_EDGES, TET_FACES};
@@ -216,6 +217,31 @@ impl TetMesh {
     /// Number of tetrahedra whose orientation was corrected during validation.
     pub fn flipped_count(&self) -> u32 {
         self.flipped
+    }
+
+    /// SHA-256 fingerprint of the validated mesh: the node count and the tetrahedron count as
+    /// little-endian `u64`, then every node coordinate as little-endian `f32` (`x`, `y`, `z`
+    /// in node order), then every tetrahedron as four little-endian `u32` node indices in the
+    /// validated (positive) orientation.
+    ///
+    /// Tissue models store it in their snapshots so that a snapshot taken on one mesh is not
+    /// restored on another one that happens to have the same number of nodes and tetrahedra.
+    /// It is not part of any contract of the `contracts/` folder.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update((self.nodes.len() as u64).to_le_bytes());
+        hasher.update((self.tets.len() as u64).to_le_bytes());
+        for p in &self.nodes {
+            for c in p.to_array() {
+                hasher.update(c.to_le_bytes());
+            }
+        }
+        for tet in &self.tets {
+            for n in tet {
+                hasher.update(n.to_le_bytes());
+            }
+        }
+        hasher.finalize().into()
     }
 
     /// Rest volume of tetrahedron `tet` in cubic metres, or `None` if out of range.
@@ -588,6 +614,43 @@ mod tests {
             centroids.dedup();
             assert_eq!(centroids.len(), 6);
         }
+    }
+
+    #[test]
+    fn fingerprint_identifies_the_mesh() {
+        let a = TetMesh::block([4, 3, 4], Vec3::new(0.04, 0.03, 0.04), Vec3::ZERO).unwrap();
+        let same = TetMesh::block([4, 3, 4], Vec3::new(0.04, 0.03, 0.04), Vec3::ZERO).unwrap();
+        assert_eq!(a.fingerprint(), same.fingerprint());
+        // Same node and tetrahedron counts, different mesh.
+        let b = TetMesh::block([3, 4, 4], Vec3::new(0.03, 0.04, 0.04), Vec3::ZERO).unwrap();
+        assert_eq!(a.nodes().len(), b.nodes().len());
+        assert_eq!(a.tets().len(), b.tets().len());
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        // Same connectivity, one coordinate moved by one unit in the last place.
+        let mut nodes = a.nodes().to_vec();
+        nodes[17].y = f32::from_bits(nodes[17].y.to_bits() + 1);
+        let moved = TetMesh::new(nodes, a.tets().to_vec()).unwrap();
+        assert_ne!(a.fingerprint(), moved.fingerprint());
+        // Same nodes, the tetrahedra listed in another order.
+        let mut tets = a.tets().to_vec();
+        tets.swap(0, 1);
+        let reordered = TetMesh::new(a.nodes().to_vec(), tets).unwrap();
+        assert_ne!(a.fingerprint(), reordered.fingerprint());
+        // The value is the documented preimage, recomputed here for a single tetrahedron.
+        let single = TetMesh::new(corner_tet_nodes(), vec![[0, 1, 2, 3]]).unwrap();
+        let mut preimage = Vec::new();
+        preimage.extend_from_slice(&4u64.to_le_bytes());
+        preimage.extend_from_slice(&1u64.to_le_bytes());
+        for p in corner_tet_nodes() {
+            for c in [p.x, p.y, p.z] {
+                preimage.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        for n in [0u32, 1, 2, 3] {
+            preimage.extend_from_slice(&n.to_le_bytes());
+        }
+        let expected: [u8; 32] = Sha256::digest(&preimage).into();
+        assert_eq!(single.fingerprint(), expected);
     }
 
     #[test]

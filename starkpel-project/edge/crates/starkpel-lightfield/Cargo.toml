@@ -14,6 +14,9 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+# Contract test: validates the JSON form of ViewSetDescription against
+# contracts/jsonschema/view-set-description.schema.json.
+jsonschema.workspace = true
 serde_json.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true

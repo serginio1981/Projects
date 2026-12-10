@@ -76,3 +76,12 @@ pub use rig::{
 /// may come from a configuration file or the network. It is not a property of
 /// any display.
 pub const MAX_VIEW_COUNT: u32 = 1024;
+
+/// Largest accepted absolute value, in metres, of each coordinate of the rig
+/// position and of the focal plane centre.
+///
+/// It is the bound of the `vec3` definition of the `view-set-description`
+/// contract (`contracts/jsonschema/common.schema.json`): a rig outside it
+/// could not be described in a contract-valid document. It is not a property
+/// of any display.
+pub const MAX_COORDINATE_M: f32 = 1.0e6;

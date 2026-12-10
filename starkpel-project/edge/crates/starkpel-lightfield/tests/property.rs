@@ -98,6 +98,10 @@ fn random_rigs_are_finite_and_keep_the_focal_plane_and_parallax_invariants() {
         assert_eq!(edges.len(), params.view_count as usize + 1, "case {case}");
         assert!(edges.iter().all(|edge| edge.is_finite()), "case {case}");
         assert!(edges.windows(2).all(|pair| pair[0] < pair[1]), "case {case}");
+        // What the rig describes passes the contract checks of `validate`.
+        for clip_depth in CLIP_RANGES {
+            assert_eq!(rig.describe(clip_depth).validate(), Ok(()), "case {case}");
+        }
 
         // Sample points, as fractions of the window and of the focal distance.
         let focal_points: Vec<(f64, f64)> = (0..POINTS_PER_CASE)

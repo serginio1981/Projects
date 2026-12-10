@@ -80,6 +80,20 @@ pub enum RigError {
         /// Name of the derived quantity.
         quantity: &'static str,
     },
+    /// A component of `center_pose.position` lies outside
+    /// `[-MAX_COORDINATE_M, MAX_COORDINATE_M]` ([`crate::MAX_COORDINATE_M`]).
+    #[error("center_pose.position must be within +/-{limit_m} m on every axis")]
+    PositionOutOfRange {
+        /// Largest accepted absolute value of a coordinate, in metres.
+        limit_m: f32,
+    },
+    /// A component of the centre of the focal plane lies outside
+    /// `[-MAX_COORDINATE_M, MAX_COORDINATE_M]` ([`crate::MAX_COORDINATE_M`]).
+    #[error("the centre of the focal plane must be within +/-{limit_m} m on every axis")]
+    FocalPlaneCenterOutOfRange {
+        /// Largest accepted absolute value of a coordinate, in metres.
+        limit_m: f32,
+    },
     /// `RigPose::look_at` was given the same point as position and target.
     #[error("look_at: position and target coincide")]
     LookAtCoincidentPoints,
@@ -142,8 +156,9 @@ pub enum QuiltError {
     },
 }
 
-/// Errors reported while assembling a [`crate::ViewSetDescription`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+/// Errors reported while assembling, validating or deserialising a
+/// [`crate::ViewSetDescription`].
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
 pub enum DescriptionError {
     /// The quilt layout was built for a different number of views than the rig.
     #[error("quilt layout holds {quilt_views} views but the rig has {rig_views}")]
@@ -152,5 +167,28 @@ pub enum DescriptionError {
         rig_views: u32,
         /// Number of views of the quilt layout.
         quilt_views: u32,
+    },
+    /// `format_version` is not [`crate::VIEW_SET_FORMAT_VERSION`].
+    #[error("unsupported format_version {got}, expected {expected}")]
+    UnsupportedFormatVersion {
+        /// Version found in the description.
+        got: u32,
+        /// The only version this crate reads and writes.
+        expected: u32,
+    },
+    /// The embedded rig parameters do not pass [`crate::ViewRig::new`].
+    #[error("invalid rig parameters: {0}")]
+    InvalidRigParams(#[source] RigError),
+    /// The embedded quilt parameters do not pass [`crate::QuiltLayout::new`].
+    #[error("invalid quilt parameters: {0}")]
+    InvalidQuiltParams(#[source] QuiltError),
+    /// A field breaks a constraint of the `view-set-description` contract
+    /// (value out of range, wrong length, or inconsistent with another field).
+    #[error("`{field}` {problem}")]
+    Inconsistent {
+        /// JSON name of the offending field.
+        field: &'static str,
+        /// What is wrong with it.
+        problem: &'static str,
     },
 }

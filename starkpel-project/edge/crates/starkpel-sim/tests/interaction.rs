@@ -494,3 +494,72 @@ fn the_model_is_usable_as_a_trait_object() {
     assert!(model.grab_end(id));
     assert_eq!(model.release_all_grabs(), 0);
 }
+
+/// The falloff weight of a grabbed node sets the stiffness of its attachment: a node at
+/// distance `d` from the centre of a grab of radius `R` has the weight `w = 1 - d / R` and is
+/// held by a spring of compliance `grab_compliance / w`.
+///
+/// Analytic check. A single tetrahedron with both internal constraints disabled is four
+/// independent point masses `m = rho V / 4`. Under gravity, a mass held by a spring of
+/// compliance `alpha` (stiffness `1 / alpha`) comes to rest where the spring force balances
+/// its weight, at `alpha m g` below its target. With `alpha = grab_compliance / w` the sag
+/// of node `i` is therefore `grab_compliance m g / w_i`: nodes further from the grab centre
+/// hang lower. That equilibrium is also the exact fixed point of the XPBD update (the
+/// substep length cancels), so the tolerance only covers `f32` rounding.
+#[test]
+fn grab_weights_scale_the_attachment_compliance() {
+    let edge = 0.02_f32;
+    let nodes = vec![
+        Vec3::ZERO,
+        Vec3::new(edge, 0.0, 0.0),
+        Vec3::new(0.0, edge, 0.0),
+        Vec3::new(0.0, 0.0, edge),
+    ];
+    let mesh = TetMesh::new(nodes.clone(), vec![[0, 1, 2, 3]]).unwrap();
+    let material = Material {
+        density: 1000.0,
+        distance_compliance: f32::INFINITY,
+        volume_compliance: f32::INFINITY,
+        damping: 40.0,
+    };
+    let gravity = 9.81_f32;
+    let grab_compliance = 1.0_f32; // m/N
+    let config = SimConfig {
+        gravity: Vec3::new(0.0, -gravity, 0.0),
+        grab_compliance,
+        ..SimConfig::default()
+    };
+    let mut tissue = XpbdTissue::new(&mesh, material, config).unwrap();
+
+    let centre = Vec3::new(0.005, 0.0, 0.0);
+    let radius = 0.03_f32;
+    let id = tissue.grab_begin(centre, radius).unwrap();
+    let targets = tissue.grab_targets(id).unwrap();
+    assert_eq!(targets.len(), 4, "the grab must hold the four nodes");
+    for (node, target) in &targets {
+        assert_eq!(*target, nodes[*node as usize]);
+    }
+    let stats = run(&mut tissue, 600);
+    assert!(stats.kinetic_energy < 1e-14, "not settled: {stats:?}");
+
+    let mass = f64::from(material.density) * mesh.total_volume() / 4.0;
+    let mut sags = Vec::new();
+    for (i, rest) in nodes.iter().enumerate() {
+        let weight = 1.0 - f64::from((*rest - centre).length()) / f64::from(radius);
+        let expected = f64::from(grab_compliance) * mass * f64::from(gravity) / weight;
+        let p = tissue.positions()[i];
+        let sag = f64::from(rest.y - p.y);
+        println!("node {i}: weight {weight:.4}, sag {sag:.6e} m, analytic {expected:.6e} m");
+        assert!(
+            (sag - expected).abs() < 1e-3 * expected,
+            "node {i}: sag {sag}, analytic {expected}"
+        );
+        assert!((p.x - rest.x).abs() < 1e-7 && (p.z - rest.z).abs() < 1e-7);
+        sags.push(sag);
+    }
+    // Weights 0.83, 0.5, 0.31 and 0.31: the sags are clearly different and ordered.
+    assert!(sags[1] > 1.5 * sags[0] && sags[2] > 1.5 * sags[1]);
+    assert!((sags[2] - sags[3]).abs() < 1e-3 * sags[2]);
+    // The reported grab distance is the largest of them.
+    assert!((f64::from(stats.max_grab_distance) - sags[2].max(sags[3])).abs() < 1e-3 * sags[2]);
+}

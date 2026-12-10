@@ -89,6 +89,34 @@ const MIN_LENGTH: f32 = 1.0e-12;
 /// rigid compliance: there is no gradient to follow).
 const MIN_DENOMINATOR: f32 = 1.0e-30;
 
+/// Gradients of the tetrahedron volume with respect to nodes 1, 2 and 3, and the volume
+/// itself, from the edge vectors `e_k = x_k - x_0`:
+/// `V = (e1 x e2) . e3 / 6`, `dV/dx1 = e2 x e3 / 6`, `dV/dx2 = e3 x e1 / 6`,
+/// `dV/dx3 = e1 x e2 / 6` (and `dV/dx0` is minus their sum).
+///
+/// This is the only place where the solver evaluates a volume. The rest volume of a
+/// constraint must be computed with [`tet_volume`], which calls this function, so that the
+/// constraint is exactly zero in the rest configuration (see [`tet_volume`]).
+#[inline]
+fn volume_terms(e1: Vec3, e2: Vec3, e3: Vec3) -> ([Vec3; 3], f32) {
+    let g1 = e2.cross(e3) * (1.0 / 6.0);
+    let g2 = e3.cross(e1) * (1.0 / 6.0);
+    let g3 = e1.cross(e2) * (1.0 / 6.0);
+    let volume = g3.dot(e3);
+    ([g1, g2, g3], volume)
+}
+
+/// Signed volume of the tetrahedron `(p0, p1, p2, p3)` in `f32`, rounded exactly as the
+/// volume constraint of [`substep`] rounds it.
+///
+/// A rest volume obtained in any other way (for instance in `f64` and then cast) differs from
+/// the value the constraint sees by a few units in the last place. That difference acts as a
+/// permanent residual: a body at rest never stops moving and its state hash changes at every
+/// step. With this function the rest configuration is a bit-exact fixed point of the solver.
+pub(crate) fn tet_volume(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3) -> f32 {
+    volume_terms(p1 - p0, p2 - p0, p3 - p0).1
+}
+
 /// Advances the particles by one substep of length `params.h`.
 pub(crate) fn substep(p: &mut Particles<'_>, c: &ConstraintSet<'_>, params: SubstepParams) {
     let h = params.h;
@@ -133,7 +161,8 @@ pub(crate) fn substep(p: &mut Particles<'_>, c: &ConstraintSet<'_>, params: Subs
         p.disp[j] -= corr * wj;
     }
 
-    // Volumes: V = (p1 - p0) x (p2 - p0) . (p3 - p0) / 6.
+    // Volumes: V = (p1 - p0) x (p2 - p0) . (p3 - p0) / 6, with
+    // d_lambda = -(V - V0) / (sum_k w_k |dV/dx_k|^2 + alpha / h^2) over the four nodes.
     for vc in c.volume {
         let [i0, i1, i2, i3] = vc.nodes.map(|n| n as usize);
         let w = [
@@ -147,11 +176,8 @@ pub(crate) fn substep(p: &mut Particles<'_>, c: &ConstraintSet<'_>, params: Subs
         let e1 = (p.pos[i1] - x0) + (p.disp[i1] - d0);
         let e2 = (p.pos[i2] - x0) + (p.disp[i2] - d0);
         let e3 = (p.pos[i3] - x0) + (p.disp[i3] - d0);
-        let g1 = e2.cross(e3) * (1.0 / 6.0);
-        let g2 = e3.cross(e1) * (1.0 / 6.0);
-        let g3 = e1.cross(e2) * (1.0 / 6.0);
+        let ([g1, g2, g3], volume) = volume_terms(e1, e2, e3);
         let g0 = -(g1 + g2 + g3);
-        let volume = g3.dot(e3);
         let denom = w[0] * g0.length_squared()
             + w[1] * g1.length_squared()
             + w[2] * g2.length_squared()
@@ -198,6 +224,9 @@ pub(crate) fn substep(p: &mut Particles<'_>, c: &ConstraintSet<'_>, params: Subs
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::DVec3;
+    use rand::{Rng, SeedableRng};
+    use rand_chacha::ChaCha8Rng;
 
     /// Vertical chain: node 0 fixed at the top, nodes 1..=n hanging below it, each joined to
     /// the previous one by a distance constraint of rest length `rest` and compliance `alpha`.
@@ -650,5 +679,247 @@ mod tests {
         // Equal masses and no external force: the centroid must not move.
         let centroid = (pos[0] + pos[1] + pos[2] + pos[3]) * 0.25;
         assert!((centroid - Vec3::new(0.025, 0.025, 0.0125)).length() < 1e-6);
+    }
+
+    fn random_tet(rng: &mut ChaCha8Rng) -> [Vec3; 4] {
+        loop {
+            let mut p = [Vec3::ZERO; 4];
+            for q in &mut p {
+                *q = Vec3::new(
+                    rng.gen_range(0.01..0.06),
+                    rng.gen_range(0.01..0.06),
+                    rng.gen_range(0.01..0.06),
+                );
+            }
+            // Keep well-shaped, positively oriented elements only.
+            if tet_volume(p[0], p[1], p[2], p[3]) > 2.0e-7 {
+                return p;
+            }
+        }
+    }
+
+    fn volume_f64(p: &[DVec3; 4]) -> f64 {
+        (p[1] - p[0]).cross(p[2] - p[0]).dot(p[3] - p[0]) / 6.0
+    }
+
+    /// Independent check of the volume constraint: gradients, multiplier and compliance
+    /// scaling. For random tetrahedra, inverse masses (one node kinematic in some cases),
+    /// compliances and substep lengths, one substep from rest velocity must move every node
+    /// by `w_k * grad_k V * d_lambda` with
+    ///
+    /// `d_lambda = -(V - V0) / (sum_k w_k |grad_k V|^2 + alpha / h^2)`,
+    ///
+    /// where the gradients are obtained here by central finite differences of the volume in
+    /// `f64`, not from the closed-form cross products the kernel uses.
+    #[test]
+    fn volume_projection_matches_the_xpbd_update_with_numerical_gradients() {
+        let mut rng = ChaCha8Rng::seed_from_u64(2024);
+        for case in 0..200 {
+            let start = random_tet(&mut rng);
+            let mut inv_mass = [0.0_f32; 4];
+            for w in &mut inv_mass {
+                *w = rng.gen_range(50.0..5000.0);
+            }
+            if case % 4 == 0 {
+                inv_mass[rng.gen_range(0..4)] = 0.0;
+            }
+            let alpha = match case % 3 {
+                0 => 0.0_f32,
+                1 => 1.0e-13,
+                _ => 1.0e-11,
+            };
+            let h = [1.0e-3_f32, 1.0 / 960.0, 1.0 / 1920.0][case % 3];
+            // A rest volume 10 to 30 % away from the current one: the constraint value is
+            // then a difference of f32 volumes that keeps about six significant digits.
+            let factor = if rng.gen_bool(0.5) {
+                rng.gen_range(0.7_f32..0.9)
+            } else {
+                rng.gen_range(1.1_f32..1.3)
+            };
+            let rest = tet_volume(start[0], start[1], start[2], start[3]) * factor;
+
+            // Expected update in f64.
+            let x: [DVec3; 4] = start.map(|q| q.as_dvec3());
+            let mut grad = [DVec3::ZERO; 4];
+            let eps = 1.0e-6;
+            for k in 0..4 {
+                for axis in 0..3 {
+                    let mut plus = x;
+                    let mut minus = x;
+                    plus[k][axis] += eps;
+                    minus[k][axis] -= eps;
+                    grad[k][axis] = (volume_f64(&plus) - volume_f64(&minus)) / (2.0 * eps);
+                }
+            }
+            let hd = f64::from(h);
+            let denom: f64 = (0..4)
+                .map(|k| f64::from(inv_mass[k]) * grad[k].length_squared())
+                .sum::<f64>()
+                + f64::from(alpha) / (hd * hd);
+            let d_lambda = -(volume_f64(&x) - f64::from(rest)) / denom;
+
+            let mut pos = start.to_vec();
+            let mut vel = vec![Vec3::ZERO; 4];
+            let mut disp = vec![Vec3::ZERO; 4];
+            let tets = [VolumeConstraint {
+                nodes: [0, 1, 2, 3],
+                rest,
+                compliance: alpha,
+            }];
+            let mut particles = Particles {
+                pos: &mut pos,
+                vel: &mut vel,
+                disp: &mut disp,
+                inv_mass: &inv_mass,
+            };
+            let set = ConstraintSet {
+                attach: &[],
+                distance: &[],
+                volume: &tets,
+            };
+            substep(
+                &mut particles,
+                &set,
+                SubstepParams {
+                    h,
+                    gravity: Vec3::ZERO,
+                    velocity_scale: 1.0,
+                },
+            );
+            // Compare through the velocity, which holds the unrounded displacement / h.
+            let largest = (0..4)
+                .map(|k| (grad[k] * (f64::from(inv_mass[k]) * d_lambda)).length())
+                .fold(0.0_f64, f64::max);
+            assert!(largest > 0.0, "case {case}: the constraint did nothing");
+            for k in 0..4 {
+                let expected = grad[k] * (f64::from(inv_mass[k]) * d_lambda);
+                let actual = vel[k].as_dvec3() * hd;
+                assert!(
+                    (actual - expected).length() <= 1.0e-4 * largest,
+                    "case {case}, node {k}: moved {actual:?}, expected {expected:?}"
+                );
+                if inv_mass[k] == 0.0 {
+                    assert_eq!(pos[k], start[k], "case {case}: kinematic node {k} moved");
+                }
+            }
+        }
+    }
+
+    /// A rigid volume constraint is solved to first order by one projection: for a small
+    /// volume error the residual after one substep is second order in the correction, that
+    /// is, far smaller than the initial error (a wrong multiplier leaves a first-order rest).
+    #[test]
+    fn one_rigid_volume_projection_leaves_a_second_order_residual() {
+        let mut rng = ChaCha8Rng::seed_from_u64(77);
+        for case in 0..50 {
+            let start = random_tet(&mut rng);
+            let inv_mass = [
+                rng.gen_range(100.0_f32..1000.0),
+                rng.gen_range(100.0_f32..1000.0),
+                rng.gen_range(100.0_f32..1000.0),
+                rng.gen_range(100.0_f32..1000.0),
+            ];
+            let initial = tet_volume(start[0], start[1], start[2], start[3]);
+            let rest = initial * 1.01;
+            let mut pos = start.to_vec();
+            let mut vel = vec![Vec3::ZERO; 4];
+            let mut disp = vec![Vec3::ZERO; 4];
+            let tets = [VolumeConstraint {
+                nodes: [0, 1, 2, 3],
+                rest,
+                compliance: 0.0,
+            }];
+            let mut particles = Particles {
+                pos: &mut pos,
+                vel: &mut vel,
+                disp: &mut disp,
+                inv_mass: &inv_mass,
+            };
+            let set = ConstraintSet {
+                attach: &[],
+                distance: &[],
+                volume: &tets,
+            };
+            substep(
+                &mut particles,
+                &set,
+                SubstepParams {
+                    h: 1.0e-3,
+                    gravity: Vec3::ZERO,
+                    velocity_scale: 1.0,
+                },
+            );
+            let after = tet_volume(pos[0], pos[1], pos[2], pos[3]);
+            let before_error = (initial - rest).abs();
+            let after_error = (after - rest).abs();
+            assert!(
+                after_error < 0.02 * before_error,
+                "case {case}: error {before_error:e} -> {after_error:e}"
+            );
+        }
+    }
+
+    /// With the rest volume computed by `tet_volume` and the rest length computed as the
+    /// solver computes the current length, the rest configuration is an exact fixed point:
+    /// not a single bit of the positions changes and the velocities stay exactly zero.
+    #[test]
+    fn rest_values_make_the_rest_configuration_an_exact_fixed_point() {
+        let mut rng = ChaCha8Rng::seed_from_u64(5);
+        for case in 0..100 {
+            let start = random_tet(&mut rng);
+            let mut pos = start.to_vec();
+            let mut vel = vec![Vec3::ZERO; 4];
+            let mut disp = vec![Vec3::ZERO; 4];
+            let inv_mass = [
+                rng.gen_range(100.0_f32..1000.0),
+                rng.gen_range(100.0_f32..1000.0),
+                rng.gen_range(100.0_f32..1000.0),
+                rng.gen_range(100.0_f32..1000.0),
+            ];
+            let tets = [VolumeConstraint {
+                nodes: [0, 1, 2, 3],
+                rest: tet_volume(start[0], start[1], start[2], start[3]),
+                compliance: [0.0, 1.0e-13][case % 2],
+            }];
+            let links: Vec<DistanceConstraint> = crate::geom::TET_EDGES
+                .iter()
+                .map(|[a, b]| DistanceConstraint {
+                    i: *a as u32,
+                    j: *b as u32,
+                    rest: (start[*a] - start[*b]).length(),
+                    compliance: [0.0, 1.0e-2][case % 2],
+                })
+                .collect();
+            for _ in 0..10 {
+                let mut particles = Particles {
+                    pos: &mut pos,
+                    vel: &mut vel,
+                    disp: &mut disp,
+                    inv_mass: &inv_mass,
+                };
+                let set = ConstraintSet {
+                    attach: &[],
+                    distance: &links,
+                    volume: &tets,
+                };
+                substep(
+                    &mut particles,
+                    &set,
+                    SubstepParams {
+                        h: 1.0 / 960.0,
+                        gravity: Vec3::ZERO,
+                        velocity_scale: 1.0,
+                    },
+                );
+            }
+            for k in 0..4 {
+                assert_eq!(
+                    pos[k].to_array().map(f32::to_bits),
+                    start[k].to_array().map(f32::to_bits),
+                    "case {case}: node {k} left its rest position"
+                );
+                assert_eq!(vel[k], Vec3::ZERO, "case {case}: node {k} has a velocity");
+            }
+        }
     }
 }

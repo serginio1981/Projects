@@ -10,7 +10,9 @@ use common::{
     assert_invariants, bits, canonical_sorted, edge_report, live_components, nodes_where,
     reference_surface, surface_signed_volume,
 };
-use glam::Vec3;
+use glam::{DVec3, Vec3};
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha8Rng;
 use starkpel_sim::{
     total_thickness, BladeSweep, Material, Region, RemovalReport, SimConfig, TetMesh, TissueModel,
     XpbdTissue,
@@ -792,4 +794,295 @@ fn nearest_node_and_distance_to_surface() {
     assert!((tissue.removed_volume() - mesh.total_volume()).abs() < 1e-12);
     tissue.step().unwrap();
     assert_invariants(&mesh, &tissue, "fully resected block");
+}
+
+// ----- queries and cuts in the deformed configuration ----------------------------------------
+
+/// Incisions and the point queries work on the CURRENT configuration. The block is moved
+/// rigidly by half a metre (all nodes kinematic): a cut, a nearest-node query and a distance
+/// query at the old location see nothing, and at the new location they give what the
+/// unmoved block gives at the old one.
+#[test]
+fn incision_and_point_queries_use_the_deformed_configuration() {
+    let cells = [4u32, 4, 4];
+    let mesh = cube(4, 0.04);
+    let shift = Vec3::new(0.5, 0.0, 0.0);
+
+    let mut reference = tissue_for(&mesh);
+    let mut moved = tissue_for(&mesh);
+    let all: Vec<u32> = (0..mesh.nodes().len() as u32).collect();
+    moved.fix_nodes(&all).unwrap();
+    for &node in &all {
+        let p = moved.rest_positions()[node as usize] + shift;
+        moved.set_fixed_position(node, p).unwrap();
+    }
+
+    // Nearest node.
+    let node = TetMesh::block_node(cells, 3, 1, 2);
+    let at = mesh.nodes()[node as usize];
+    let hit = moved
+        .nearest_node(moved.positions()[node as usize])
+        .unwrap();
+    assert_eq!((hit.node, hit.distance), (node, 0.0));
+    let far = moved.nearest_node(at).unwrap();
+    assert!(
+        (far.distance - 0.47).abs() < 1e-6,
+        "the block is 0.47 m away from the old position of node {node}, got {far:?}"
+    );
+    assert_eq!(far.node, TetMesh::block_node(cells, 0, 1, 2));
+
+    // Distance to the surface: 3 cm above the top face of the moved block.
+    let query = Vec3::new(0.013, 0.07, 0.022);
+    let near = moved.distance_to_surface(query + shift).unwrap();
+    assert!((near.distance - 0.03).abs() < 1e-6, "{near:?}");
+    assert!((near.point - (Vec3::new(0.013, 0.04, 0.022) + shift)).length() < 1e-6);
+    let old = moved.distance_to_surface(query).unwrap();
+    assert!(
+        old.distance > 0.45,
+        "nothing is left near the old location, got {old:?}"
+    );
+    let unmoved = reference.distance_to_surface(query).unwrap();
+    assert_eq!(near.triangle, unmoved.triangle);
+
+    // Incision: a full cut at the old location misses, the shifted one severs the block.
+    let expected = reference.incise(&full_cut(0.0175));
+    assert!(expected.tets_removed > 0);
+    assert_eq!(moved.incise(&full_cut(0.0175)), RemovalReport::NONE);
+    assert_eq!(moved.surface_version(), 0);
+    let report = moved.incise(&full_cut(0.5175));
+    assert_eq!(report.tets_removed, expected.tets_removed);
+    for t in 0..mesh.tets().len() {
+        assert_eq!(
+            moved.is_tet_removed(t),
+            reference.is_tet_removed(t),
+            "tet {t}"
+        );
+    }
+    assert_eq!(live_components(&mesh, &moved).len(), 2);
+    assert_invariants(
+        &mesh,
+        &moved,
+        "after an incision in the moved configuration",
+    );
+}
+
+/// The thickness along a ray is the length of the UNION of the tetrahedra it crosses. In a
+/// folded configuration two tetrahedra can overlap; an interval that lies inside another one
+/// must not shorten the result.
+///
+/// Geometry: two tetrahedra share the base triangle `(0,0,0) (6,0,0) (0,6,0)` cm, with apexes
+/// at `(2,2,5)` and `(2,2,-5)` cm. Folding the lower apex up to `(2,2,2.5)` puts the second
+/// tetrahedron inside the first. A ray along +x at `y = 2 cm, z = 1 cm` crosses the horizontal
+/// sections of both: the outer one is the base scaled by 0.8 about `(2,2)`, from `x = 0.4` to
+/// `x + y = 5.6`, that is `x = 3.6` cm; the inner one is the base scaled by 0.6, from
+/// `x = 0.8` to `x = 3.2` cm.
+#[test]
+fn ray_thickness_is_the_union_over_overlapping_tetrahedra() {
+    let nodes = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.06, 0.0, 0.0),
+        Vec3::new(0.0, 0.06, 0.0),
+        Vec3::new(0.02, 0.02, 0.05),
+        Vec3::new(0.02, 0.02, -0.05),
+    ];
+    let mesh = TetMesh::new(nodes, vec![[0, 1, 2, 3], [0, 2, 1, 4]]).unwrap();
+    let mut tissue = tissue_for(&mesh);
+    tissue.fix_nodes(&[0, 1, 2, 3, 4]).unwrap();
+
+    // Unfolded: a vertical ray through both apexes crosses the two tetrahedra one after the
+    // other, and they merge at the shared face.
+    let hits = tissue.ray_thickness(Vec3::new(0.02, 0.02, 0.1), -Vec3::Z);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_interval(&hits[0], 0.05, 0.15);
+    // The horizontal ray only crosses the upper one.
+    let origin = Vec3::new(-0.1, 0.02, 0.01);
+    let hits = tissue.ray_thickness(origin, Vec3::X);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_interval(&hits[0], 0.104, 0.136);
+
+    // Folded: the second tetrahedron (now inverted) lies inside the first.
+    tissue
+        .set_fixed_position(4, Vec3::new(0.02, 0.02, 0.025))
+        .unwrap();
+    let hits = tissue.ray_thickness(origin, Vec3::X);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_interval(&hits[0], 0.104, 0.136);
+    assert!((total_thickness(&hits) - 0.032).abs() < 4e-6);
+    // Alone, the inner tetrahedron spans 0.8 to 3.2 cm.
+    let only_inner = {
+        let mut inner = tissue_for(&mesh);
+        inner.fix_nodes(&[0, 1, 2, 3, 4]).unwrap();
+        inner
+            .set_fixed_position(4, Vec3::new(0.02, 0.02, 0.025))
+            .unwrap();
+        // The centroid of the upper tetrahedron is at z = 1.25 cm; the folded one is at
+        // z = 0.625 cm.
+        let report = inner.resect(&Region::sphere(Vec3::new(0.02, 0.02, 0.0125), 0.001));
+        assert_eq!(report.tets_removed, 1);
+        inner.ray_thickness(origin, Vec3::X)
+    };
+    assert_eq!(only_inner.len(), 1, "{only_inner:?}");
+    assert_interval(&only_inner[0], 0.108, 0.132);
+}
+
+/// Ray against an axis-aligned box by the slab method (reference for the next test).
+fn slab(o: DVec3, d: DVec3, lo: DVec3, hi: DVec3) -> Option<(f64, f64)> {
+    let mut t0 = 0.0_f64;
+    let mut t1 = f64::INFINITY;
+    for axis in 0..3 {
+        if d[axis] == 0.0 {
+            if o[axis] < lo[axis] || o[axis] > hi[axis] {
+                return None;
+            }
+        } else {
+            let (x, y) = (
+                (lo[axis] - o[axis]) / d[axis],
+                (hi[axis] - o[axis]) / d[axis],
+            );
+            t0 = t0.max(x.min(y));
+            t1 = t1.min(x.max(y));
+        }
+    }
+    (t1 > t0).then_some((t0, t1))
+}
+
+/// Rays through pairs of mesh nodes are the degenerate cases of the ray-tetrahedron test: they
+/// run along edges, inside faces and through vertices of many tetrahedra at once. In an
+/// intact block the tissue crossed must still be one interval of the length given by the box.
+///
+/// A ray that lies in a boundary plane of the box only grazes the tissue; there the result
+/// may be the full chord or nothing, but never a part of it.
+#[test]
+fn rays_through_mesh_nodes_match_the_box() {
+    let mut worst = 0.0_f64;
+    let mut checked = 0;
+    let mut grazing = 0;
+    for (cells, size) in [
+        ([4u32, 4, 4], Vec3::splat(0.04)),
+        ([3, 5, 4], Vec3::new(0.03, 0.05, 0.04)),
+    ] {
+        let mesh = TetMesh::block(cells, size, Vec3::ZERO).unwrap();
+        let tissue = tissue_for(&mesh);
+        let hi = size.as_dvec3();
+        let mut rng = ChaCha8Rng::seed_from_u64(5);
+        let count = mesh.nodes().len();
+        for _ in 0..1500 {
+            let a = mesh.nodes()[rng.gen_range(0..count)];
+            let b = mesh.nodes()[rng.gen_range(0..count)];
+            if a == b {
+                continue;
+            }
+            let direction = (b - a).normalize();
+            let origin = a - direction * 0.2;
+            let hits = tissue.ray_thickness(origin, direction);
+            let expected = slab(
+                origin.as_dvec3(),
+                direction.as_dvec3().normalize(),
+                DVec3::ZERO,
+                hi,
+            )
+            .map_or(0.0, |(enter, exit)| exit - enter);
+            let got = f64::from(total_thickness(&hits));
+            assert!(hits.len() <= 1, "{a:?} -> {b:?}: {hits:?}");
+            let in_boundary_plane =
+                (0..3).any(|k| a[k] == b[k] && (a[k] == 0.0 || f64::from(a[k]) == hi[k]));
+            if in_boundary_plane {
+                grazing += 1;
+                assert!(
+                    got == 0.0 || (got - expected).abs() < 2e-6,
+                    "{a:?} -> {b:?}: partial chord {got} of {expected}"
+                );
+                continue;
+            }
+            checked += 1;
+            worst = worst.max((got - expected).abs());
+            assert!(
+                (got - expected).abs() < 2e-6,
+                "{a:?} -> {b:?}: thickness {got}, box {expected}, {hits:?}"
+            );
+        }
+    }
+    println!(
+        "rays through node pairs: {checked} interior, {grazing} grazing, worst error {worst:.2e} m"
+    );
+    assert!(checked > 1500 && grazing > 100);
+}
+
+/// The incision rule ("a tetrahedron is removed when one of its edges crosses the swept
+/// surface") checked against an independent formulation: for a segment and a triangle in
+/// general position, the segment crosses the triangle exactly when its ends lie on opposite
+/// sides of the triangle plane and the three orientations of the segment against the triangle
+/// edges have the same sign. Sweeps with a configuration too close to degenerate for that
+/// formulation are skipped.
+#[test]
+fn incision_matches_an_orientation_based_reference() {
+    fn orient(a: DVec3, b: DVec3, c: DVec3, d: DVec3) -> f64 {
+        (b - a).cross(c - a).dot(d - a)
+    }
+    let mesh = cube(5, 0.05);
+    let positions: Vec<DVec3> = mesh.nodes().iter().map(|p| p.as_dvec3()).collect();
+    let mut rng = ChaCha8Rng::seed_from_u64(3);
+    let mut point = |lo: f32, hi: f32| {
+        Vec3::new(
+            rng.gen_range(lo..hi),
+            rng.gen_range(lo..hi),
+            rng.gen_range(lo..hi),
+        )
+    };
+    let mut checked = 0;
+    let mut removed_total = 0;
+    for trial in 0..120 {
+        let a0 = point(-0.01, 0.06);
+        let b0 = point(-0.01, 0.06);
+        let motion = point(-0.03, 0.03);
+        let sweep = BladeSweep::new(a0, b0, a0 + motion, b0 + motion);
+        let triangles = sweep.triangles().map(|t| t.map(|q| q.as_dvec3()));
+        let mut expected = vec![false; mesh.tets().len()];
+        let mut ambiguous = false;
+        for (t, tet) in mesh.tets().iter().enumerate() {
+            for (i, j) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+                let (s0, s1) = (positions[tet[i] as usize], positions[tet[j] as usize]);
+                for [a, b, c] in triangles {
+                    let sides = [orient(a, b, c, s0), orient(a, b, c, s1)];
+                    let around = [
+                        orient(s0, s1, a, b),
+                        orient(s0, s1, b, c),
+                        orient(s0, s1, c, a),
+                    ];
+                    // Products of three lengths of a few centimetres are of the order of
+                    // 1e-5; anything below 1e-16 is rounding noise.
+                    if sides.iter().chain(&around).any(|v| v.abs() < 1e-16) {
+                        ambiguous = true;
+                    }
+                    let crosses_plane = (sides[0] > 0.0) != (sides[1] > 0.0);
+                    let inside = around.iter().all(|v| *v > 0.0) || around.iter().all(|v| *v < 0.0);
+                    if crosses_plane && inside {
+                        expected[t] = true;
+                    }
+                }
+            }
+        }
+        if ambiguous {
+            continue;
+        }
+        let mut tissue = tissue_for(&mesh);
+        let report = tissue.incise(&sweep);
+        checked += 1;
+        removed_total += report.tets_removed;
+        assert_eq!(
+            report.tets_removed as usize,
+            expected.iter().filter(|e| **e).count(),
+            "trial {trial}"
+        );
+        for (t, want) in expected.iter().enumerate() {
+            assert_eq!(tissue.is_tet_removed(t), *want, "trial {trial}, tet {t}");
+        }
+        assert_invariants(&mesh, &tissue, "after a random incision");
+    }
+    println!("random incisions: {checked} sweeps checked, {removed_total} tetrahedra removed");
+    assert!(checked >= 100, "only {checked} sweeps in general position");
+    assert!(
+        removed_total > 2000,
+        "only {removed_total} tetrahedra removed"
+    );
 }

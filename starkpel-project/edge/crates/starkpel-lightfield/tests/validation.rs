@@ -5,7 +5,7 @@ mod common;
 use common::{base_params, ndc, Reference, CLIP_RANGES, DISTRIBUTIONS};
 use glam::{Mat4, Quat, Vec3};
 use starkpel_lightfield::{
-    ClipDepthRange, RigError, RigPose, ViewRig, ViewRigParams, MAX_VIEW_COUNT,
+    ClipDepthRange, RigError, RigPose, ViewRig, ViewRigParams, MAX_COORDINATE_M, MAX_VIEW_COUNT,
 };
 
 #[test]
@@ -300,6 +300,30 @@ fn outputs_that_do_not_fit_in_f32_are_rejected() {
             quantity: "view offset"
         }
     );
+    // ...or whose focal plane window is too wide to be reported
+    // (aspect * d * tan(fov / 2) is about 6e39 metres)...
+    assert_eq!(
+        rejected(|p| {
+            p.aspect_ratio = 3.0e38;
+            p.focal_distance_m = 100.0;
+            p.far_m = 1000.0;
+        }),
+        RigError::NotRepresentable {
+            quantity: "focal plane window"
+        }
+    );
+    // ...or collapses to a point (d * tan(fov / 2) is about 5e-47 metres).
+    assert_eq!(
+        rejected(|p| {
+            p.focal_distance_m = 1.0e-40;
+            p.near_m = 1.0e-41;
+            p.vertical_fov_rad = 1.0e-6;
+            p.center_pose = RigPose::IDENTITY;
+        }),
+        RigError::NotRepresentable {
+            quantity: "focal plane window"
+        }
+    );
     // A huge far/near ratio alone is representable (it only costs depth
     // resolution), so it is accepted.
     let mut params = base_params();
@@ -397,4 +421,106 @@ fn identity_pose_looks_down_negative_z() {
     for edge in rig.observer_zone_edges_rad() {
         assert!(edge != 0.0 || edge.is_sign_positive());
     }
+}
+
+#[test]
+fn cones_too_narrow_to_tell_the_views_apart_are_rejected() {
+    // An odd subnormal cannot be halved exactly: the observer zone edges
+    // would not be -cone / 2 and +cone / 2 (the smallest one would give the
+    // edges -0.0 and 0.0).
+    for bits in [1, 3, 5] {
+        assert_eq!(
+            rejected(|p| p.view_cone_rad = f32::from_bits(bits)),
+            RigError::NotRepresentable {
+                quantity: "view cone half angle"
+            }
+        );
+    }
+    // Eyes whose offsets coincide once rounded to f32: with the rig one
+    // metre from the focal plane and a cone of two subnormal steps, the two
+    // inner eyes of four would both be at offset zero.
+    assert_eq!(
+        rejected(|p| {
+            p.view_count = 4;
+            p.view_cone_rad = f32::from_bits(2);
+            p.focal_distance_m = 1.0;
+            p.center_pose = RigPose::IDENTITY;
+        }),
+        RigError::NotRepresentable {
+            quantity: "view offset"
+        }
+    );
+    assert_eq!(
+        rejected(|p| {
+            p.view_count = MAX_VIEW_COUNT;
+            p.view_cone_rad = 1.0e-3;
+            p.focal_distance_m = 1.0e-40;
+            p.near_m = 1.0e-41;
+            p.center_pose = RigPose::IDENTITY;
+        }),
+        RigError::NotRepresentable {
+            quantity: "view offset"
+        }
+    );
+    // A single view has nothing to tell apart; narrow but ordinary cones and
+    // an even subnormal cone with two views are fine, and their outputs keep
+    // the documented invariants.
+    for (view_count, view_cone_rad) in [
+        (1, f32::from_bits(2)),
+        (2, f32::from_bits(2)),
+        (2, 1.0e-30),
+        (MAX_VIEW_COUNT, 1.0e-6),
+    ] {
+        let mut params = base_params();
+        params.view_count = view_count;
+        params.view_cone_rad = view_cone_rad;
+        let rig = ViewRig::new(params).expect("representable");
+        let views = rig.views(ClipDepthRange::ZeroToOne);
+        assert!(views.windows(2).all(|pair| pair[0].offset_m < pair[1].offset_m));
+        let edges = rig.observer_zone_edges_rad();
+        assert_eq!(edges[0], -view_cone_rad / 2.0);
+        assert_eq!(edges[view_count as usize], view_cone_rad / 2.0);
+        assert!(edges.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(edges.iter().all(|edge| *edge != 0.0 || edge.is_sign_positive()));
+    }
+}
+
+#[test]
+fn positions_outside_the_coordinate_bound_are_rejected() {
+    // The bound is the one of the contract's vec3 (see tests/contract.rs for
+    // the comparison with the schema).
+    assert_eq!(MAX_COORDINATE_M, 1.0e6);
+    let outside = f32::from_bits(MAX_COORDINATE_M.to_bits() + 1);
+    assert_eq!(
+        rejected(|p| p.center_pose.position.y = -outside),
+        RigError::PositionOutOfRange {
+            limit_m: MAX_COORDINATE_M
+        }
+    );
+    assert_eq!(
+        rejected(|p| p.center_pose.position.x = f32::MAX),
+        RigError::PositionOutOfRange {
+            limit_m: MAX_COORDINATE_M
+        }
+    );
+    // Rig inside, focal plane centre outside.
+    assert_eq!(
+        rejected(|p| {
+            p.center_pose = RigPose::IDENTITY;
+            p.focal_distance_m = 2.0e6;
+            p.far_m = 4.0e6;
+        }),
+        RigError::FocalPlaneCenterOutOfRange {
+            limit_m: MAX_COORDINATE_M
+        }
+    );
+    // On the bound is accepted.
+    let mut params = base_params();
+    params.center_pose = RigPose {
+        position: Vec3::new(MAX_COORDINATE_M, 0.0, -MAX_COORDINATE_M + params.focal_distance_m),
+        orientation: Quat::IDENTITY,
+    };
+    let rig = ViewRig::new(params).expect("on the bound");
+    assert_eq!(rig.focal_plane_center().x, MAX_COORDINATE_M);
+    assert_eq!(rig.focal_plane_center().z, -MAX_COORDINATE_M);
 }

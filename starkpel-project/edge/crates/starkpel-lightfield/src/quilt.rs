@@ -55,6 +55,7 @@ pub struct QuiltParams {
 /// `(x, y)` is the corner closest to the [`PixelOrigin`] the rectangle was
 /// requested with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TileRect {
     /// Distance from the left edge of the quilt, in pixels.
     pub x: u32,

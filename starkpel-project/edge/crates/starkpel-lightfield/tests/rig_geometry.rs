@@ -11,7 +11,7 @@ use common::{
     assert_close, base_params, clip, exact_ndc_depth, expected_offsets, eye_bound, ndc, ndc_bound,
     rolled_params, view_projection, Reference, CLIP_RANGES, DISTRIBUTIONS, SAFETY, U,
 };
-use glam::{DVec3, Mat4, Quat, Vec3};
+use glam::{DMat4, DVec3, DVec4, Mat4, Quat, Vec3};
 use starkpel_lightfield::{
     ClipDepthRange, RigPose, ViewPlacement, ViewRig, ViewRigParams, ViewSpacing,
 };
@@ -511,4 +511,239 @@ fn axes_follow_the_documented_conventions() {
     let near_object = reference.rig_point(0.0, 0.0, 0.7 * d);
     assert!(views[0].offset_m < 0.0);
     assert!(ndc(&views[0], near_object).x > ndc(&views[views.len() - 1], near_object).x);
+}
+
+/// Textbook asymmetric frustum with depth in `[-1, 1]`, from the extents of
+/// the image rectangle on the near plane.
+fn frustum(left: f64, right: f64, bottom: f64, top: f64, near: f64, far: f64) -> DMat4 {
+    DMat4::from_cols(
+        DVec4::new(2.0 * near / (right - left), 0.0, 0.0, 0.0),
+        DVec4::new(0.0, 2.0 * near / (top - bottom), 0.0, 0.0),
+        DVec4::new(
+            (right + left) / (right - left),
+            (top + bottom) / (top - bottom),
+            -(far + near) / (far - near),
+            -1.0,
+        ),
+        DVec4::new(0.0, 0.0, -2.0 * far * near / (far - near), 0.0),
+    )
+}
+
+/// Projection of an arbitrary planar screen seen from an arbitrary eye, built
+/// from three screen corners (lower left, lower right, upper left) and the
+/// eye, all in world space: screen basis, frustum extents by similar
+/// triangles, rotation into the screen basis and translation of the eye to
+/// the origin. It shares no formula with the crate: the rig is described only
+/// by where the screen and the eye are.
+fn screen_projection(
+    lower_left: DVec3,
+    lower_right: DVec3,
+    upper_left: DVec3,
+    eye: DVec3,
+    near: f64,
+    far: f64,
+) -> DMat4 {
+    let screen_right = (lower_right - lower_left).normalize();
+    let screen_up = (upper_left - lower_left).normalize();
+    let screen_normal = screen_right.cross(screen_up);
+    let to_lower_left = lower_left - eye;
+    let to_lower_right = lower_right - eye;
+    let to_upper_left = upper_left - eye;
+    let distance = -to_lower_left.dot(screen_normal);
+    let scale = near / distance;
+    let into_screen_basis = DMat4::from_cols(
+        DVec4::new(screen_right.x, screen_up.x, screen_normal.x, 0.0),
+        DVec4::new(screen_right.y, screen_up.y, screen_normal.y, 0.0),
+        DVec4::new(screen_right.z, screen_up.z, screen_normal.z, 0.0),
+        DVec4::W,
+    );
+    frustum(
+        screen_right.dot(to_lower_left) * scale,
+        screen_right.dot(to_lower_right) * scale,
+        screen_up.dot(to_lower_left) * scale,
+        screen_up.dot(to_upper_left) * scale,
+        near,
+        far,
+    ) * into_screen_basis
+        * DMat4::from_translation(-eye)
+}
+
+#[test]
+fn every_view_matches_the_projection_of_the_focal_window_seen_from_its_eye() {
+    let mut worst = 0.0_f64;
+    for params in configurations() {
+        let rig = ViewRig::new(params).expect("valid parameters");
+        let reference = Reference::from_params(&params);
+        let offsets = expected_offsets(&params);
+        let (w, h, d) = (reference.half_w, reference.half_h, reference.d);
+        let lower_left = reference.rig_point(-w, -h, d);
+        let lower_right = reference.rig_point(w, -h, d);
+        let upper_left = reference.rig_point(-w, h, d);
+        for (view, &offset) in rig
+            .views(ClipDepthRange::NegativeOneToOne)
+            .iter()
+            .zip(&offsets)
+        {
+            let expected = screen_projection(
+                lower_left,
+                lower_right,
+                upper_left,
+                reference.eye(offset),
+                reference.near,
+                reference.far,
+            );
+            let got = view_projection(view);
+            let largest = expected
+                .to_cols_array()
+                .iter()
+                .fold(0.0_f64, |largest, entry| largest.max(entry.abs()));
+            // Each entry of `projection * view` is a sum of at most four
+            // products of two stored entries, each rounded once to f32
+            // (relative error U). 16 U of the largest entry leaves a margin
+            // of about 25 over the largest difference observed (0.6 U),
+            // while a wrong sign, shear or axis changes entries by order one.
+            let tolerance = 16.0 * U * largest;
+            for (i, (g, e)) in got
+                .to_cols_array()
+                .iter()
+                .zip(expected.to_cols_array())
+                .enumerate()
+            {
+                assert!(
+                    (g - e).abs() <= tolerance,
+                    "view {}: entry {i} of projection * view is {g:e}, expected {e:e}",
+                    view.index
+                );
+                worst = worst.max((g - e).abs() / (U * largest));
+            }
+        }
+    }
+    assert!(worst > 0.0, "the comparison must not be vacuous");
+}
+
+#[test]
+fn points_worked_out_by_hand() {
+    // Identity pose, focal distance 1, vertical field of view 90 degrees
+    // (tan 45 = 1) and aspect 1: the focal window is |x| <= 1, |y| <= 1 at
+    // z = -1. Two views on the edges of a 90 degree cone: eyes at x = -1 and
+    // x = +1. Near plane at 0.5, far plane at 4.
+    let rig = ViewRig::new(ViewRigParams {
+        view_count: 2,
+        view_cone_rad: std::f32::consts::FRAC_PI_2,
+        focal_distance_m: 1.0,
+        vertical_fov_rad: std::f32::consts::FRAC_PI_2,
+        aspect_ratio: 1.0,
+        near_m: 0.5,
+        far_m: 4.0,
+        center_pose: RigPose::IDENTITY,
+        spacing: ViewSpacing::EqualAngle,
+        placement: ViewPlacement::EdgeAligned,
+    })
+    .expect("valid parameters");
+    let views = rig.views(ClipDepthRange::NegativeOneToOne);
+    let (left, right) = (&views[0], &views[1]);
+    // tan(pi / 4) in f32 arithmetic is 1 up to a few units of 1e-8; every
+    // expected value below is of order one.
+    let tolerance = 1.0e-6;
+    assert_close(f64::from(left.offset_m), -1.0, tolerance, "left eye");
+    assert_close(f64::from(right.offset_m), 1.0, tolerance, "right eye");
+
+    // On the axis, behind the focal plane at depth 2: the ray from the left
+    // eye (-1, 0, 0) crosses z = -1 halfway, at x = -0.5; from the right eye
+    // at x = +0.5. Depth: (f + n) / (f - n) - 2 f n / ((f - n) D)
+    // = 4.5 / 3.5 - 4 / 7 = 5 / 7.
+    let behind = DVec3::new(0.0, 0.0, -2.0);
+    assert_close(ndc(left, behind).x, -0.5, tolerance, "behind, left eye");
+    assert_close(ndc(right, behind).x, 0.5, tolerance, "behind, right eye");
+    assert_close(ndc(left, behind).z, 5.0 / 7.0, tolerance, "depth at 2 m");
+    // On the axis, in front of the focal plane at depth 0.5 (the near
+    // plane): the ray from the left eye reaches z = -1 at x = -1 + 2 = +1.
+    let in_front = DVec3::new(0.0, 0.0, -0.5);
+    assert_close(ndc(left, in_front).x, 1.0, tolerance, "in front, left eye");
+    assert_close(ndc(right, in_front).x, -1.0, tolerance, "in front, right eye");
+    assert_close(ndc(left, in_front).z, -1.0, tolerance, "depth at the near plane");
+    // On the focal plane, off the axis: the same place in both views.
+    let on_plane = DVec3::new(0.25, -0.5, -1.0);
+    for view in [left, right] {
+        assert_close(ndc(view, on_plane).x, 0.25, tolerance, "focal plane x");
+        assert_close(ndc(view, on_plane).y, -0.5, tolerance, "focal plane y");
+    }
+    // Depth in [0, 1] at depth 2: f / (f - n) - f n / ((f - n) D)
+    // = 4 / 3.5 - 2 / 7 = 6 / 7; at the far plane, 1.
+    let zero_to_one = rig.views(ClipDepthRange::ZeroToOne);
+    assert_close(ndc(&zero_to_one[1], behind).z, 6.0 / 7.0, tolerance, "[0, 1] depth at 2 m");
+    assert_close(
+        ndc(&zero_to_one[0], DVec3::new(0.0, 0.0, -4.0)).z,
+        1.0,
+        tolerance,
+        "[0, 1] depth at the far plane",
+    );
+
+    // Column-major storage, written out for the right eye (s = +1, w = 1):
+    // the view matrix translates by -s along x (element 12); the projection
+    // has the shear -s / w = -1 in row 0, column 2 (element 8) and the -1 of
+    // the perspective divide in row 3, column 2 (element 11).
+    let view = right.view.to_cols_array();
+    assert_eq!(view[12], -right.offset_m);
+    assert_eq!((view[0], view[5], view[10], view[15]), (1.0, 1.0, 1.0, 1.0));
+    let projection = right.projection.to_cols_array();
+    assert_close(f64::from(projection[0]), 1.0, tolerance, "d / w");
+    assert_close(f64::from(projection[5]), 1.0, tolerance, "d / h");
+    assert_close(f64::from(projection[8]), -1.0, tolerance, "shear of the right eye");
+    assert_close(f64::from(left.projection.to_cols_array()[8]), 1.0, tolerance, "shear of the left eye");
+    assert_close(f64::from(projection[10]), -4.5 / 3.5, tolerance, "A");
+    assert_close(f64::from(projection[14]), -4.0 / 3.5, tolerance, "B");
+    assert_eq!(projection[11], -1.0);
+    assert_eq!(projection[15], 0.0);
+}
+
+#[test]
+fn a_narrow_field_of_view_stays_within_the_rounding_bound() {
+    // The eye-space rounding error is divided by the half size of the focal
+    // window, so a window much smaller than the eye offsets is the worst case
+    // for the focal plane invariant. A field of view of 1e-4 rad at 1 m gives
+    // a window 0.1 mm high, with eyes up to 0.3 m off the axis: the bound
+    // grows to several 1e-4 of the window, and the error must stay below it.
+    let params = ViewRigParams {
+        view_count: 5,
+        view_cone_rad: 0.6,
+        focal_distance_m: 1.0,
+        vertical_fov_rad: 1.0e-4,
+        aspect_ratio: 16.0 / 9.0,
+        near_m: 0.1,
+        far_m: 10.0,
+        center_pose: RigPose::IDENTITY,
+        spacing: ViewSpacing::EqualAngle,
+        placement: ViewPlacement::EdgeAligned,
+    };
+    let rig = ViewRig::new(params).expect("valid parameters");
+    let reference = Reference::from_params(&params);
+    let offsets = expected_offsets(&params);
+    let mut worst = 0.0_f64;
+    let mut largest_bound = 0.0_f64;
+    for clip_depth in CLIP_RANGES {
+        let views = rig.views(clip_depth);
+        for fx in SAMPLES {
+            for fy in SAMPLES {
+                let world =
+                    reference.rig_point(fx * reference.half_w, fy * reference.half_h, reference.d);
+                for (view, &offset) in views.iter().zip(&offsets) {
+                    let got = ndc(view, world);
+                    let bound = ndc_bound(&reference, world, offset, clip_depth);
+                    let what = format!("view {} at window ({fx}, {fy})", view.index);
+                    assert_close(got.x, fx, SAFETY * bound.x, &format!("{what}: ndc x"));
+                    assert_close(got.y, fy, SAFETY * bound.y, &format!("{what}: ndc y"));
+                    worst = worst.max((got.x - fx).abs()).max((got.y - fy).abs());
+                    largest_bound = largest_bound.max(bound.x).max(bound.y);
+                }
+            }
+        }
+    }
+    // The bound itself must stay small against the window, or the assertions
+    // above would say nothing: 1e-2 is one hundredth of the half window.
+    assert!(largest_bound < 1.0e-2, "first-order bound {largest_bound:e}");
+    println!(
+        "narrow field of view (1e-4 rad, cone 0.6 rad, 5 views): largest focal-plane error \
+         {worst:.3e} of the half window; largest first-order bound {largest_bound:.3e}"
+    );
 }

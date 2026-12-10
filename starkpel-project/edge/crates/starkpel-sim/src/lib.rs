@@ -42,10 +42,11 @@ mod xpbd;
 
 pub use config::{Material, Quality, SimConfig};
 pub use error::{MeshError, SimError};
+pub use geom::{pack_bits, unpack_bits};
 pub use mesh::{TetMesh, MIN_TET_QUALITY, NO_TET};
 pub use model::{
-    state_hash_of, total_thickness, GrabId, NearestNode, RayInterval, RemovalReport, Snapshot,
-    StepStats, SurfaceProximity, TissueModel,
+    state_hash_of, total_thickness, GrabId, GrabNode, GrabState, NearestNode, RayInterval,
+    RemovalReport, Snapshot, StepStats, SurfaceProximity, TissueModel,
 };
 pub use region::{BladeSweep, Region};
 pub use xpbd::XpbdTissue;

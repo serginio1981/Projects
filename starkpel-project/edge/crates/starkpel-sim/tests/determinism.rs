@@ -1,7 +1,8 @@
 //! Determinism, state hashing and snapshots.
 //!
 //! Required tests covered here: (4) two runs with the same inputs give the same state hash at
-//! every step, (5) snapshot / restore are bit-exact.
+//! every step, in the same process and in separate processes, (5) snapshot / restore are
+//! bit-exact.
 
 mod common;
 
@@ -476,4 +477,159 @@ fn snapshot_survives_serialisation_and_rejects_foreign_data() {
         hash,
         "rejected snapshots must not modify the model"
     );
+}
+
+/// Equal node and tetrahedron counts do not make two meshes the same: a 4x3x4 block and a
+/// 3x4x4 block both have 100 nodes and 288 tetrahedra. Restoring the state of one on the
+/// other would put every node at a position that has nothing to do with its rest lengths, so
+/// the snapshot carries the fingerprint of its mesh and `restore` refuses a foreign one.
+#[test]
+fn restore_rejects_a_snapshot_of_another_mesh_with_the_same_counts() {
+    let mesh_a = TetMesh::block([4, 3, 4], Vec3::new(0.04, 0.03, 0.04), Vec3::ZERO).unwrap();
+    let mesh_b = TetMesh::block([3, 4, 4], Vec3::new(0.03, 0.04, 0.04), Vec3::ZERO).unwrap();
+    assert_eq!(mesh_a.nodes().len(), mesh_b.nodes().len());
+    assert_eq!(mesh_a.tets().len(), mesh_b.tets().len());
+    assert_ne!(mesh_a.fingerprint(), mesh_b.fingerprint());
+
+    let mut a = XpbdTissue::new(&mesh_a, Material::default(), SimConfig::default()).unwrap();
+    let mut b = XpbdTissue::new(&mesh_b, Material::default(), SimConfig::default()).unwrap();
+    assert_eq!(a.mesh_fingerprint(), mesh_a.fingerprint());
+    a.grab_begin(Vec3::new(0.02, 0.03, 0.02), 0.012).unwrap();
+    for _ in 0..5 {
+        a.step().unwrap();
+    }
+    let foreign = a.snapshot();
+    assert_eq!(foreign.mesh_fingerprint, mesh_a.fingerprint());
+
+    let before = (b.state_hash(), b.step_index(), b.grab_count());
+    assert_eq!(
+        b.restore(&foreign),
+        Err(SimError::SnapshotMismatch("mesh fingerprint differs"))
+    );
+    assert_eq!((b.state_hash(), b.step_index(), b.grab_count()), before);
+    let stats = b.step().unwrap();
+    assert_eq!(
+        (stats.max_stretch, stats.kinetic_energy),
+        (1.0, 0.0),
+        "the rejected snapshot must not have deformed the block"
+    );
+
+    // The same data with one bit of the fingerprint changed is rejected by its own mesh, and
+    // accepted again once the fingerprint is put back.
+    let mut tampered = foreign.clone();
+    tampered.mesh_fingerprint[7] ^= 0x10;
+    let hash = a.state_hash();
+    assert!(matches!(
+        a.restore(&tampered),
+        Err(SimError::SnapshotMismatch(_))
+    ));
+    assert_eq!(a.state_hash(), hash);
+    tampered.mesh_fingerprint[7] ^= 0x10;
+    a.restore(&tampered).unwrap();
+    assert_eq!(a.state_hash(), hash);
+
+    // A model built from an equal mesh accepts it.
+    let twin_mesh = TetMesh::block([4, 3, 4], Vec3::new(0.04, 0.03, 0.04), Vec3::ZERO).unwrap();
+    let mut twin = XpbdTissue::new(&twin_mesh, Material::default(), SimConfig::default()).unwrap();
+    twin.restore(&foreign).unwrap();
+    assert_eq!(twin.state_hash(), hash);
+}
+
+/// Grab handles in a snapshot must be unique, in creation order and below the id counter;
+/// otherwise two grabs could answer to the same handle after a restore.
+#[test]
+fn restore_rejects_inconsistent_grab_handles() {
+    let (_, mut tissue) = new_tissue();
+    let first = tissue
+        .grab_begin(Vec3::new(0.05, 0.04, 0.02), 0.012)
+        .unwrap();
+    let second = tissue
+        .grab_begin(Vec3::new(0.03, 0.0, 0.02), 0.011)
+        .unwrap();
+    assert!(first.0 < second.0);
+    tissue.step().unwrap();
+    let good = tissue.snapshot();
+    assert_eq!(good.grabs.len(), 2);
+    let hash = tissue.state_hash();
+
+    let mut duplicate = good.clone();
+    duplicate.grabs[1].id = duplicate.grabs[0].id;
+    let mut reordered = good.clone();
+    reordered.grabs.swap(0, 1);
+    let mut beyond_counter = good.clone();
+    beyond_counter.next_grab_id = second.0;
+    let mut zero_weight = good.clone();
+    zero_weight.grabs[0].nodes[0].weight = 0.0;
+    let mut bad_target = good.clone();
+    bad_target.grabs[1].target.y = f32::NAN;
+    for (label, snapshot) in [
+        ("duplicate id", &duplicate),
+        ("ids out of order", &reordered),
+        ("id not below the counter", &beyond_counter),
+        ("zero weight", &zero_weight),
+        ("non-finite target", &bad_target),
+    ] {
+        assert_eq!(
+            tissue.restore(snapshot),
+            Err(SimError::SnapshotMismatch("grab data is malformed")),
+            "{label}"
+        );
+        assert_eq!(tissue.state_hash(), hash, "{label}");
+        assert_eq!(tissue.grab_ids(), vec![first, second], "{label}");
+    }
+    tissue.restore(&good).unwrap();
+    assert_eq!(tissue.grab_ids(), vec![first, second]);
+}
+
+/// SHA-256 over the state hashes of a full scripted session.
+fn session_digest() -> String {
+    let (_, mut tissue) = new_tissue();
+    let mut chain = Sha256::new();
+    for hash in scripted_session(&mut tissue, 0, 90, false) {
+        chain.update(hash);
+    }
+    hex(&chain.finalize())
+}
+
+const CHILD_MARKER: &str = "STARKPEL_SIM_SESSION_DIGEST_CHILD";
+
+/// Required test 4, across processes: the same session run in two fresh processes of this
+/// test binary gives the same hashes as in this process. This is what catches an order that
+/// depends on addresses, on per-process hash seeds or on anything else that two runs inside
+/// one process would share.
+///
+/// The child is this same test, started with an environment variable that makes it print the
+/// digest instead of spawning again.
+#[test]
+fn hashes_are_identical_across_processes() {
+    let digest = session_digest();
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        println!("session-digest={digest}");
+        return;
+    }
+    let exe = std::env::current_exe().expect("path of the test binary");
+    for run in 0..2 {
+        let output = std::process::Command::new(&exe)
+            .args([
+                "hashes_are_identical_across_processes",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD_MARKER, "1")
+            .output()
+            .expect("the test binary can be started again");
+        assert!(
+            output.status.success(),
+            "child run {run} failed: {output:?}"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        // The harness prints its own "test ... " prefix on the same line.
+        let child: String = stdout
+            .split_once("session-digest=")
+            .map(|(_, rest)| rest.chars().take_while(char::is_ascii_hexdigit).collect())
+            .unwrap_or_else(|| panic!("child run {run} printed no digest: {stdout}"));
+        assert_eq!(child.len(), 64, "child run {run}: {stdout}");
+        assert_eq!(child, digest, "child run {run} diverged from this process");
+    }
 }

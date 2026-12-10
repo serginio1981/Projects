@@ -156,7 +156,10 @@ pub(crate) fn ray_tet_interval(o: DVec3, d: DVec3, p: [DVec3; 4]) -> Option<(f64
 
 /// Packs boolean flags into a bitmap: flag `i` goes to bit `i % 8` (least significant bit
 /// first) of byte `i / 8`. Unused bits of the last byte are zero.
-pub(crate) fn pack_bits(flags: &[bool]) -> Vec<u8> {
+///
+/// This is the packing of the removed-tetrahedron bitmap of the state hash
+/// ([`crate::state_hash_of`]) and of the bitmaps of a [`crate::Snapshot`].
+pub fn pack_bits(flags: &[bool]) -> Vec<u8> {
     let mut out = vec![0u8; flags.len().div_ceil(8)];
     for (i, &flag) in flags.iter().enumerate() {
         if flag {
@@ -168,7 +171,7 @@ pub(crate) fn pack_bits(flags: &[bool]) -> Vec<u8> {
 
 /// Inverse of [`pack_bits`]. Returns `None` when the byte length does not match `count` or a
 /// padding bit is set.
-pub(crate) fn unpack_bits(bytes: &[u8], count: usize) -> Option<Vec<bool>> {
+pub fn unpack_bits(bytes: &[u8], count: usize) -> Option<Vec<bool>> {
     if bytes.len() != count.div_ceil(8) {
         return None;
     }

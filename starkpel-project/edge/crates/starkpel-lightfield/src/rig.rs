@@ -16,7 +16,7 @@ use glam::{DMat3, DMat4, DQuat, DVec3, DVec4, Mat4, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::error::RigError;
-use crate::MAX_VIEW_COUNT;
+use crate::{MAX_COORDINATE_M, MAX_VIEW_COUNT};
 
 /// Smallest accepted sine of the angle between the viewing direction and the
 /// up hint in [`RigPose::look_at`]. Implementation guard against an
@@ -161,12 +161,15 @@ pub struct ViewRigParams {
     /// Distance to the far clipping plane. Must be greater than `near_m`.
     pub far_m: f32,
     /// Pose of the rig centre; it looks at the centre of the focal plane.
+    /// Every component of the position, and of the resulting focal plane
+    /// centre, must be within `±MAX_COORDINATE_M`.
     pub center_pose: RigPose,
-    /// Spacing of the views inside the cone.
-    #[serde(default)]
+    /// Spacing of the views inside the cone. Required when deserialising, as
+    /// in the `view-set-description` contract; [`ViewSpacing::default`] is
+    /// only a convenience for code that builds parameters.
     pub spacing: ViewSpacing,
-    /// Placement of the views relative to the cone edges.
-    #[serde(default)]
+    /// Placement of the views relative to the cone edges. Required when
+    /// deserialising, like `spacing`.
     pub placement: ViewPlacement,
 }
 
@@ -175,6 +178,7 @@ pub struct ViewRigParams {
 /// A world-space point `p` maps to clip space as
 /// `projection * view * p.extend(1.0)` (column vectors, column-major storage).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ViewCamera {
     /// Index of the view, `0..view_count`. Index 0 is the view with the most
     /// negative offset (leftmost eye when facing the focal plane).
@@ -223,9 +227,12 @@ impl ViewRig {
     /// # Errors
     ///
     /// Returns the first violated constraint: view count out of range,
-    /// non-finite input, angle out of range, non-positive length or ratio,
-    /// `near_m >= far_m`, focal plane outside `[near_m, far_m]`, zero
-    /// quaternion, or a derived matrix entry that cannot be stored as `f32`.
+    /// non-finite input, rig position outside `±MAX_COORDINATE_M`, angle out
+    /// of range, non-positive length or ratio, `near_m >= far_m`, focal plane
+    /// outside `[near_m, far_m]`, zero quaternion, a derived value that
+    /// cannot be stored as `f32` (overflow, collapse to zero, or neighbouring
+    /// views that become indistinguishable), or a focal plane centre outside
+    /// `±MAX_COORDINATE_M`.
     pub fn new(params: ViewRigParams) -> Result<Self, RigError> {
         if params.view_count == 0 || params.view_count > MAX_VIEW_COUNT {
             return Err(RigError::ViewCountOutOfRange {
@@ -253,6 +260,12 @@ impl ViewRig {
         if !params.center_pose.orientation.is_finite() {
             return Err(RigError::NonFinite {
                 name: "center_pose.orientation",
+            });
+        }
+        // Bound of the contract's `vec3`; see `MAX_COORDINATE_M`.
+        if params.center_pose.position.abs().max_element() > MAX_COORDINATE_M {
+            return Err(RigError::PositionOutOfRange {
+                limit_m: MAX_COORDINATE_M,
             });
         }
 
@@ -344,6 +357,12 @@ impl ViewRig {
         };
         let rig = Self { params, geometry };
         rig.check_representable()?;
+        // Checked on the value that is reported and serialised (f32).
+        if rig.focal_plane_center().abs().max_element() > MAX_COORDINATE_M {
+            return Err(RigError::FocalPlaneCenterOutOfRange {
+                limit_m: MAX_COORDINATE_M,
+            });
+        }
         Ok(rig)
     }
 
@@ -417,12 +436,30 @@ impl ViewRig {
             ViewSpacing::EqualAngle => angle / g.half_cone,
             ViewSpacing::EqualOffset => angle.tan() / g.tan_half_cone,
         };
-        // Eyes sit at fraction_i = (2 i - (n - 1)) / denominator; invert and
-        // round to the nearest index.
-        let count = f64::from(self.params.view_count);
-        let nearest = ((fraction * self.fraction_denominator() + (count - 1.0)) / 2.0 + 0.5).floor();
-        // The clamp keeps the result in 0..view_count, so the cast is exact.
-        Some(nearest.clamp(0.0, count - 1.0) as u32)
+        // In the coordinate `u = fraction * denominator` the eyes sit at the
+        // integers `2 i - (n - 1)` and the boundary between views `i - 1` and
+        // `i` at the integer `2 i - n`.
+        let u = fraction * self.fraction_denominator();
+        let count = i64::from(self.params.view_count);
+        // First guess: round to the nearest eye. The sum can absorb a tiny
+        // `u` (an angle of -1e-30 rad would land on the boundary itself), so
+        // the guess may be one view off.
+        let guess = ((u + (count - 1) as f64) / 2.0 + 0.5).floor();
+        // The clamp keeps the value in 0..view_count, so the cast is exact.
+        let mut nearest = guess.clamp(0.0, (count - 1) as f64) as i64;
+        // Settle it against the boundaries of the guessed zone. These
+        // comparisons are exact: `u` is compared with small integers. A value
+        // on a boundary belongs to the higher view (ties resolve upwards).
+        // The guess already rounds a boundary upwards and `>=` below would do
+        // it again, so either one alone keeps the rule; the tie test fails
+        // only if both are changed.
+        if nearest > 0 && u < (2 * nearest - count) as f64 {
+            nearest -= 1;
+        } else if nearest < count - 1 && u >= (2 * (nearest + 1) - count) as f64 {
+            nearest += 1;
+        }
+        // `nearest` is in 0..view_count, which fits in u32.
+        Some(nearest as u32)
     }
 
     /// Boundaries of the observer zones, in radians: `view_count + 1`
@@ -546,9 +583,27 @@ impl ViewRig {
     ///
     /// Offsets grow monotonically with the index and every matrix entry is an
     /// affine function of the offset, so checking the two outermost views
-    /// covers all of them.
+    /// covers the matrices of all of them. The scalar outputs of every view
+    /// are checked one by one.
     fn check_representable(&self) -> Result<(), RigError> {
         let not_representable = |quantity| Err(RigError::NotRepresentable { quantity });
+        // The outer observer zone edges are `±view_cone_rad / 2` in f32.
+        // Halving is exact except for an odd subnormal, which would make the
+        // edges disagree with the cone (and round the smallest one to zero).
+        if f64::from(self.params.view_cone_rad / 2.0) != self.geometry.half_cone {
+            return not_representable("view cone half angle");
+        }
+        // Neighbouring eyes must stay distinct after rounding, so that the
+        // index grows strictly with the offset. This only fails when the
+        // offsets fall in the subnormal range of f32.
+        let mut previous: Option<f32> = None;
+        for index in 0..self.params.view_count {
+            let offset = to_f32(self.offset(index));
+            if previous.is_some_and(|previous| offset <= previous) {
+                return not_representable("view offset");
+            }
+            previous = Some(offset);
+        }
         let last = self.params.view_count - 1;
         for clip_depth in [ClipDepthRange::NegativeOneToOne, ClipDepthRange::ZeroToOne] {
             for index in [0, last] {
@@ -556,6 +611,8 @@ impl ViewRig {
                 if !camera.offset_m.is_finite() {
                     return not_representable("view offset");
                 }
+                // Guard only: with the position bounded by MAX_COORDINATE_M
+                // the translation overflows only if the offset already did.
                 if !camera.view.is_finite() {
                     return not_representable("view matrix");
                 }
@@ -566,6 +623,9 @@ impl ViewRig {
                 if projection.x_axis.x == 0.0 || projection.y_axis.y == 0.0 {
                     return not_representable("projection scale");
                 }
+                // Guard only: |B| = far * near / (far - near) (or twice that)
+                // exceeds `near`, which is a positive f32, so it cannot
+                // round to zero.
                 if projection.w_axis.z == 0.0 {
                     return not_representable("projection depth offset");
                 }
