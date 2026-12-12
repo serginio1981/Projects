@@ -978,6 +978,49 @@ fn ota_manifest_signature_usage_and_context_checks() {
         repeated.check_applicable(&context),
         Err(OtaRejection::PayloadInvalid)
     );
+    // The name alone must be unique: two different files under one name, wherever the
+    // repetition is in the list, and with a third artifact between them.
+    for (first, second) in [(0usize, 1usize), (0, 2), (1, 2)] {
+        let same_name = open(&|m| {
+            let artifacts = m["artifacts"].as_array_mut().expect("array");
+            let base = artifacts[0].clone();
+            artifacts.clear();
+            for (index, file) in ["a.bin", "b.bin", "c.bin"].into_iter().enumerate() {
+                let mut artifact = base.clone();
+                artifact["name"] = json!(file);
+                artifact["url"] = json!(format!("https://updates.example.invalid/{index}/{file}"));
+                artifact["size_bytes"] = json!(1000 + index);
+                artifact["sha256"] = json!(format!("{index}").repeat(64));
+                artifacts.push(artifact);
+            }
+            let name = artifacts[first]["name"].clone();
+            artifacts[second]["name"] = name;
+        })
+        .expect("verifies: the schema does not express the uniqueness of names")
+        .document;
+        assert_eq!(same_name.artifacts.len(), 3);
+        assert_ne!(
+            same_name.artifacts[first].url,
+            same_name.artifacts[second].url
+        );
+        assert_eq!(
+            same_name.check_applicable(&context),
+            Err(OtaRejection::PayloadInvalid),
+            "artifacts {first} and {second} share a name"
+        );
+    }
+    // Three different names are fine.
+    let distinct = open(&|m| {
+        let artifacts = m["artifacts"].as_array_mut().expect("array");
+        for file in ["b.bin", "c.bin"] {
+            let mut artifact = artifacts[0].clone();
+            artifact["name"] = json!(file);
+            artifacts.push(artifact);
+        }
+    })
+    .expect("verifies")
+    .document;
+    assert_eq!(distinct.check_applicable(&context), Ok(()));
     // The first failing check gives the code: a plain-http manifest for another target.
     assert_eq!(
         plain.check_applicable(&OtaContext {

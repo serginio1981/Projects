@@ -2366,24 +2366,38 @@ pub fn receive(topic: &str, payload: &[u8]) -> Result<Received, Rejection> {
         }
     }
 
-    // Typed decoding of the parsed document (numbers by value, as the schema reads them).
-    let raw: RawEnvelope = strict_json::deserialize_value(&document)
-        .map_err(|e| invalid(R::InvalidEnvelope, version, e.to_string()))?;
-    check::u53("seq", raw.seq).map_err(|e| invalid(R::InvalidEnvelope, version, e.to_string()))?;
+    // Typed decoding of the parsed document (numbers by value, as the schema reads them): the
+    // envelope first, then `data` with the type its schema names. Both steps use the same
+    // reading of the numbers, hence the closure.
+    enum Failed {
+        Envelope(String),
+        Data(String),
+    }
+    let typed = strict_json::deserialize_value_with(&document, |reading| {
+        let raw: RawEnvelope =
+            serde_json::from_value(reading).map_err(|e| Failed::Envelope(e.to_string()))?;
+        check::u53("seq", raw.seq).map_err(|e| Failed::Envelope(e.to_string()))?;
+        raw.into_message().map_err(|e| Failed::Data(e.to_string()))
+    })
+    .map_err(|e| invalid(R::InvalidEnvelope, version, e.to_string()))?;
+    let typed = match typed {
+        Err(Failed::Envelope(message)) => {
+            return Err(invalid(R::InvalidEnvelope, version, message));
+        }
+        Err(Failed::Data(message)) => Err(message),
+        Ok(message) => Ok(message),
+    };
 
-    let message = match raw
-        .into_message()
-        .map_err(|e| e.to_string())
-        .and_then(|message| {
-            // The envelope members were read from the text itself; what serde may have read
-            // from another JSON type is inside `data`.
-            strict_json::check_types(&document, &message).map_err(|e| e.to_string())?;
-            message
-                .body
-                .validate()
-                .map_err(|e| e.at("data").to_string())?;
-            Ok(message)
-        }) {
+    let message = match typed.and_then(|message| {
+        // The JSON types of the whole document, envelope and `data`, against what the
+        // typed message writes (see `strict_json::check_types`).
+        strict_json::check_types(&document, &message).map_err(|e| e.to_string())?;
+        message
+            .body
+            .validate()
+            .map_err(|e| e.at("data").to_string())?;
+        Ok(message)
+    }) {
         Ok(message) => message,
         Err(message) => {
             return Err(match kind {

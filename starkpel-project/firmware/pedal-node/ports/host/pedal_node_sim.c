@@ -118,16 +118,17 @@ size_t pn_hal_serial_write(const uint8_t *data, size_t len)
 {
     ssize_t n;
 
+    /* A port never accepts bytes that it is going to throw away (pn_hal.h):
+     * "accepted" is what the node takes as delivered. */
     if ((g_sim.client_fd < 0) || g_sim.client_lost) {
-        return len; /* nobody on the line: the bytes are lost */
+        return 0u; /* nobody on the line */
     }
     n = send(g_sim.client_fd, data, len, MSG_NOSIGNAL);
     if (n < 0) {
-        if ((errno == EAGAIN) || (errno == EWOULDBLOCK) || (errno == EINTR)) {
-            return 0u; /* the client is not reading: retry on a later tick */
+        if ((errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR)) {
+            g_sim.client_lost = true; /* the node is powered off after this tick */
         }
-        g_sim.client_lost = true;
-        return len;
+        return 0u; /* the client is not reading, or is gone: nothing was taken */
     }
     return (size_t)n;
 }

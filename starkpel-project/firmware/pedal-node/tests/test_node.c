@@ -2509,6 +2509,241 @@ static void test_status_schedule_recovers_from_a_bad_deadline(void)
     }
 }
 
+/* The answer to HELLO_REQ leaves after the STATUS of its tick, never before
+ * it: identity does not delay state. */
+static void test_hello_follows_the_status_of_its_tick(void)
+{
+    power_on_and_settle(); /* t = 100 */
+    run_silent(19u);       /* t = 119 */
+    PN_CHECK_EQ(g_link.log_count, 0u);
+    ts_host_hello_req(7u);
+    run_silent(1u); /* t = 120: a STATUS is due and a HELLO is owed */
+    PN_CHECK_EQ(g_link.log_count, 2u);
+    if (g_link.log_count == 2u) {
+        PN_CHECK_EQ(g_link.log[0].type, PN_FRAME_STATUS);
+        PN_CHECK_EQ(g_link.log[0].payload.status.uptime_ms, 120u);
+        PN_CHECK_EQ(g_link.log[1].type, PN_FRAME_HELLO);
+        PN_CHECK_EQ((uint16_t)(g_link.log[1].seq - g_link.log[0].seq), 1u);
+    }
+    PN_CHECK_EQ(g_link.errors, 0u);
+}
+
+/*
+ * A stop that is pressed while the queue is full: its EVENT and the STATUS
+ * of that moment are dropped, and the frames that are queued (none of them
+ * carries the stop bit) must not count as its report when the port takes
+ * them. The stop stays asserted until a later frame that carries it leaves.
+ */
+static void test_stop_pressed_with_a_full_queue_is_not_reported_by_older_frames(void)
+{
+    const pn_node_stats_t *st = pn_node_stats(&g_node);
+    const pn_frame_t *f;
+    size_t i;
+    unsigned k;
+
+    power_on_and_settle(); /* t = 100, stop released */
+    pn_hal_sim_set_tx_limit(0u);
+    /* Eight EVENT frames fill the queue to its last byte by t = 120. */
+    for (k = 0u; k < 4u; k++) {
+        pn_hal_sim_set_clutch((k % 2u) == 0u);
+        pn_hal_sim_set_aux((k % 2u) == 0u);
+        run_silent(5u); /* t = 105, 110, 115, 120 */
+    }
+    PN_CHECK_EQ(g_node.tx_count, PN_TX_QUEUE_SIZE);
+    PN_CHECK_EQ(st->tx_frames_dropped, 1u); /* the STATUS of t = 120 */
+    PN_CHECK_EQ(pn_node_inputs(&g_node), 0u);
+
+    pn_hal_sim_set_stop_loop_closed(false);
+    run_silent(1u); /* t = 121: stop asserted; its EVENT does not fit */
+    pn_hal_sim_set_stop_loop_closed(true);
+    PN_CHECK_EQ(pn_node_inputs(&g_node), PN_INPUT_STOP_ASSERTED);
+    PN_CHECK_EQ(st->tx_frames_dropped, 2u);
+    PN_CHECK(g_node.stop_unreported);
+    PN_CHECK_EQ(g_node.stop_report_left, 0u);
+
+    /* The port takes the eight queued frames in one tick and stalls again. */
+    pn_hal_sim_set_tx_limit(PN_HAL_SIM_NO_LIMIT);
+    run_silent(1u); /* t = 122 */
+    pn_hal_sim_set_tx_limit(0u);
+    PN_CHECK_EQ(g_node.tx_count, 0u);
+    PN_CHECK_EQ(g_link.log_count, 8u);
+    for (i = 0u; i < g_link.log_count; i++) {
+        PN_CHECK_EQ(g_link.log[i].type, PN_FRAME_EVENT);
+        PN_CHECK_EQ(g_link.log[i].payload.event.inputs & PN_INPUT_STOP_ASSERTED, 0u);
+    }
+    PN_CHECK(g_node.stop_unreported);
+
+    /* 77 closed samples later nothing that carries the stop has left (the
+     * STATUS of t = 140, 160 and 180 wait in the queue): still asserted. */
+    run_silent(77u); /* t = 199 */
+    PN_CHECK_EQ(pn_node_inputs(&g_node), PN_INPUT_STOP_ASSERTED);
+    PN_CHECK(g_node.stop_unreported);
+    PN_CHECK_EQ(g_link.log_count, 8u);
+    run_silent(1u); /* t = 200: those three are stale; the STATUS of t = 200 waits */
+    PN_CHECK_EQ(st->tx_frames_stale, 3u);
+
+    pn_hal_sim_set_tx_limit(PN_HAL_SIM_NO_LIMIT);
+    ts_link_clear(&g_link);
+    run_silent(1u); /* t = 201: the STATUS of t = 200 leaves, with the stop bit */
+    PN_CHECK(!g_node.stop_unreported);
+    PN_CHECK_EQ(g_link.log_count, 1u);
+    if (g_link.log_count == 1u) {
+        PN_CHECK_EQ(g_link.log[0].type, PN_FRAME_STATUS);
+        PN_CHECK_EQ(g_link.log[0].payload.status.uptime_ms, 200u);
+        PN_CHECK_EQ(g_link.log[0].payload.status.inputs, PN_INPUT_STOP_ASSERTED);
+    }
+    run_silent(49u); /* t = 250 */
+    PN_CHECK_EQ(pn_node_inputs(&g_node), PN_INPUT_STOP_ASSERTED);
+    run_silent(1u); /* t = 251: 50th closed sample after the report */
+    f = ts_find_event(&g_link, (uint8_t)PN_EVENT_STOP_RELEASED);
+    PN_CHECK(f != NULL);
+    if (f != NULL) {
+        PN_CHECK_EQ(f->payload.event.uptime_ms, 251u);
+    }
+    PN_CHECK_EQ(g_link.errors, 0u);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Ports that misbehave                                                      */
+/* ------------------------------------------------------------------------ */
+
+/*
+ * A port that reports more bytes than it was offered (write) or than it was
+ * asked for (read) has a bug. The node must not turn it into bytes that were
+ * never queued, into an index outside its buffers or into unbounded work.
+ */
+static void test_port_that_over_reports_is_not_trusted(void)
+{
+    const pn_node_stats_t *st = pn_node_stats(&g_node);
+    uint8_t tx[64];
+    uint32_t before;
+    size_t n;
+    unsigned i;
+
+    /* Transmitter at start-up: the delimiter (1 byte offered) and the two
+     * frames (32 offered) are each reported as taken plus 3. Exactly the 33
+     * start-up bytes leave and nothing stays pending. */
+    pn_hal_sim_reset();
+    pn_hal_sim_set_identity(2u, 0x89ABCDEFu);
+    pn_hal_sim_set_over_report(3u, 0u);
+    pn_node_init(&g_node);
+    n = pn_hal_sim_tx_take(tx, sizeof tx);
+    PN_CHECK_EQ(n, 33u);
+    if (n == 33u) {
+        PN_CHECK_EQ(tx[0], PN_FRAME_DELIMITER);
+        PN_CHECK_MEM_EQ(&tx[1], ref_boot_hello_wire, sizeof ref_boot_hello_wire);
+        PN_CHECK_MEM_EQ(&tx[17], ref_boot_event_wire, sizeof ref_boot_event_wire);
+    }
+    PN_CHECK_EQ(g_node.tx_abort_left, 0u);
+    PN_CHECK_EQ(g_node.tx_count, 0u);
+    PN_CHECK_EQ(g_node.tx_head, 32u);
+    PN_CHECK(!g_node.stop_unreported);
+
+    /* Transmitter in normal running, across the end of the queue buffer
+     * (it wraps after 8 frames): every frame arrives whole, in order. */
+    ts_link_init(&g_link, NULL, NULL);
+    run_silent(400u); /* t = 400: stop_released at 50, 20 STATUS */
+    PN_CHECK_EQ(g_link.errors, 0u);
+    PN_CHECK_EQ(ts_count(&g_link, (uint8_t)PN_FRAME_STATUS), 20u);
+    PN_CHECK_EQ(ts_count_events(&g_link, (uint8_t)PN_EVENT_STOP_RELEASED), 1u);
+    PN_CHECK_EQ(g_link.log_count, 21u);
+    for (i = 0u; i < 21u; i++) {
+        PN_CHECK_EQ(g_link.log[i].seq, 2u + i);
+    }
+    PN_CHECK_EQ(g_node.tx_count, 0u);
+    PN_CHECK(g_node.tx_head < PN_TX_QUEUE_SIZE);
+    PN_CHECK_EQ(st->tx_frames, 23u);
+    PN_CHECK_EQ(st->tx_frames_dropped, 0u);
+    PN_CHECK_EQ(st->tx_frames_stale, 0u);
+
+    /* Receiver: 20 heartbeats pending; each read of 16 bytes is reported as
+     * 19. One tick still takes exactly its 64 bytes (6 whole frames). */
+    pn_hal_sim_set_over_report(0u, 3u);
+    before = st->rx_frames;
+    for (i = 0u; i < 20u; i++) {
+        ts_host_heartbeat((uint16_t)i, (uint8_t)PN_HOST_IDLE);
+    }
+    PN_CHECK_EQ(pn_hal_sim_rx_pending(), 200u);
+    run_silent(1u);
+    PN_CHECK_EQ(pn_hal_sim_rx_pending(), 136u);
+    PN_CHECK_EQ(st->rx_frames - before, 6u);
+    run_silent(2u);
+    PN_CHECK_EQ(pn_hal_sim_rx_pending(), 8u);
+    PN_CHECK_EQ(st->rx_frames - before, 19u);
+    PN_CHECK_EQ(total_rejects(st), 0u);
+
+    /* Nothing pending but the port keeps saying that it copied bytes: the
+     * tick ends after its 64 bytes (here: the 8 real ones, which complete
+     * the last heartbeat, and filler), and the node goes on working. */
+    run_silent(1u);
+    PN_CHECK_EQ(pn_hal_sim_rx_pending(), 0u);
+    PN_CHECK_EQ(st->rx_frames - before, 20u);
+    PN_CHECK_EQ(total_rejects(st), 0u); /* the filler has no delimiter yet */
+    pn_hal_sim_set_over_report(0u, 0u);
+    /* The first delimiter closes the filler (one overflow reject); the
+     * second heartbeat is accepted. */
+    ts_host_heartbeat(100u, (uint8_t)PN_HOST_IDLE);
+    ts_host_heartbeat(101u, (uint8_t)PN_HOST_IDLE);
+    run_silent(1u);
+    PN_CHECK_EQ(st->rx_rejects.length_errors, 1u);
+    PN_CHECK_EQ(total_rejects(st), 1u);
+    PN_CHECK_EQ(st->rx_frames - before, 21u);
+    PN_CHECK_EQ(pn_node_flags(&g_node), 0u);
+    PN_CHECK_EQ(g_link.errors, 0u);
+}
+
+/*
+ * Contract 8.2 puts stop_released 50 ms after start-up. The node holds the
+ * stop until the boot EVENT (or a STATUS) is with the port, so a port that
+ * takes the 33 start-up bytes over several ticks delays the release by those
+ * ticks, and never the other way round.
+ */
+static void test_boot_stop_release_follows_the_start_up_frames(void)
+{
+    static const struct {
+        size_t bytes_per_write;
+        uint32_t released_at_ms;
+    } cases[] = {{PN_HAL_SIM_NO_LIMIT, 50u}, {33u, 50u}, {32u, 50u}, {16u, 51u},
+                 {8u, 53u},                  {4u, 57u}};
+    size_t c;
+
+    for (c = 0u; c < (sizeof cases / sizeof cases[0]); c++) {
+        const pn_frame_t *f;
+        size_t i;
+        bool stop_seen = false;
+
+        pn_hal_sim_reset();
+        pn_hal_sim_set_tx_limit(cases[c].bytes_per_write);
+        ts_link_init(&g_link, NULL, NULL);
+        ts_boot(&g_node, &g_link);
+        run_silent(120u);
+        f = ts_find_event(&g_link, (uint8_t)PN_EVENT_STOP_RELEASED);
+        PN_CHECK(f != NULL);
+        if (f != NULL) {
+            PN_CHECK_EQ(f->payload.event.uptime_ms, cases[c].released_at_ms);
+        }
+        PN_CHECK_EQ(ts_count_events(&g_link, (uint8_t)PN_EVENT_STOP_RELEASED), 1u);
+        /* The host had the stop bit before it was told of the release. */
+        for (i = 0u; i < g_link.log_count; i++) {
+            const pn_frame_t *g = &g_link.log[i];
+
+            if ((g->type == PN_FRAME_EVENT) &&
+                (g->payload.event.event_code == PN_EVENT_STOP_RELEASED)) {
+                break;
+            }
+            if (((g->type == PN_FRAME_EVENT) &&
+                 ((g->payload.event.inputs & PN_INPUT_STOP_ASSERTED) != 0u)) ||
+                ((g->type == PN_FRAME_STATUS) &&
+                 ((g->payload.status.inputs & PN_INPUT_STOP_ASSERTED) != 0u))) {
+                stop_seen = true;
+            }
+        }
+        PN_CHECK(stop_seen);
+        PN_CHECK_EQ(g_link.errors, 0u);
+        PN_CHECK_EQ(pn_node_stats(&g_node)->tx_frames_stale, 0u);
+    }
+}
+
 int main(void)
 {
     PN_RUN(test_boot_sequence_without_host);
@@ -2559,5 +2794,9 @@ int main(void)
     PN_RUN(test_watchdog_expires_when_the_loop_stops);
     PN_RUN(test_watchdog_not_fed_when_status_is_old);
     PN_RUN(test_status_schedule_recovers_from_a_bad_deadline);
+    PN_RUN(test_hello_follows_the_status_of_its_tick);
+    PN_RUN(test_stop_pressed_with_a_full_queue_is_not_reported_by_older_frames);
+    PN_RUN(test_port_that_over_reports_is_not_trusted);
+    PN_RUN(test_boot_stop_release_follows_the_start_up_frames);
     return pn_test_finish();
 }

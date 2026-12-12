@@ -28,6 +28,8 @@ typedef struct {
 
     sim_fifo_t tx;
     size_t tx_limit;
+    size_t tx_over_report;
+    size_t rx_over_report;
     uint32_t tx_writes;
     sim_fifo_t rx;
 
@@ -172,6 +174,12 @@ void pn_hal_sim_set_tx_limit(size_t max_bytes_per_write)
     g_sim.tx_limit = max_bytes_per_write;
 }
 
+void pn_hal_sim_set_over_report(size_t tx_extra, size_t rx_extra)
+{
+    g_sim.tx_over_report = tx_extra;
+    g_sim.rx_over_report = rx_extra;
+}
+
 uint32_t pn_hal_sim_tx_write_count(void)
 {
     return g_sim.tx_writes;
@@ -245,12 +253,20 @@ size_t pn_hal_serial_write(const uint8_t *data, size_t len)
     if (len > g_sim.tx_limit) {
         len = g_sim.tx_limit;
     }
-    return fifo_put(&g_sim.tx, data, len);
+    return fifo_put(&g_sim.tx, data, len) + g_sim.tx_over_report;
 }
 
 size_t pn_hal_serial_read(uint8_t *buf, size_t cap)
 {
-    return fifo_take(&g_sim.rx, buf, cap);
+    const size_t n = fifo_take(&g_sim.rx, buf, cap);
+
+    if (g_sim.rx_over_report == 0u) {
+        return n;
+    }
+    if (n < cap) {
+        memset(&buf[n], 0xEE, cap - n);
+    }
+    return cap + g_sim.rx_over_report;
 }
 
 void pn_hal_watchdog_feed(void)

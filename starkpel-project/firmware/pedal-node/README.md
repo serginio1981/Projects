@@ -81,9 +81,17 @@ bloqueantes), `pn_hal_watchdog_feed`, `pn_hal_reset_cause`,
 ## Compilar y probar
 
 Requisitos: CMake 3.16 o posterior, gcc o clang, un sistema POSIX (por el
-simulador y su prueba TCP) y Python 3 solo para la prueba de vectores
-compartidos. Las pruebas no usan Internet ni puertos fijos (el simulador pide
-al sistema un puerto libre en 127.0.0.1).
+simulador y su prueba TCP), Python 3 solo para la prueba de vectores
+compartidos y `nm` (binutils) para dos comprobaciones estáticas. Las pruebas
+no usan Internet ni puertos fijos (el simulador pide al sistema un puerto
+libre en 127.0.0.1).
+
+Lo que no se puede ejecutar no se da por superado: si falta Python 3 o algún
+archivo de vectores, `test_shared_vectors` aparece en CTest como *Skipped* con
+el motivo; si falta `nm`, lo mismo ocurre con `core_external_symbols` y
+`template_port_matches_hal`. En un sistema que no sea POSIX, `pedal-node-sim`
+y `test_sim_tcp` no se compilan ni se registran, y CMake lo avisa al
+configurar.
 
 Desde la raíz del repositorio:
 
@@ -124,10 +132,10 @@ falta.
 | `test_cobs` | Vectores pequeños, fronteras de bloque (253, 254 y 255 bytes), ida y vuelta en todas las longitudes de 0 a 600, salida insuficiente, entrada mal formada. |
 | `test_protocol` | Codificación byte a byte de cada tipo de trama contra bytes producidos por `tools/ref_frames.py` (CRC de la biblioteca estándar de Python y COBS propio). Rechazos por tamaño, CRC, versión, tipo, sentido y campos; orden de las comprobaciones; contadores; receptor de flujo: tramas vacías, resincronización, límite de 32 bytes, tramas partidas en cualquier punto. |
 | `test_debounce` | Cambio en la muestra N, trenes de rebote, asimetría 1/50 de la parada, cuentas límite, y una propiedad contra un oráculo que guarda el historial. |
-| `test_node` | Secuencia de arranque, EVENT por cada cambio y su orden, parada (primera muestra abierta, 50 muestras cerradas), LED, `host_timeout` y su recuperación, HELLO, tramas inválidas y sus contadores, resincronización, límite de trabajo por tick, cola de transmisión (transmisor lento, detenido, cola llena, trama cortada), intervalo ciego, política del watchdog. |
+| `test_node` | Secuencia y bytes de arranque (delimitador inicial incluido), reinicio que corta una trama en cada uno de sus puntos, EVENT por cada cambio y su orden, parada (primera muestra abierta, 50 muestras cerradas), ticks dentro del mismo milisegundo, entradas que el port deja sin escribir, LED, `host_timeout` y su recuperación, una HELLO por petición y su cota, orden STATUS/HELLO dentro de un tick, tramas inválidas y sus contadores, resincronización, límite de trabajo por tick, cola de transmisión (transmisor lento, detenido, cola llena, cola llena exacta, trama cortada, frescura a través del desborde del reloj), parada retenida hasta que una trama que la lleva sale entera (también con la cola llena, tras un intervalo ciego y en el arranque con un port lento; barrido de 2 100 combinaciones de pulsación y atasco del transmisor), port que informa de más bytes de los ofrecidos o pedidos, intervalo ciego, política del watchdog, recuperación de la cadencia de STATUS tras un salto del reloj. |
 | `test_node_timing` | Cadencia de STATUS en 3 000 s de tiempo simulado (150 000 STATUS, más de dos vueltas de `seq`), contador de milisegundos cruzando 2^32, `host_timeout` a través del desborde y tras un silencio muy largo, ticks irregulares, lazo detenido. |
 | `test_fuzz` | Semillas fijas. COBS, análisis de tramas y receptor de flujo con bytes aleatorios (2 000 000 de bytes por sentido) contra modelos de referencia escritos aparte; búferes de tamaño exacto en el montículo para que ASan vea cualquier acceso fuera de límites. Nodo completo durante 400 000 ticks con ruido en la línea, tramas dañadas y válidas, entradas con rebote y ticks irregulares, arrancando cerca del desborde de 2^32. |
-| `test_sim_tcp` | Integración: lanza `pedal-node-sim`, se conecta por TCP, recibe HELLO, el EVENT de arranque y STATUS, envía HOST_HEARTBEAT, inyecta entradas por stdin y comprueba los EVENT; basura en la línea y HELLO_REQ; `host_timeout`; reinicio por watchdog; reconexión; continuidad de `seq`. |
+| `test_sim_tcp` | Integración: lanza `pedal-node-sim`, se conecta por TCP, recibe el delimitador inicial, HELLO, el EVENT de arranque y STATUS, envía HOST_HEARTBEAT, inyecta entradas por stdin y comprueba los EVENT; basura en la línea y HELLO_REQ (tres peticiones, tres HELLO); `host_timeout`; reinicio por watchdog; reconexión; proceso del simulador detenido 300 ms con SIGSTOP (intervalo ciego); continuidad de `seq`. Decodifica con el receptor del propio componente. |
 | `test_shared_vectors` | Vectores de `contracts/vectors/` (ver abajo). |
 | `core_source_constraints`, `core_external_symbols` | Restricciones del núcleo (ver «Estructura»). |
 | `template_port_is_guarded`, `template_main_is_guarded` | El esqueleto del port no compila y el mensaje lo dice. |
@@ -150,6 +158,12 @@ válidas, 32 inválidas y 10 flujos. No comprueba los 13 casos de `seq_tracking`
 ni los 4 de `uptime_elapsed`: describen el comportamiento del lado receptor
 (borde), que no forma parte de este firmware.
 
+También compara los bytes que el nodo envía al arrancar con los vectores
+`hello_fw_0_1_0` y `event_boot` (precedidos por el delimitador inicial). Si
+esos dos vectores dejan de existir con ese nombre, o la versión de firmware
+del vector ya no es la de este código, esa comparación no se hace y la prueba
+lo dice con una línea `NOTE`; el resto de la prueba sigue valiendo.
+
 ## Simulador `pedal-node-sim`
 
 El mismo núcleo, con el reloj real del PC, un socket TCP en lugar de la línea
@@ -163,7 +177,10 @@ build/pn-gcc/pedal-node-sim <puerto> [--no-stdin] [--hw-rev N] [--serial N]
 - Escucha en `127.0.0.1:<puerto>` (0 = cualquier puerto libre) e imprime
   `LISTENING 127.0.0.1 <puerto>` en stdout cuando está listo.
 - Un cliente a la vez. El nodo arranca cuando el cliente se conecta (envía
-  HELLO y el EVENT de arranque) y se apaga cuando se va.
+  un delimitador `0x00`, HELLO y el EVENT de arranque) y se apaga cuando se
+  va.
+- Si el cliente no lee y el búfer del socket se llena, el port no acepta más
+  bytes y el nodo aplica sus reglas de cola (ver «Frescura de la cola»).
 - Órdenes por stdin, una por línea, respondidas con `OK ...` o `ERR ...`:
   `clutch 0|1`, `aux 0|1`, `stop 0|1` (1 abre el lazo de parada),
   `stall <ms>` (el lazo deja de ejecutarse; sirve para probar el watchdog),
@@ -187,20 +204,53 @@ pedido, entrega de bytes al port y decisión sobre el watchdog. Así todas las
 tramas de un tick describen el mismo estado: el STATUS que coincide con un
 cambio sale después del EVENT y ya lo refleja.
 
-**Arranque.** Estado inicial del lado seguro: parada activa, pedales sueltos,
-`host_timeout` activo, LED en «parada o falla». Se envían HELLO (`seq` 0) y el
-EVENT `boot` (`seq` 1, `inputs` = `0x02`). Con el lazo de parada cerrado,
-`stop_released` sale en la muestra 50 (uptime 50 ms).
+**Cadencia de STATUS.** Cada 20 ms del reloj del nodo, sin deriva cuando un
+tick llega tarde menos de un periodo. Si el instante previsto no queda dentro
+del periodo siguiente (se perdió un periodo entero o el contador de
+milisegundos dio un salto, hacia delante o hacia atrás), el STATUS sale en ese
+tick y la cadencia vuelve a empezar desde ahí: ni ráfaga para recuperar, ni
+silencio hasta un instante lejano.
 
-**Antirrebote.** Por muestras consecutivas, una por tick, como define el
-contrato (sección 8.1): el estado cambia en la N-ésima muestra consecutiva con
-el nivel nuevo. Embrague y auxiliar: 5 muestras en los dos sentidos. Parada:
-se activa en la primera muestra con el lazo abierto y se libera en la muestra
-50 con el lazo cerrado; cualquier muestra abierta reinicia la cuenta. La
-cuenta es de muestras, no de tiempo: si el lazo va lento, el antirrebote dura
-más, nunca menos. Una interrupción del lazo de 1 ms queda reportada como
-parada activa durante al menos 50 ms, es decir, en al menos dos STATUS además
-del EVENT.
+**Arranque.** Estado inicial del lado seguro: parada activa, pedales sueltos,
+`host_timeout` activo, LED en «parada o falla». Se envían, en este orden, un
+delimitador `0x00`, HELLO (`seq` 0) y el EVENT `boot` (`seq` 1, `inputs` =
+`0x02`): 33 bytes. El delimitador es decisión propia: cierra lo que un
+reinicio pudo dejar a medias en la línea para que HELLO no llegue pegado a
+ello; el contrato (sección 3.3) manda al receptor ignorar un delimitador
+inicial, así que para él la primera trama sigue siendo HELLO. Tiene un coste
+que se describe en «Límites». Con el lazo de parada cerrado, `stop_released`
+sale en la muestra 50 (uptime 50 ms) si el port aceptó las tramas de arranque
+dentro de `pn_node_init`; si tarda más, se retrasa lo mismo (ver «La parada
+no se libera sin haberse reportado»).
+
+**Antirrebote.** Por muestras consecutivas, como define el contrato (sección
+8.1): el estado cambia en la N-ésima muestra consecutiva con el nivel nuevo.
+Embrague y auxiliar: 5 muestras en los dos sentidos. Parada: se activa en la
+primera muestra con el lazo abierto y se libera en la muestra 50 con el lazo
+cerrado; cualquier muestra abierta reinicia la cuenta. Hay una muestra por
+milisegundo del reloj, no por llamada: un tick que encuentra el mismo
+milisegundo que el anterior (un lazo que va más rápido que el reloj, una base
+de tiempos parada) no cuenta como muestra, y lo único que hace con las
+entradas es el sentido seguro (un lazo de parada abierto activa la parada en
+el acto). Si el lazo va lento, el antirrebote dura más; nunca menos. Si el
+port no escribe algún campo de las entradas, vale el lado seguro (lazo
+abierto, pedales sueltos). Una interrupción del lazo de 1 ms queda reportada
+como parada activa durante al menos 50 ms, es decir, en al menos dos STATUS
+además del EVENT.
+
+**La parada no se libera sin haberse reportado (decisión propia, no está en
+el contrato).** Desde que la parada se activa (también en el arranque y tras
+un intervalo ciego) hasta que el port acepta entera, delimitador incluido,
+una trama que lleva el bit de parada, las muestras con el lazo cerrado no
+cuentan para liberarla. Sin esta regla, un atasco del transmisor de algo más
+de 60 ms que coincidiera con una pulsación corta podía hacer que el borde
+nunca la viera: la regla de frescura descartaba las tramas que la llevaban y
+el nodo la liberaba por su cuenta (`test_node` barre 2 100 combinaciones de
+duración de la pulsación y del atasco). Consecuencias: `stop_released` puede salir más de
+50 ms después de cerrarse el lazo (lo que tarde en salir la trama), y con un
+transmisor que no acepta nada la parada queda activa indefinidamente. Una
+trama descartada por cola llena no cuenta como reporte, ni lo hacen las
+tramas anteriores que estuvieran en la cola.
 
 **Intervalo ciego (decisión propia, no está en el contrato).** Si entre dos
 ticks pasan más de 20 ms (`PN_MAX_SAMPLE_GAP_MS`, un periodo de STATUS), el
@@ -209,8 +259,8 @@ pudo empezar y terminar, y un pedal que figuraba pisado pudo soltarse. En el
 primer tick tras el intervalo las entradas vuelven al lado seguro, igual que
 tras un reinicio: parada activa, pedales sueltos, con un EVENT por cada
 entrada que cambia, y cada una debe completar de nuevo su antirrebote. Coste:
-una parada activa durante 50 ms y una interrupción del embrague de 5 ms
-después de cada intervalo ciego. Se cuenta en `sample_gaps`.
+una parada activa durante al menos 50 ms y una interrupción del embrague de
+5 ms después de cada intervalo ciego. Se cuenta en `sample_gaps`.
 
 **`host_timeout`.** Se activa cuando pasan 500 ms o más sin un HOST_HEARTBEAT
 válido (diferencia de tiempos módulo 2^32) y queda retenido hasta el siguiente
@@ -228,6 +278,11 @@ entera y se cuenta por su causa (COBS mal formado, tamaño, CRC, versión, tipo,
 campo), en el orden de comprobaciones del contrato; los contadores saturan.
 Tras basura, el receptor se resincroniza en el siguiente delimitador. El
 trabajo por tick está acotado a 64 bytes; lo demás espera en el port.
+
+**Ports que informan mal.** Si `pn_hal_serial_write` devuelve más bytes de
+los ofrecidos o `pn_hal_serial_read` más de los pedidos, el nodo se queda con
+lo ofrecido o lo pedido: un port defectuoso no lo lleva a indexar fuera de
+sus búferes ni a trabajar sin cota.
 
 **Transmisión.** Cola circular de 128 bytes (8 tramas). Una trama entra entera
 o no entra; si no cabe se descarta la nueva, se cuenta en `tx_frames_dropped`
@@ -247,11 +302,14 @@ de generarse. La regla es conservadora: con un transmisor cuyo caudal apenas
 alcanza y que nunca vacía la cola, también descarta tramas que por sí solas
 serían recientes.
 
-**HELLO no compite con el estado.** La respuesta a HELLO_REQ sale después del
-STATUS del tick y solo cuando el port ya había aceptado todo lo anterior. Las
-peticiones que llegan mientras una respuesta está pendiente se contestan con
-esa única HELLO. Una ráfaga de HELLO_REQ no retrasa STATUS ni EVENT más que
-una trama (16 bytes).
+**HELLO no compite con el estado.** Cada HELLO_REQ válido se contesta con su
+propia HELLO. Las respuestas salen de una en una: como mucho una por tick,
+después del STATUS de ese tick y solo si al empezar el tick el port ya había
+aceptado todo lo anterior. Puede haber hasta 8 respuestas debidas a la vez
+(`PN_HELLO_MAX_PENDING`, las peticiones que caben en los 64 bytes de un
+tick); una petición que llega con 8 ya debidas queda cubierta por ellas y no
+añade otra. Una ráfaga de HELLO_REQ no retrasa STATUS ni EVENT más que una
+trama (16 bytes).
 
 **Watchdog.** `pn_node_loop_progressed` decide al final de cada tick. Solo se
 alimenta si se completaron todas las etapas del tick, si el reloj avanzó desde
@@ -271,11 +329,21 @@ a disposición del port y, en el simulador, de la orden `stats`.
   primera y la quinta. Se implementa el número de muestras, que es lo que el
   contrato define de forma operativa y lo que fija el EVENT `stop_released` a
   los 50 ms del arranque. Lo mismo para las 50 muestras de la parada.
-- «HELLO en respuesta a cada HELLO_REQ»: se agrupan las peticiones que llegan
-  antes de que salga la respuesta pendiente (ver arriba).
+- «HELLO en respuesta a cada HELLO_REQ»: una HELLO por petición, con la cota
+  de 8 respuestas debidas a la vez descrita arriba. Con más de 8 peticiones
+  válidas en un mismo tick, o acumuladas mientras el transmisor no acepta
+  bytes, el número de HELLO es menor que el de peticiones.
+- «Primera trama: HELLO»: el nodo envía antes un delimitador. Es una trama
+  vacía, que el receptor ignora sin contarla (sección 3.3), pero es un byte
+  que el texto de la sección 8.2 no menciona.
+- «A los 50 ms se emite `stop_released`»: se cumple si el port acepta las
+  tramas de arranque de una vez; si no, se retrasa (medido con la HAL
+  simulada en «Cifras»). El retraso va siempre hacia el lado seguro.
 - El contrato no dice qué hacer con tramas que no se pudieron transmitir a
-  tiempo ni con un lazo que estuvo detenido sin reiniciarse. Las dos decisiones
-  de arriba (frescura de la cola e intervalo ciego) eligen el lado seguro.
+  tiempo, con un lazo que estuvo detenido sin reiniciarse ni con una parada
+  cuyas tramas no llegaron a salir. Las tres decisiones de arriba (frescura
+  de la cola, intervalo ciego y parada retenida hasta reportarse) eligen el
+  lado seguro.
 
 ## Cifras
 
@@ -286,21 +354,37 @@ frescura de la cola de 60 ms; intervalo ciego de 20 ms; antigüedad máxima del
 64 bytes recibidos por tick; línea serie a 115200 baudios 8N1 (supuesto del
 contrato, por validar con el hardware elegido).
 
-Medido en este contenedor el 2026-12-11 (`nproc` = 4, «Intel(R) Xeon(R)
-Processor», Linux x86-64, gcc 13.3.0, clang 18.1.3). No son cifras de un
-microcontrolador:
+Medido en este contenedor el 2026-12-12 (`nproc` = 4, «Intel(R) Xeon(R)
+Processor», Linux x86-64, gcc 13.3.0, clang 18.1.3, CMake 3.28.3). No son
+cifras de un microcontrolador. Los comandos se ejecutan desde
+`firmware/pedal-node/` o desde el directorio de compilación de gcc sin
+sanitizadores:
 
 | Qué | Valor | Comando |
 |---|---|---|
-| CTest, 4 configuraciones | 14 de 14 pruebas superadas en cada una; unos 2,9 s por configuración | `tools/run_all_checks.sh` |
-| Comprobaciones por ejecutable (gcc, sin sanitizadores) | `test_crc16` 937, `test_cobs` 29 022, `test_protocol` 7 629, `test_debounce` 1 600 466, `test_node` 20 089, `test_node_timing` 69 074, `test_fuzz` 21 111 845, `test_shared_vectors` 1 982, `test_sim_tcp` 134 | última línea de cada ejecutable de prueba |
-| Más de 3 000 000 de ticks simulados (`test_node_timing`, gcc sin sanitizadores) | 0,17 s | `time ./test_node_timing` |
-| STATUS recibidos por TCP en 1 000 ms de reloj real | 50 | `test_sim_tcp` |
-| `host_timeout` visto por TCP tras el último latido | 516 ms (nominal 500 más la espera hasta el STATUS siguiente) | `test_sim_tcp` |
-| Silencio antes del reinicio por watchdog simulado de 1 000 ms | 999 ms | `test_sim_tcp` |
-| Código del núcleo, x86-64, `gcc -std=c99 -Os` | 5 050 bytes de texto, 0 de datos y 0 de bss | `size` sobre los 5 objetos |
-| `sizeof(pn_node_t)`, x86-64 | 292 bytes | programa de una línea con `sizeof` |
+| CTest, 4 configuraciones | 14 de 14 pruebas superadas en cada una, en dos ejecuciones seguidas; entre 3,8 y 3,9 s por configuración (casi todo es `test_sim_tcp`, que usa el reloj real) | `PN_CLANG_CFLAGS="-resource-dir <dir>" tools/run_all_checks.sh` |
+| Comprobaciones por ejecutable (gcc, sin sanitizadores) | `test_crc16` 937, `test_cobs` 29 022, `test_protocol` 7 629, `test_debounce` 1 600 466, `test_node` 30 533 (52 pruebas), `test_node_timing` 69 320, `test_fuzz` 21 105 278, `test_shared_vectors` 1 983, `test_sim_tcp` 158 | penúltima línea de cada ejecutable de prueba |
+| 3 000 000 de ticks simulados y el resto de `test_node_timing` (gcc sin sanitizadores) | entre 0,11 y 0,12 s en tres ejecuciones | `time ./test_node_timing` |
+| STATUS recibidos por TCP en 1 000 ms de reloj real | 50 | `./test_sim_tcp ./pedal-node-sim` |
+| `host_timeout` visto por TCP tras el último latido | 515 ms (nominal 500 más la espera hasta el STATUS siguiente) | `./test_sim_tcp ./pedal-node-sim` |
+| Silencio antes del reinicio por watchdog simulado de 1 000 ms | 999 ms | `./test_sim_tcp ./pedal-node-sim` |
+| Salto del contador de milisegundos del nodo tras detener 300 ms el proceso del simulador | 311 ms desde el último STATUS | `./test_sim_tcp ./pedal-node-sim` |
+| `stop_released` de arranque según los bytes que el port acepta por llamada (HAL simulada, lazo cerrado) | 50 ms con 32 bytes o más; 51 ms con 16; 53 ms con 8; 57 ms con 4 | `./test_node` (`test_boot_stop_release_follows_the_start_up_frames`) |
+| Puntos de corte de una trama, seguidos de un reinicio, en los que el receptor acepta la trama vieja | 1 de 15 con al menos un byte en la línea (el corte con 15 bytes); HELLO y EVENT `boot` aceptados en los 15 | `./test_node` (`test_boot_hello_survives_a_frame_cut_by_the_reset`) |
+| Código del núcleo, x86-64, `gcc -std=c99 -Os` | 5 253 bytes de texto, 0 de datos y 0 de bss | `size` sobre los 5 objetos de `src/` |
+| `sizeof(pn_node_t)`, x86-64 | 296 bytes | programa de una línea con `sizeof` |
 | Marcos de pila del núcleo, x86-64, `gcc -std=c99 -Os -fstack-usage` | las 33 funciones que quedan tras la optimización tienen marco estático; el mayor es de 128 bytes (`pn_node_tick`, sin contar las funciones que llama) | archivos `.su` |
+
+Pruebas de mutación manuales (un defecto verosímil cada vez sobre una copia,
+gcc, toda la batería de CTest): de 85 defectos aplicados en dos tandas (59 y
+26), 79 hacían fallar alguna prueba y 6 no; para esos 6 se añadieron las
+pruebas que ahora los detectan (parada pulsada con la cola llena, port que
+informa de más en escritura, lectura y cierre de trama estropeada, orden
+STATUS/HELLO, proceso del simulador detenido). Un defecto más de la primera
+tanda no llegó a aplicarse (su patrón ya no coincidía con el código) y se
+repitió en la segunda con otro texto. Los guiones de mutación son de trabajo
+y no forman parte del repositorio, de modo que estas cuentas no se pueden
+reproducir con un comando de este directorio.
 
 ## Límites / no implementado
 
@@ -328,11 +412,30 @@ microcontrolador:
   adaptador USB-serie o, en el simulador, el búfer del socket del sistema
   retengan después de aceptar los bytes; `pn_hal.h` pide al port que su búfer
   de salida sea pequeño.
-- Un reinicio (por watchdog, por ejemplo) puede cortar una trama a medias. El
-  nodo no envía un delimitador antes del HELLO de arranque, así que ese HELLO
-  puede llegar pegado al resto de la trama cortada y ser rechazado por el
-  receptor. El EVENT `boot` y los STATUS siguientes llegan enteros, y el borde
-  puede pedir la identidad con HELLO_REQ.
+- **Trama vieja aceptada tras un reinicio (riesgo residual conocido).** Un
+  reinicio puede cortar una trama a medias. El delimitador que el nodo envía
+  al arrancar la cierra: una trama de 16 bytes tiene 15 puntos de corte, y en
+  14 de ellos queda un fragmento que el receptor rechaza; pero si el reinicio
+  llegó justo cuando solo faltaba el delimitador, la trama queda completa y
+  el receptor **acepta una trama anterior al reinicio** (por ejemplo un
+  STATUS con la parada liberada y el embrague pisado) inmediatamente antes de
+  HELLO y del EVENT `boot`. Según la sección 9.2 del contrato, un borde que hubiera dado
+  el periférico por perdido vuelve a darlo por conectado con ese STATUS y usa
+  sus entradas hasta que llega el EVENT `boot` (32 bytes después: unos 2,8 ms
+  a 115200 baudios, objetivo de diseño provisional). Ningún preámbulo hecho
+  solo de delimitadores lo evita, y cualquier otro preámbulo costaría al
+  receptor un rechazo contado en cada arranque limpio. Sin el delimitador
+  (versión anterior de este firmware) la trama vieja nunca se aceptaba, pero
+  HELLO se perdía en todos los cortes. Quien puede cerrar el caso es el
+  receptor (por ejemplo, no dando por reconectado el periférico con un único
+  STATUS); está anotado como asunto para el contrato. La prueba
+  `test_boot_hello_survives_a_frame_cut_by_the_reset` fija el comportamiento
+  en los 15 puntos de corte.
+- `stop_released` puede salir más de 50 ms después de cerrarse el lazo de
+  parada, y nunca sale mientras el transmisor no acepte una trama entera (ver
+  «La parada no se libera sin haberse reportado»).
+- Como mucho 8 respuestas HELLO debidas a la vez; las peticiones que excedan
+  esa cota no reciben una HELLO propia.
 - Los contadores no viajan por el protocolo v1 (no hay trama para ello), así
   que el borde no puede leerlos de un nodo real; RNF-54 queda cubierto en el
   nodo solo hasta donde llega el port.

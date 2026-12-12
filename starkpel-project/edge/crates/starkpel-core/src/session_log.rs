@@ -730,9 +730,7 @@ pub enum RecordError {
 pub fn parse_record(line: &[u8]) -> Result<LogRecord, RecordError> {
     let document = strict_json::parse(line).map_err(|e| RecordError::Json(e.to_string()))?;
     for name in ["seq", "t_ns"] {
-        let number = document
-            .get(name)
-            .and_then(strict_json::Value::as_number);
+        let number = document.get(name).and_then(strict_json::Value::as_number);
         if number.is_some_and(|number| !number.is_integer_literal()) {
             return Err(RecordError::Shape(format!(
                 "`{name}` is not an integer literal"

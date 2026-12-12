@@ -415,8 +415,10 @@ pub struct SystemWallClock;
 impl WallClock for SystemWallClock {
     fn now_utc(&self) -> Timestamp {
         // The system clock is within years 0000..=9999 on any machine this runs on; if it is
-        // not, fall back to the Unix epoch, which makes every validity window fail closed
-        // for tickets (`not_before` is later) rather than panic.
+        // not, fall back to the Unix epoch rather than panic. At the epoch no ticket is valid
+        // yet (`not_before` is later), but nothing has expired either (an OTA manifest, a
+        // command request): whether the clock can be trusted at all is decided by the caller
+        // (`specs/signed-documents.md`, section 6.3), not here.
         Timestamp::from_datetime(Utc::now()).unwrap_or_else(|_| Timestamp {
             text: "1970-01-01T00:00:00Z".to_owned(),
             instant: DateTime::<Utc>::UNIX_EPOCH,

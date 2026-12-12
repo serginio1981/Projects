@@ -524,12 +524,36 @@ const LAXER_THAN_SCHEMA: &[(&str, &str, &str)] = &[(
 /// for JSON Schema and for the DTOs alike: it is not in this list, so this test fails if the
 /// typed decoding refuses one again.
 const STRICTER_THAN_SCHEMA: &[(&str, &str, &str)] = &[
-    ("input-script", "integer-large", "steps in non-decreasing order of t_ms, none later than duration_ms"),
-    ("input-script", "integer-zero", "steps in non-decreasing order of t_ms, none later than duration_ms"),
-    ("ws-client-message", "integer-large", "a hand_frame with t_capture_ns later than t_ns is refused"),
-    ("ws-client-message", "integer-zero", "a hand_frame with t_capture_ns later than t_ns is refused"),
-    ("shadow-desired", "array-repeat-last", "at most one entry per case_id"),
-    ("mqtt-envelope", "array-repeat-last", "at most one entry per case_id"),
+    (
+        "input-script",
+        "integer-large",
+        "steps in non-decreasing order of t_ms, none later than duration_ms",
+    ),
+    (
+        "input-script",
+        "integer-zero",
+        "steps in non-decreasing order of t_ms, none later than duration_ms",
+    ),
+    (
+        "ws-client-message",
+        "integer-large",
+        "a hand_frame with t_capture_ns later than t_ns is refused",
+    ),
+    (
+        "ws-client-message",
+        "integer-zero",
+        "a hand_frame with t_capture_ns later than t_ns is refused",
+    ),
+    (
+        "shadow-desired",
+        "array-repeat-last",
+        "at most one entry per case_id",
+    ),
+    (
+        "mqtt-envelope",
+        "array-repeat-last",
+        "at most one entry per case_id",
+    ),
     ("common#quaternion", "number-zero", QUATERNION_NORM),
     ("common#transform", "number-zero", QUATERNION_NORM),
     ("case-manifest", "number-zero", QUATERNION_NORM),
@@ -688,8 +712,13 @@ fn harvest(node: &Value, out: &mut SchemaVocabulary) {
                             .extend(value.as_u64().and_then(|n| usize::try_from(n).ok()));
                     }
                     "properties" => {
-                        out.properties
-                            .extend(value.as_object().into_iter().flatten().map(|(k, _)| k.clone()));
+                        out.properties.extend(
+                            value
+                                .as_object()
+                                .into_iter()
+                                .flatten()
+                                .map(|(k, _)| k.clone()),
+                        );
                     }
                     _ => {}
                 }
@@ -713,7 +742,9 @@ fn member_samples(node: &Value, limit: usize, out: &mut BTreeMap<String, Vec<Val
                 member_samples(value, limit, out);
             }
         }
-        Value::Array(items) => items.iter().for_each(|item| member_samples(item, limit, out)),
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| member_samples(item, limit, out)),
         _ => {}
     }
 }
@@ -791,8 +822,8 @@ fn number_json(x: f64) -> Value {
 }
 
 /// Rules the DTOs enforce and the schemas do not, as the probe of schema values meets them:
-/// `(text of the DTO error, where the rule comes from)`. All but the last two are written in
-/// the contracts; the last two are the one numeric limit of this crate (binary32 members).
+/// `(text of the DTO error, where the rule comes from)`. All but the last one are written in
+/// the contracts; the last one is the one numeric limit of this crate (binary32 members).
 /// The README repeats this table.
 const DECLARED_RULES: &[(&str, &str)] = &[
     ("the norm must not be below 0.5", "common.quaternion"),
@@ -800,8 +831,14 @@ const DECLARED_RULES: &[(&str, &str)] = &[
         "steps must be in non-decreasing order of t_ms",
         "specs/input-script.md, section 6",
     ),
-    ("is later than duration_ms", "specs/input-script.md, section 6"),
-    ("must not be later than t_ns", "specs/ws-protocol.md, section 3"),
+    (
+        "is later than duration_ms",
+        "specs/input-script.md, section 6",
+    ),
+    (
+        "must not be later than t_ns",
+        "specs/ws-protocol.md, section 3",
+    ),
     ("a case is listed twice", "shadow-desired.cases"),
     (
         "a single-occurrence alarm is only emitted as `raised`",
@@ -855,7 +892,9 @@ const FULL: ProbeDepth = ProbeDepth {
     absolute: &[1.0, 1e-9],
     pads: &['a', '0', 'A', '\u{e9}'],
     samples: 4,
-    generic: &["null", "0", "1", "\"\"", "\"a\"", "true", "false", "{}", "[]"],
+    generic: &[
+        "null", "0", "1", "\"\"", "\"a\"", "true", "false", "{}", "[]",
+    ],
 };
 
 /// What the probe found for the examples of one schema.
@@ -939,7 +978,7 @@ fn probe_schema(
                     for length in &lengths {
                         for pad in depth.pads {
                             let mut resized: String = text.chars().take(*length).collect();
-                            resized.extend(std::iter::repeat(*pad).take(length.saturating_sub(count)));
+                            resized.extend(std::iter::repeat_n(*pad, length.saturating_sub(count)));
                             if resized != *text {
                                 candidates.push(json!(resized));
                             }
@@ -986,8 +1025,7 @@ fn probe_schema(
                 };
                 *tried.entry(class).or_default() += 1;
                 let schema_accepts = validator.is_valid(&mutant);
-                let text =
-                    serde_json::to_vec(&mutant).unwrap_or_else(|e| panic!("{file}: {e}"));
+                let text = serde_json::to_vec(&mutant).unwrap_or_else(|e| panic!("{file}: {e}"));
                 match (schema_accepts, round_trip(&text)) {
                     (false, Ok(_)) => {
                         let declared = LAXER_THAN_SCHEMA.iter().any(|(schema, prefix, _)| {
@@ -1000,7 +1038,10 @@ fn probe_schema(
                         }
                     }
                     (true, Err(error)) => {
-                        match DECLARED_RULES.iter().find(|(needle, _)| error.contains(needle)) {
+                        match DECLARED_RULES
+                            .iter()
+                            .find(|(needle, _)| error.contains(needle))
+                        {
                             Some((needle, _)) => {
                                 observed.insert(needle);
                             }
@@ -1091,6 +1132,234 @@ fn probe_schema_values(depth: &ProbeDepth) -> BTreeMap<&'static str, usize> {
         failures.join("\n")
     );
     tried
+}
+
+/// Rules that no single schema value reaches (a relation between two members, a date that is
+/// not in the calendar), so the two probes above cannot observe them:
+/// `(text of the DTO error, where the rule comes from)`. The README repeats this table.
+const UNREACHED_RULES: &[(&str, &str)] = &[
+    (
+        "names a date that does not exist in the calendar",
+        "contracts/README.md, section 2, rule 4",
+    ),
+    (
+        "must be later than issued_at",
+        "specs/mqtt-topics.md, section 3",
+    ),
+];
+
+/// The rules of [`UNREACHED_RULES`] are built on purpose from every valid example: each
+/// timestamp becomes 30 February, and each expiry becomes the instant of issue. The schema
+/// accepts every one of those documents and the DTO refuses it for the declared rule.
+#[test]
+fn rules_no_schema_value_reaches_are_declared_and_enforced() {
+    let schemas = all_schemas();
+    let mut observed: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut failures = Vec::new();
+    for (key, round_trip) in dto_table() {
+        let validator = validator_for(&schemas, key);
+        for file in example_files("valid", key) {
+            let document = read_contract_json(&file);
+            let mut sites = Vec::new();
+            pointers(&document, String::new(), &mut sites);
+            let mut mutants = Vec::new();
+            for pointer in &sites {
+                let Some(node) = document.pointer(pointer) else {
+                    continue;
+                };
+                let is_timestamp = node
+                    .as_str()
+                    .is_some_and(|text| starkpel_core::time::Timestamp::parse(text).is_ok());
+                if is_timestamp {
+                    let change = Change::Replace(json!("2026-02-30T08:00:00Z"));
+                    if let Some(mutant) = mutate(&document, pointer, change) {
+                        mutants.push((format!("{pointer} := 30 February"), mutant));
+                    }
+                }
+                if let (Some(issued_at), Some(_)) = (node.get("issued_at"), node.get("expires_at"))
+                {
+                    let expiry = format!("{pointer}/expires_at");
+                    let change = Change::Replace(issued_at.clone());
+                    if let Some(mutant) = mutate(&document, &expiry, change) {
+                        mutants.push((format!("{expiry} := issued_at"), mutant));
+                    }
+                }
+            }
+            for (what, mutant) in mutants {
+                if !validator.is_valid(&mutant) {
+                    failures.push(format!(
+                        "{file} {what}: the schema refuses it, so it is not a rule of the DTO alone"
+                    ));
+                    continue;
+                }
+                let text = serde_json::to_vec(&mutant).unwrap_or_else(|e| panic!("{file}: {e}"));
+                match round_trip(&text) {
+                    Ok(_) => failures.push(format!("{file} {what}: the DTO accepts it")),
+                    Err(error) => {
+                        match UNREACHED_RULES
+                            .iter()
+                            .find(|(needle, _)| error.contains(needle))
+                        {
+                            Some((needle, _)) => *observed.entry(needle).or_default() += 1,
+                            None => failures.push(format!(
+                                "{file} {what}: refused for an undeclared reason: {error}"
+                            )),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (needle, origin) in UNREACHED_RULES {
+        if !observed.contains_key(needle) {
+            failures.push(format!("declared but not observed: `{needle}` ({origin})"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failure(s):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    println!("documents refused only by the DTO, by rule: {observed:?}");
+}
+
+/// How a name is put at one place of a document.
+#[derive(Clone, Copy)]
+enum NamePlace {
+    /// A new member of the object, with this JSON text as its value.
+    Member(&'static str),
+    /// A new member of the object, with a copy of its first member as the value.
+    MemberLikeTheFirst,
+    /// A new item of the array.
+    Item,
+    /// The string itself.
+    Text,
+}
+
+/// Places whose strings are bounded by a pattern (a member name, a name in a list, a code):
+/// `(schema, JSON pointer, how the name is put there)`.
+const NAMED_PLACES: &[(&str, &str, NamePlace)] = &[
+    ("shadow-desired", "", NamePlace::Member("true")),
+    ("mqtt-envelope", "/data", NamePlace::Member("true")),
+    ("session-log-record", "/data/attrs", NamePlace::Member("1")),
+    ("case-manifest", "/blobs", NamePlace::MemberLikeTheFirst),
+    (
+        "shadow-reported",
+        "/desired_ignored_fields",
+        NamePlace::Item,
+    ),
+    ("command-response", "/detail/code", NamePlace::Text),
+];
+
+/// Names around the limits of the patterns of the contracts (48, 64 and 128 characters) and
+/// with the characters each pattern allows in one place and refuses in another.
+fn boundary_names() -> Vec<String> {
+    let mut names = Vec::new();
+    for length in [0usize, 1, 2, 47, 48, 49, 50, 63, 64, 65, 66, 127, 128, 129] {
+        for fill in ['a', '0', '_', 'A'] {
+            names.push(fill.to_string().repeat(length));
+            if length > 0 {
+                names.push(format!("a{}", fill.to_string().repeat(length - 1)));
+            }
+        }
+    }
+    for odd in [
+        "a-b", "a.b", "a b", "a\n", "\na", "A", "aB", "\u{e9}", "a\u{e9}", "9a", "_a", "a__b",
+        "a/b", "a+b", "a#",
+    ] {
+        names.push(odd.to_owned());
+    }
+    names
+}
+
+/// A name at the limit of its pattern is judged as the schema judges it. Neither probe builds
+/// these: they take member names and strings from the schemas and the examples, never at the
+/// length a pattern allows.
+#[test]
+fn names_at_the_limit_of_their_pattern_are_judged_like_the_schema_judges_them() {
+    let schemas = all_schemas();
+    let table = dto_table();
+    let names = boundary_names();
+    let mut failures = Vec::new();
+    let mut judged = 0usize;
+    for (key, pointer, place) in NAMED_PLACES {
+        let round_trip = table
+            .get(key)
+            .unwrap_or_else(|| panic!("`{key}` has no DTO in the table"));
+        let validator = validator_for(&schemas, key);
+        let (mut accepted, mut refused) = (0usize, 0usize);
+        for file in example_files("valid", key) {
+            let document = read_contract_json(&file);
+            let Some(target) = document.pointer(pointer) else {
+                continue;
+            };
+            for name in &names {
+                let mut mutant = document.clone();
+                let node = mutant
+                    .pointer_mut(pointer)
+                    .expect("the pointer was just found");
+                match (place, &mut *node, target) {
+                    (NamePlace::Member(value), Value::Object(members), _) => {
+                        if members.contains_key(name) {
+                            continue;
+                        }
+                        let value = serde_json::from_str(value).expect("JSON text");
+                        members.insert(name.clone(), value);
+                    }
+                    (NamePlace::MemberLikeTheFirst, Value::Object(members), _) => {
+                        let Some(first) = members.values().next().cloned() else {
+                            continue;
+                        };
+                        if members.contains_key(name) {
+                            continue;
+                        }
+                        members.insert(name.clone(), first);
+                    }
+                    (NamePlace::Item, Value::Array(items), _) => {
+                        if items.iter().any(|item| item == name) {
+                            continue;
+                        }
+                        items.push(json!(name));
+                    }
+                    (NamePlace::Text, Value::String(text), _) => text.clone_from(name),
+                    _ => continue,
+                }
+                judged += 1;
+                let by_schema = validator.is_valid(&mutant);
+                let text = serde_json::to_vec(&mutant).unwrap_or_else(|e| panic!("{file}: {e}"));
+                let by_dto = round_trip(&text);
+                if by_schema {
+                    accepted += 1;
+                } else {
+                    refused += 1;
+                }
+                if by_schema != by_dto.is_ok() {
+                    failures.push(format!(
+                        "{file} {pointer} name {name:?}: the schema {} it and the DTO {}",
+                        if by_schema { "accepts" } else { "refuses" },
+                        match by_dto {
+                            Ok(_) => "accepts it".to_owned(),
+                            Err(error) => format!("refuses it ({error})"),
+                        }
+                    ));
+                }
+            }
+        }
+        if accepted == 0 || refused == 0 {
+            failures.push(format!(
+                "{key} {pointer}: {accepted} names accepted and {refused} refused by the schema; \
+                 the place is not in the examples or the names do not reach its limit"
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failure(s) (at most 40 shown):\n{}",
+        failures.len(),
+        failures[..failures.len().min(40)].join("\n")
+    );
+    println!("{judged} names judged at {} places", NAMED_PLACES.len());
 }
 
 #[test]

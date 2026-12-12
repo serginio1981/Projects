@@ -334,7 +334,10 @@ impl Semver {
                 .next()
                 .filter(|p| is_numeric_identifier(p))
                 .ok_or(SEMVER_ERR)?;
-            *slot = part.parse().map_err(|_| SEMVER_ERR)?;
+            // The contract pattern does not bound the digits of a core number (only the 64
+            // characters of the whole version), so a number above `u64` is a valid version:
+            // `core()` saturates and `precedence` compares the digits.
+            *slot = part.parse().unwrap_or(u64::MAX);
         }
         if parts.next().is_some() {
             return Err(SEMVER_ERR);
@@ -356,10 +359,17 @@ impl Semver {
         &self.text
     }
 
-    /// `[major, minor, patch]`.
+    /// `[major, minor, patch]`. A number that does not fit in `u64` (the contract allows it)
+    /// is given as `u64::MAX`; [`Semver::precedence`] compares the exact numbers.
     #[must_use]
     pub fn core(&self) -> [u64; 3] {
         self.core
+    }
+
+    /// The three core numbers as written (decimal digits without leading zeros).
+    fn core_digits(&self) -> impl Iterator<Item = &str> {
+        let end = self.text.find(['-', '+']).unwrap_or(self.text.len());
+        self.text[..end].split('.')
     }
 
     /// The pre-release part (without the leading `-`), if any.
@@ -372,8 +382,13 @@ impl Semver {
     /// (build metadata is ignored; a pre-release precedes its release).
     #[must_use]
     pub fn precedence(&self, other: &Semver) -> Ordering {
-        self.core
-            .cmp(&other.core)
+        // Core numbers have no leading zeros: more digits is a larger number, and with the
+        // same number of digits the text order is the numeric order. No overflow.
+        self.core_digits()
+            .zip(other.core_digits())
+            .map(|(a, b)| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+            .find(|ordering| *ordering != Ordering::Equal)
+            .unwrap_or(Ordering::Equal)
             .then_with(|| match (self.pre_release(), other.pre_release()) {
                 (None, None) => Ordering::Equal,
                 (None, Some(_)) => Ordering::Greater,
@@ -666,5 +681,53 @@ mod tests {
         let big = Semver::parse("1.0.0-99999999999999999999999").unwrap();
         let bigger = Semver::parse("1.0.0-100000000000000000000000").unwrap();
         assert_eq!(big.precedence(&bigger), Ordering::Less);
+    }
+
+    #[test]
+    fn semver_core_numbers_are_not_limited_to_u64() {
+        // The contract pattern bounds the whole text (64 characters), not each number.
+        let ordered = [
+            "9.0.0",
+            "10.0.0",
+            "18446744073709551615.0.0",
+            "18446744073709551615.0.1",
+            "18446744073709551615.2.0",
+            "18446744073709551615.10.0",
+            "18446744073709551616.0.0-rc.1",
+            "18446744073709551616.0.0",
+            "18446744073709551616.0.18446744073709551615",
+            "18446744073709551616.0.18446744073709551616",
+            "18446744073709551616.0.99999999999999999999",
+            "18446744073709551616.0.100000000000000000000",
+            "99999999999999999999.0.0",
+            "100000000000000000000.0.0",
+        ];
+        let versions: Vec<Semver> = ordered
+            .iter()
+            .map(|text| Semver::parse(text).unwrap_or_else(|e| panic!("{text}: {e}")))
+            .collect();
+        for (i, a) in versions.iter().enumerate() {
+            assert_eq!(a.as_str(), ordered[i]);
+            for (j, b) in versions.iter().enumerate() {
+                assert_eq!(a.precedence(b), i.cmp(&j), "{a} vs {b}");
+            }
+        }
+        assert_eq!(
+            Semver::parse("18446744073709551615.2.3").unwrap().core(),
+            [u64::MAX, 2, 3]
+        );
+        assert_eq!(
+            Semver::parse("18446744073709551616.2.3").unwrap().core(),
+            [u64::MAX, 2, 3],
+            "`core` saturates; `precedence` does not"
+        );
+        // Sixty digits fit in the 64 characters of the contract; a leading zero is still wrong.
+        let sixty = "9".repeat(60);
+        assert!(Semver::parse(&format!("{sixty}.0.0")).is_ok());
+        assert!(
+            Semver::parse(&format!("{sixty}9.0.0")).is_err(),
+            "65 characters"
+        );
+        assert!(Semver::parse("018446744073709551616.0.0").is_err());
     }
 }

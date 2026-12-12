@@ -169,9 +169,26 @@ impl Number {
         }
     }
 
+    /// True for a zero written with a minus sign (`-0`, `-0.0`, `-0e3`).
+    ///
+    /// Its value is the integer 0, and it is also how a binary32 or binary64 negative zero is
+    /// written (`serde_json` writes `-0.0`); see [`deserialize_value`] for how the typed
+    /// decoding serves both readings.
+    #[must_use]
+    pub fn is_negative_zero(&self) -> bool {
+        self.0.starts_with('-') && matches!(self.integer(), Some((_, 0)))
+    }
+
     /// The number as `serde_json` holds it: an integer when its value is one that fits in
-    /// `u64` or `i64`, otherwise the nearest finite binary64.
-    fn to_serde(&self) -> Result<serde_json::Number, StrictJsonError> {
+    /// `u64` or `i64`, otherwise the nearest finite binary64. A negative zero is the binary64
+    /// negative zero with [`NegativeZero::Float`] and the integer 0 with
+    /// [`NegativeZero::Integer`].
+    fn to_serde(&self, zero: NegativeZero) -> Result<serde_json::Number, StrictJsonError> {
+        if zero == NegativeZero::Float && self.is_negative_zero() {
+            if let Some(number) = serde_json::Number::from_f64(-0.0) {
+                return Ok(number);
+            }
+        }
         let integer = match self.integer() {
             Some((false, magnitude)) => Some(serde_json::Number::from(magnitude)),
             Some((true, magnitude)) => 0i64
@@ -241,29 +258,49 @@ impl Value {
         matches!(self, Value::Object(_))
     }
 
+    /// True when a number anywhere in the document is a negative zero
+    /// ([`Number::is_negative_zero`]).
+    fn has_negative_zero(&self) -> bool {
+        match self {
+            Value::Number(number) => number.is_negative_zero(),
+            Value::Array(items) => items.iter().any(Value::has_negative_zero),
+            Value::Object(members) => members.iter().any(|(_, member)| member.has_negative_zero()),
+            Value::Null | Value::Bool(_) | Value::String(_) => false,
+        }
+    }
+
     /// The document as a `serde_json` value, with every number read by value
     /// ([`Number::to_serde`]). The nesting depth is bounded by [`MAX_DEPTH`].
-    fn to_serde(&self) -> Result<serde_json::Value, StrictJsonError> {
+    fn to_serde(&self, zero: NegativeZero) -> Result<serde_json::Value, StrictJsonError> {
         Ok(match self {
             Value::Null => serde_json::Value::Null,
             Value::Bool(flag) => serde_json::Value::Bool(*flag),
-            Value::Number(number) => serde_json::Value::Number(number.to_serde()?),
+            Value::Number(number) => serde_json::Value::Number(number.to_serde(zero)?),
             Value::String(text) => serde_json::Value::String(text.clone()),
             Value::Array(items) => serde_json::Value::Array(
                 items
                     .iter()
-                    .map(Value::to_serde)
+                    .map(|item| item.to_serde(zero))
                     .collect::<Result<_, _>>()?,
             ),
             Value::Object(members) => {
                 let mut map = serde_json::Map::new();
                 for (key, member) in members {
-                    map.insert(key.clone(), member.to_serde()?);
+                    map.insert(key.clone(), member.to_serde(zero)?);
                 }
                 serde_json::Value::Object(map)
             }
         })
     }
+}
+
+/// How a negative zero of the document is handed to the typed decoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NegativeZero {
+    /// As the binary64 negative zero: a floating-point member keeps the sign.
+    Float,
+    /// As the integer 0: what it is for an integer member.
+    Integer,
 }
 
 /// Parses `bytes` as strict JSON.
@@ -298,13 +335,41 @@ pub fn parse(bytes: &[u8]) -> Result<Value, StrictJsonError> {
 /// - any other number is given as the correctly rounded binary64 of its literal;
 /// - a number with no finite binary64 value (`1e999`) is an error.
 ///
-/// Consequences worth knowing: the sign of a negative zero is not kept (`-0.0` is read as 0),
-/// and a member carried as untyped JSON holds `2` where the document said `2.0`.
+/// **Negative zero.** `-0.0` is both the integer 0 (for JSON Schema) and the way a binary32
+/// or binary64 negative zero is written, and the sign matters to whoever compares or hashes
+/// bit patterns (a hand frame read back from a session log must be the frame that was
+/// written). The document is therefore decoded with its negative zeros as binary64 negative
+/// zeros, so floating-point members keep the sign. Only if the type refuses that reading
+/// (an integer member written `-0` or `-0.0`) the document is decoded again with them as the
+/// integer 0; in that second reading the floating-point members of the same document get a
+/// positive zero.
+///
+/// Another consequence worth knowing: a member carried as untyped JSON holds `2` where the
+/// document said `2.0`.
 ///
 /// This does **not** run [`check_types`]; use [`from_value`] unless the typed value is built
-/// in several steps.
+/// in several steps ([`deserialize_value_with`]).
 pub fn deserialize_value<T: DeserializeOwned>(document: &Value) -> Result<T, StrictJsonError> {
-    serde_json::from_value(document.to_serde()?).map_err(|e| StrictJsonError::Decode(e.to_string()))
+    deserialize_value_with(document, serde_json::from_value::<T>)?
+        .map_err(|e| StrictJsonError::Decode(e.to_string()))
+}
+
+/// [`deserialize_value`] for a typed value that is built in several steps: `decode` is given
+/// the document as the typed decoding reads it (numbers by value) and does all of its typed
+/// steps on it. It runs once, or twice when its first result is an error and the document has
+/// a negative zero (the second reading described in [`deserialize_value`]); the result of the
+/// last run is returned.
+///
+/// The outer error is a number of the document with no finite binary64 value.
+pub fn deserialize_value_with<T, E>(
+    document: &Value,
+    decode: impl Fn(serde_json::Value) -> Result<T, E>,
+) -> Result<Result<T, E>, StrictJsonError> {
+    let first = decode(document.to_serde(NegativeZero::Float)?);
+    if first.is_err() && document.has_negative_zero() {
+        return Ok(decode(document.to_serde(NegativeZero::Integer)?));
+    }
+    Ok(first)
 }
 
 /// Decodes a parsed document into `T` ([`deserialize_value`]) and checks the result with
@@ -856,11 +921,7 @@ mod tests {
         // `-0` is the integer zero.
         assert_eq!(
             from_str::<P>(r#"{"a":-0,"b":-0.0,"x":-0.0}"#),
-            Ok(P {
-                a: 0,
-                b: 0,
-                x: 0.0
-            })
+            Ok(P { a: 0, b: 0, x: 0.0 })
         );
         for text in [
             r#"{"a":7.5,"b":0,"x":0}"#,
@@ -884,21 +945,71 @@ mod tests {
         }
         assert_eq!(
             from_str::<Tagged>(r#"{"kind":"count","n":9007199254740991.0}"#),
-            Ok(Tagged::Count {
-                n: (1 << 53) - 1
-            })
+            Ok(Tagged::Count { n: (1 << 53) - 1 })
         );
         // `deserialize_value` is the typed step alone; `from_value` adds the type check.
         let document = parse(br#"{"a":1e0,"b":0,"x":0.5}"#).unwrap();
         assert_eq!(
             deserialize_value::<P>(&document),
-            Ok(P {
-                a: 1,
-                b: 0,
-                x: 0.5
-            })
+            Ok(P { a: 1, b: 0, x: 0.5 })
         );
-        assert_eq!(from_value::<P>(&document), deserialize_value::<P>(&document));
+        assert_eq!(
+            from_value::<P>(&document),
+            deserialize_value::<P>(&document)
+        );
+    }
+
+    #[test]
+    fn negative_zero_keeps_its_sign_in_floating_point_members() {
+        #[derive(serde::Deserialize, serde::Serialize, Debug, PartialEq)]
+        #[serde(deny_unknown_fields)]
+        struct P {
+            n: u32,
+            x: f32,
+            y: f64,
+            open: serde_json::Value,
+        }
+        let n = |text: &str| ok(text).as_number().cloned().unwrap();
+        for literal in ["-0", "-0.0", "-0e0", "-0.000E+7"] {
+            assert!(n(literal).is_negative_zero(), "{literal}");
+        }
+        for literal in ["0", "0.0", "-1", "-0.1", "-1e-400", "1e-400"] {
+            assert!(!n(literal).is_negative_zero(), "{literal}");
+        }
+        // Every spelling of a negative zero is the binary negative zero where a float is read.
+        for literal in ["-0.0", "-0", "-0e0", "-0.00"] {
+            let text = format!(r#"{{"n":0,"x":{literal},"y":{literal},"open":[{literal}]}}"#);
+            let read: P = from_str(&text).unwrap_or_else(|e| panic!("{literal}: {e}"));
+            assert_eq!(read.x.to_bits(), (-0.0f32).to_bits(), "{literal}");
+            assert_eq!(read.y.to_bits(), (-0.0f64).to_bits(), "{literal}");
+            // What this crate writes is read back bit for bit.
+            let written = serde_json::to_string(&read).unwrap();
+            assert_eq!(written, r#"{"n":0,"x":-0.0,"y":-0.0,"open":[-0.0]}"#);
+            let again: P = from_str(&written).unwrap();
+            assert_eq!(again.x.to_bits(), read.x.to_bits());
+            assert_eq!(again.y.to_bits(), read.y.to_bits());
+        }
+        // A positive zero stays positive.
+        let read: P = from_str(r#"{"n":0,"x":0.0,"y":0,"open":null}"#).unwrap();
+        assert_eq!((read.x.to_bits(), read.y.to_bits()), (0, 0));
+        // An integer member written as a negative zero is the integer 0, as for JSON Schema.
+        // The document is then read with every negative zero as 0.
+        for literal in ["-0", "-0.0", "-0e5"] {
+            let text = format!(r#"{{"n":{literal},"x":-0.0,"y":1.5,"open":{literal}}}"#);
+            let read: P = from_str(&text).unwrap_or_else(|e| panic!("{literal}: {e}"));
+            assert_eq!(read.n, 0, "{literal}");
+            assert_eq!(read.x.to_bits(), 0, "{literal}");
+            assert_eq!(read.open, serde_json::json!(0), "{literal}");
+        }
+        // The second reading does not rescue a document that is wrong for another reason.
+        assert!(matches!(
+            from_str::<P>(r#"{"n":-0.0,"x":"a","y":0,"open":0}"#),
+            Err(StrictJsonError::Decode(_))
+        ));
+        assert!(matches!(
+            from_str::<P>(r#"{"n":-1,"x":-0.0,"y":0,"open":0}"#),
+            Err(StrictJsonError::Decode(_))
+        ));
     }
 
     #[test]

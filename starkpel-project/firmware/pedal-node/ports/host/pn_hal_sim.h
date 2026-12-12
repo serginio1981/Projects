@@ -60,6 +60,16 @@ size_t pn_hal_sim_tx_pending(void);
 void pn_hal_sim_set_tx_limit(size_t max_bytes_per_write);
 uint32_t pn_hal_sim_tx_write_count(void);
 
+/*
+ * A port that misreports its counts (a port bug that the node must survive).
+ * While tx_extra is not 0, pn_hal_serial_write returns tx_extra more than the
+ * bytes it took. While rx_extra is not 0, pn_hal_serial_read fills the whole
+ * buffer of the caller (pending bytes first, then 0xEE) and returns its
+ * capacity plus rx_extra. The node must never use a count larger than what
+ * it offered or asked for. Both are cleared by pn_hal_sim_reset.
+ */
+void pn_hal_sim_set_over_report(size_t tx_extra, size_t rx_extra);
+
 /* Receiver: bytes injected here are returned by pn_hal_serial_read.
  * Returns how many bytes fitted in the FIFO. */
 size_t pn_hal_sim_rx_inject(const uint8_t *data, size_t len);

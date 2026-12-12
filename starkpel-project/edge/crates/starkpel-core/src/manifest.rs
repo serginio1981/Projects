@@ -1175,7 +1175,9 @@ fn parse_supported(manifest_json: &[u8]) -> Result<strict_json::Value, ManifestE
         ));
     }
     // Step 2 comes before anything else is interpreted: an unknown format version is not a
-    // malformed manifest.
+    // malformed manifest. The specification does not say what a `bundle_format` that is not a
+    // version number at all is (missing, a string, `1.5`, negative); here it is a malformed
+    // manifest (`manifest_invalid`), because no format can be named in the error.
     match document
         .get("bundle_format")
         .and_then(strict_json::Value::as_number)

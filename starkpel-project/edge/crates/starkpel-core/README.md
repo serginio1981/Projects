@@ -19,7 +19,11 @@ Desde `edge/`:
 cargo build -p starkpel-core --release
 cargo test -p starkpel-core
 cargo clippy -p starkpel-core --all-targets -- -D warnings
+cargo fmt -p starkpel-core -- --check
 ```
+
+Dos pruebas están marcadas `#[ignore]` porque tardan o solo imprimen medidas; se ejecutan a
+petición (órdenes en «Cifras»).
 
 Las pruebas leen `contracts/` desde el árbol de fuentes (ruta relativa al *crate*). Si falta un
 esquema, un ejemplo o un vector, la prueba **falla** con el nombre del archivo; nada se omite.
@@ -61,25 +65,51 @@ Todo lo que llega de fuera pasa por `starkpel_core::decode` o por el decodificad
 mismo, con el mapa de errores de su especificación:
 
 1. **JSON estricto** (`strict_json::parse`): UTF-8 sin BOM, gramática de RFC 8259, sin claves
-   duplicadas, profundidad máxima 128.
-2. **Forma tipada** (serde): tipos, miembros obligatorios, objetos cerrados
+   duplicadas, profundidad máxima 128. Cada número conserva el literal que se escribió.
+2. **Números por valor** (`strict_json::deserialize_value`): como en JSON Schema, `12.0` y
+   `1.2e1` son el entero 12. El literal se evalúa en decimal, sin pasar por coma flotante. Un
+   número sin valor binary64 finito (`1e400`) es un error. La regla del literal entero solo se
+   aplica donde el contrato la pide: `seq` y `t_ns` del registro de sesión.
+3. **Forma tipada** (serde): tipos, miembros obligatorios, objetos cerrados
    (`deny_unknown_fields`), enumeraciones, identificadores y fechas (una fecha que no existe en
-   el calendario se rechaza).
-3. **Tipos JSON del contrato** (`strict_json::check_types`): serde lee más documentos de los que
+   el calendario se rechaza). Los miembros que se guardan en binary32 (posiciones, cuaterniones,
+   confianza, escala, radio) se leen en binary64, se comparan con el rango del contrato **y
+   después** se redondean (`serde_util::narrow`): `1000.000000001` no pasa por 1000.
+4. **Tipos JSON del contrato** (`strict_json::check_types`): serde lee más documentos de los que
    el contrato permite. Lee una estructura escrita como la lista de sus miembros
    (`[true,false]` por `{"a":true,"b":false}`), la etiqueta de un enumerado anidado escrita como
    el índice de la variante (`"kind":0`) y una variante sin datos escrita como objeto. La
    comprobación vuelve a escribir el valor decodificado y compara los tipos JSON lugar por
    lugar con el documento recibido; cualquiera de esas formas se rechaza.
-4. **Reglas del contrato** (`Validate`): rangos, longitudes, patrones y reglas entre miembros.
+5. **Reglas del contrato** (`Validate`): rangos, longitudes, patrones y reglas entre miembros.
 
-Deserializar un DTO directamente con `serde_json` se salta los pasos 1, 3 y 4. No debe hacerse
+Deserializar un DTO directamente con `serde_json` se salta los pasos 1, 2, 4 y 5. No debe hacerse
 con datos recibidos.
+
+**Cero negativo.** `-0.0` es el entero 0 para JSON Schema y también la forma en que se escribe
+el cero negativo de binary32 y binary64 (`serde_json` escribe `-0.0`). El signo importa a quien
+compara o resume patrones de bits: un cuadro de manos leído de un registro de sesión debe ser el
+que se escribió. El documento se decodifica primero con sus ceros negativos como cero negativo
+binary64, y los miembros de coma flotante conservan el signo. Solo si el tipo rechaza esa
+lectura (un miembro entero escrito `-0` o `-0.0`) se decodifica otra vez con ellos como el
+entero 0; en esa segunda lectura los miembros de coma flotante del mismo documento reciben cero
+positivo.
+
+**JSON sin tipo.** Los miembros que se transportan como JSON (`ws::DisplayInfo::view_set`,
+`attrs` de una métrica, las extensiones del estado deseado, `result` de una respuesta de orden)
+guardan el número por su valor: `2` donde el documento decía `2.0`.
 
 ## Diferencias con los esquemas JSON
 
-`tests/contract_conformance.rs` mantiene estas tres listas; si dejan de ser exactas, la prueba
-falla.
+`tests/contract_conformance.rs` mantiene las cinco listas de esta sección (`SCHEMA_ONLY`,
+`LAXER_THAN_SCHEMA`, `STRICTER_THAN_SCHEMA`, `DECLARED_RULES`, `UNREACHED_RULES`). Las compara
+con el validador de JSON Schema (`jsonschema`) sobre documentos construidos de tres maneras: los
+ejemplos del contrato con un nodo cambiado, los ejemplos con los valores que nombran los propios
+esquemas (enumeraciones, constantes, cotas y sus vecinos, longitudes límite, miembros añadidos)
+y los documentos que ninguna de las dos alcanza (una fecha inexistente, una caducidad igual a
+la emisión). Una diferencia que no esté en las listas hace fallar la prueba, y también una
+entrada de las listas que ya no se observe. La comparación llega hasta donde llegan esos
+documentos: no es una demostración de equivalencia.
 
 **Ejemplos inválidos que solo rechaza el esquema: ninguno.** Los 142 ejemplos de
 `contracts/examples/invalid/` de los esquemas con DTO se rechazan también al decodificar (la
@@ -96,13 +126,21 @@ lista `SCHEMA_ONLY` de la prueba está vacía). Los 6 de `view-set-description` 
 
 | Regla | Origen |
 |---|---|
-| Un miembro entero escrito con parte fraccionaria o exponente (`12.0`, `1.2e1`) | Límite de este *crate*, no del contrato: JSON Schema lo considera entero. `contracts/README.md` solo exige el literal entero en `seq` y `t_ns` del registro de sesión. Ver «Límites» |
 | Fechas con forma correcta que no existen (`2026-02-30T08:00:00Z`) | `contracts/README.md`, sección 2, regla 4 |
 | Cuaternión con norma menor que 0,5 | Descripción de `common.quaternion` |
 | `hand_frame` de cliente con `t_capture_ns` posterior a `t_ns` | `specs/ws-protocol.md`, sección 3 |
-| Pasos de un guion desordenados o posteriores a `duration_ms` | `specs/input-script.md` |
+| Pasos de un guion desordenados o posteriores a `duration_ms` | `specs/input-script.md`, sección 6 |
 | Un caso listado dos veces en el estado deseado | Descripción de `shadow-desired.cases` |
-| Las demás reglas entre miembros de cada `Validate` (por ejemplo, `reason` presente exactamente cuando una sesión termina) | Prosa de cada esquema o especificación |
+| Una alarma de ocurrencia única (`ticket_rejected`, `session_denied`, `ota_failed`, `case_verification_failed`, `self_test_failed`, `integrity_incident`) con `state` = `cleared` | `specs/mqtt-topics.md`, sección 8 |
+| Petición de orden con `expires_at` no posterior a `issued_at` | `specs/mqtt-topics.md`, sección 3 |
+| Un número positivo menor que el menor binary32 (por ejemplo `1e-50`) en `scale` o en un radio, donde el contrato exige más que 0 | Límite de este *crate*, no del contrato: el valor se guardaría como 0. Ver «Límites» |
+
+Las reglas entre miembros que los esquemas sí expresan (por ejemplo, `reason` presente
+exactamente cuando una orden se rechaza) no son diferencias: las dos partes las aplican.
+
+Los identificadores, las versiones, los resúmenes y las fechas se comparan aparte con los
+patrones del contrato (`tests/identifiers.rs`): la única diferencia es la de las fechas
+inexistentes.
 
 La segunda capa del verificador del registro de sesión (`session_log::record_conforms`, la que
 rellena `schema_errors`) usa los DTO, no un validador de JSON Schema. Por la tabla anterior
@@ -124,9 +162,15 @@ puede inyectar su validador con `ChainVerifier::with_record_check`. Los 22 casos
   resultado conserva los bytes firmados para guardarlos o reenviarlos sin volver a serializar.
   Las claves de orden pequeño se rechazan al cargarlas. Este *crate* no firma nada: solo las
   pruebas firman, con claves generadas en el momento.
-- **`ticket_format` y `ota_format`.** Solo el literal entero `1` es el formato 1. `1.0` o `"1"`
-  dan `unsupported_format`. La especificación dice «vale 1» y no trata este caso: es un
-  supuesto de esta implementación.
+- **`ticket_format`, `ota_format` y `bundle_format`.** El miembro de formato se lee por valor:
+  `1` y `1.0` son el formato 1. En un documento firmado, cualquier otra cosa (otro número, una
+  cadena, el miembro ausente) da `unsupported_format`. En un manifiesto de caso, otro entero no
+  negativo da `unsupported_format` y lo que no es un número de versión (ausente, cadena, `1.5`,
+  negativo) da `manifest_invalid`. Las especificaciones dicen «vale 1» y no tratan esos casos:
+  son supuestos de esta implementación, fijados por pruebas.
+- **Versiones.** `Semver` admite lo que admite el patrón del contrato, que acota los 64
+  caracteres del texto y no cada número. `precedence` compara los números por sus dígitos, sin
+  desbordamiento; `core()` devuelve `u64::MAX` para un número que no cabe en `u64`.
 - **Guiones de entrada.** Los pasos y los cuadros se sitúan con aritmética entera, como pide la
   especificación. El `t_capture_ns` del cuadro `k` es `t0 + floor(k × 10^9 / hand_frame_rate_hz)`;
   la especificación no dice cómo redondear ese instante y aquí se redondea hacia abajo
@@ -149,12 +193,14 @@ puede inyectar su validador con `ChainVerifier::with_record_check`. Los 22 casos
 
 | Archivo | Qué comprueba |
 |---|---|
-| `tests/contract_conformance.rs` | Cada esquema tiene DTO o dueño declarado. Cada ejemplo válido se decodifica, se vuelve a escribir, valida contra su esquema (`jsonschema`) y es el mismo documento. Cada ejemplo inválido se rechaza. Mutaciones de un solo nodo de cada ejemplo válido: lo que el esquema rechaza, el DTO lo rechaza; lo que solo rechaza el DTO está en la lista declarada |
-| `tests/decoders_keep_json_types.rs` | El paso 3 en cada decodificador con mapa de errores propio (WebSocket, MQTT, registro de sesión, manifiesto) |
+| `tests/contract_conformance.rs` | Cada esquema tiene DTO o dueño declarado. Cada ejemplo válido se decodifica, se vuelve a escribir, valida contra su esquema (`jsonschema`) y es el mismo documento. Cada ejemplo inválido se rechaza. Tres comparaciones con el esquema, descritas en «Diferencias con los esquemas JSON»: mutaciones de un nodo de cada ejemplo, valores de los esquemas (versión rápida en cada ejecución, versión completa a petición) y reglas que ningún valor de esquema alcanza |
+| `tests/numbers_by_value.rs` | Enteros escritos `12.0` en cada decodificador con mapa de errores propio; cotas comprobadas antes de redondear a binary32; límites de tamaño inclusivos (262 144 bytes en WebSocket, 65 536 en MQTT); cero negativo leído bit a bit, también dentro de un registro de sesión |
+| `tests/identifiers.rs` | Identificadores, versiones, resúmenes, fechas y tripleta de destino frente a los patrones de `contracts/jsonschema/`, con cadenas generadas con semilla fija alrededor de valores válidos y de las longitudes límite |
+| `tests/decoders_keep_json_types.rs` | El paso 4 en cada decodificador con mapa de errores propio (WebSocket, MQTT, registro de sesión, manifiesto) |
 | `tests/vectors.rs` | `ws-binary-frames.json`, `session-log-chain.*` (22 casos, en una pasada y por trozos de 1, 7, 64 y 4096 bytes), `state-hash.json`, `signed-envelope.json`, `ed25519-small-order-keys.json`, `hand-poses.json` |
 | `tests/signed_documents.rs` | Firma (carga alterada, firma alterada, `key_id` desconocido o sin uso, base64url mal formado), orden de los pasos, boleto (válido, aún no vigente, vencido, otro dispositivo, otro *tenant*, otro caso), elección del permiso de sesión, manifiesto OTA |
 | `tests/properties.rs` | Con semilla fija: expansión determinista de guiones, tiempos monótonos, cota de continuidad de la interpolación; alteración, borrado, reordenación y truncado de registros; ida y vuelta de *topics* e identificadores hostiles |
-| Pruebas unitarias de cada módulo | Reglas de cada DTO, cadena, tramas binarias, mano sintética (longitud de huesos, apertura de pinza, espejo), matemática |
+| Pruebas unitarias de cada módulo | Reglas de cada DTO, cadena, tramas binarias, mano sintética (longitud de huesos, apertura de pinza, espejo), matemática, números por valor |
 
 La cota de continuidad de `tests/properties.rs`: entre dos fotogramas clave separados `T`
 segundos, una articulación no se mueve entre cuadros consecutivos más de
@@ -167,40 +213,55 @@ que la cota se alcanza en una traslación pura y que un paso `step` la supera.
 ## Cifras
 
 Medido en este contenedor: 4 CPU virtuales (`nproc` = 4), «Intel(R) Xeon(R) Processor» según
-`lscpu`, 15,7 GiB de memoria, `rustc` 1.97.0. No son objetivos ni garantías.
+`/proc/cpuinfo`, @@MEM@@ de memoria, `rustc` @@RUSTC@@. No son objetivos ni garantías.
 
 | Cifra | Valor | Orden |
 |---|---|---|
-| Pruebas | 191 superadas, 1 ignorada (la de medidas) | `cargo test -p starkpel-core` |
-| Mutantes de ejemplos juzgados | 82 422 | `cargo test -p starkpel-core --test contract_conformance -- --nocapture` |
-| Verificación de un registro de 20 002 registros (8,2 MiB) | 0,24 a 0,26 s en 4 ejecuciones (unos 80 000 registros/s, 32 a 34 MiB/s) | `cargo test -p starkpel-core --release --test properties measurements -- --ignored --nocapture` |
-| `decode_client_frame` del ejemplo `hand-frame.json` (2495 bytes) | 20 a 21 µs | la misma |
-| Expansión de un guion | 0,28 a 0,29 µs por cuadro de manos | la misma |
+| Pruebas | @@TESTS@@ | `cargo test -p starkpel-core` |
+| Mutantes de un nodo de los ejemplos, juzgados contra el esquema | @@MUT_EXAMPLES@@ | `cargo test -p starkpel-core --test contract_conformance -- --nocapture` |
+| Mutantes con valores de los esquemas, versión rápida | @@MUT_QUICK@@ | la misma |
+| Mutantes con valores de los esquemas, versión completa | @@MUT_FULL@@ | `cargo test -p starkpel-core --release --test contract_conformance schema_values_full -- --ignored --nocapture` |
+| Cadenas comparadas con los patrones del contrato | @@IDS@@ | `cargo test -p starkpel-core --test identifiers -- --nocapture` |
+| Verificación de un registro de 20 002 registros (8,2 MiB) | @@VERIFY@@ | `cargo test -p starkpel-core --release --test properties measurements -- --ignored --nocapture` |
+| `decode_client_frame` del ejemplo `hand-frame.json` (2495 bytes) | @@DECODE@@ | la misma |
+| Expansión de un guion | @@EXPAND@@ | la misma |
 
-Las tres últimas usan un solo hilo. El registro medido se construye con los registros del vector
-del contrato repetidos; un registro real con cuadros de manos a tasa completa tendrá otra
-proporción de tipos de registro y no se ha medido.
+Las tres últimas usan un solo hilo; la versión completa de los valores de esquema reparte los
+esquemas entre los 4 hilos. El registro medido se construye con los registros del vector del
+contrato repetidos; un registro real con cuadros de manos a tasa completa tendrá otra proporción
+de tipos de registro y no se ha medido.
 
 ## Límites / no implementado
 
-- **Enteros con parte fraccionaria.** Un miembro entero escrito `12.0` se rechaza aunque JSON
-  Schema lo acepte. Los escritores de este repositorio en Rust no lo producen. Un escritor en
-  otro lenguaje que calcule un entero con una división en coma flotante sí puede producirlo y
-  su mensaje sería rechazado aquí aunque valide contra el esquema. No está resuelto.
+- **Números muy pequeños en miembros binary32.** `scale` y los radios se guardan en binary32.
+  Un valor positivo menor que el menor binary32 (unos 1,4 × 10⁻⁴⁵) se rechaza aunque el esquema
+  lo acepte, porque se guardaría como 0 y el contrato exige más que 0. No tiene sentido físico
+  (son metros y factores de escala), pero es una diferencia con el esquema.
+- **Cero negativo en documentos mixtos.** Si un documento escribe un miembro entero como cero
+  negativo (`-0`, `-0.0`), sus miembros de coma flotante escritos `-0.0` se leen como cero
+  positivo (ver «Cero negativo»). Los codificadores de este *crate* no escriben enteros así.
 - **`view_set` sin validar aquí.** Ver arriba.
 - **Sin entrada ni salida.** `session_log` no abre archivos, no hace `fsync` ni rota registros;
   `mqtt` no tiene cliente; `ws` no tiene servidor. Eso pertenece a otros *crates*.
 - **Sin sensores ni SDK propietarios.** `hand` y `peripheral` son los tipos; las fuentes de
   datos son de otros *crates*.
 - **Carga del paquete de caso.** Solo los pasos sobre el manifiesto. La firma del manifiesto se
-  verifica con `crypto::verify_detached` (o `KeyRing::verify` con el uso `Bundle`); el orden completo de la carga y la comprobación de los
-  blobs (pasos 3 a 5, 8 y 9) son de quien carga el paquete.
+  verifica con `crypto::verify_detached` (o `KeyRing::verify` con el uso `Bundle`); el orden
+  completo de la carga y la comprobación de los blobs (pasos 3 a 5, 8 y 9) son de quien carga
+  el paquete.
+- **Reloj de pared.** `SystemWallClock` devuelve la época Unix si el reloj del sistema queda
+  fuera de los años 0000 a 9999. En ese instante ningún boleto es válido todavía, pero tampoco
+  ha caducado nada (un manifiesto OTA, una petición de orden). Decidir si el reloj es fiable
+  (`specs/signed-documents.md`, sección 6.3) es tarea de quien llama; este *crate* no lo decide.
 - **`line_too_long`.** El contrato no trae un vector para esta causa; solo la cubre una prueba
   unitaria de este *crate*.
 - **Expansión de guiones entre implementaciones.** No hay un vector del contrato con las
   posiciones esperadas de una expansión; la coincidencia con otra implementación dentro de la
   tolerancia que pide la especificación no está comprobada.
 - **Sin *fuzzing* guiado por cobertura.** Las mutaciones y las propiedades usan semillas fijas.
-- **Coste de decodificar.** Cada documento se recorre tres veces (análisis estricto,
-  decodificación tipada, comparación de tipos). Solo se ha medido lo de la tabla.
+  Las pruebas de mutación del código (introducir un defecto y ver qué prueba lo detecta) se
+  hicieron a mano durante la revisión; no hay una herramienta que las repita.
+- **Coste de decodificar.** Cada documento se recorre cuatro veces (análisis estricto,
+  conversión de números, decodificación tipada, comparación de tipos). Solo se ha medido lo de
+  la tabla.
 - **Sin `no_std`.**

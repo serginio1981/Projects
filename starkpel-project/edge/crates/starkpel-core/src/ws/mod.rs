@@ -1540,8 +1540,8 @@ pub fn decode_server_frame(frame: &[u8]) -> Result<ServerFrame, ServerFrameError
             }
         }
     }
-    let message: ServerMessage =
-        strict_json::from_value(&document).map_err(|e| ServerFrameError::Contract(e.to_string()))?;
+    let message: ServerMessage = strict_json::from_value(&document)
+        .map_err(|e| ServerFrameError::Contract(e.to_string()))?;
     message
         .validate()
         .map_err(|e| ServerFrameError::Contract(e.to_string()))?;

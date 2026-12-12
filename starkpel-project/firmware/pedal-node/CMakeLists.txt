@@ -113,6 +113,15 @@ if(UNIX)
   set_tests_properties(test_sim_tcp PROPERTIES TIMEOUT 120)
 endif()
 
+# A check that cannot run here is registered all the same, so that CTest shows
+# it as "Skipped" with the reason instead of leaving it out without a word.
+function(pn_add_skipped_test name reason)
+  message(WARNING "${name} will be reported as SKIPPED: ${reason}")
+  add_test(NAME ${name}
+    COMMAND ${CMAKE_COMMAND} -E echo "PN_SKIPPED: ${name} not run: ${reason}")
+  set_tests_properties(${name} PROPERTIES SKIP_REGULAR_EXPRESSION "PN_SKIPPED")
+endfunction()
+
 # Static constraints of the portable core (allowed headers, no dynamic memory,
 # no floating point, no unexpected external symbols).
 add_test(NAME core_source_constraints
@@ -125,6 +134,8 @@ if(CMAKE_NM)
             -DPN_NM=${CMAKE_NM}
             -DPN_LIBRARY=$<TARGET_FILE:pn_core>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_core_symbols.cmake)
+else()
+  pn_add_skipped_test(core_external_symbols "nm not found (CMAKE_NM is empty)")
 endif()
 
 # The template port must refuse to compile until somebody implements it...
@@ -149,6 +160,8 @@ if(CMAKE_NM)
             -DPN_CC=${CMAKE_C_COMPILER}
             -DPN_NM=${CMAKE_NM}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_template_port.cmake)
+else()
+  pn_add_skipped_test(template_port_matches_hal "nm not found (CMAKE_NM is empty)")
 endif()
 
 # ---------------------------------------------------------------------------

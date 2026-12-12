@@ -10,6 +10,10 @@
 //!
 //! `tests/contract_conformance.rs` checks both through [`starkpel_core::decode`]; here every
 //! decoder with its own error mapping is driven with the examples of the contracts.
+//!
+//! A third one came with the first fix: reading `-0.0` as the integer 0 lost the sign of a
+//! binary32 negative zero, so a hand frame written to a session log was not read back bit for
+//! bit.
 
 mod common;
 
@@ -20,8 +24,8 @@ use starkpel_core::hand::HandFrame;
 use starkpel_core::manifest::{decode_manifest, ManifestError};
 use starkpel_core::mqtt::{self, MqttMessage, Received, Rejection, MAX_PAYLOAD_BYTES};
 use starkpel_core::session_log::{
-    parse_record, record_conforms, split_lines, verify_log_bytes, InvalidReason, RecordError,
-    Verdict,
+    parse_record, record_conforms, split_lines, verify_log_bytes, InvalidReason, LogBody,
+    RecordError, Verdict,
 };
 use starkpel_core::ws::{
     decode_client_frame, decode_server_frame, ServerFrame, WsErrorCode,
@@ -235,7 +239,10 @@ fn session_log_records_keep_the_integer_literal_rule_only_for_seq_and_t_ns() {
 
     let (with_fractions, count) =
         integers_as_floats(&json_of(lines[1], "vector record 1"), &["seq", "t_ns"]);
-    assert!(count >= 1, "vector record 1 has no integer besides seq and t_ns");
+    assert!(
+        count >= 1,
+        "vector record 1 has no integer besides seq and t_ns"
+    );
     let mut document = json_of(&with_fractions, "rewritten record");
     document["prev"] = Value::from(crypto::sha256_hex(first));
     let mut log = first.to_vec();
@@ -284,7 +291,9 @@ fn numbers_keep_their_value_through_the_typed_decoding() {
         let other = read(count, offset, "0.1").unwrap_or_else(|e| panic!("{count} {offset}: {e}"));
         assert_eq!(other, sample, "{count} {offset}");
     }
-    // Negative zero is zero; in an untyped member it is written back as `0`.
+    // In an integer member a negative zero is the integer 0. A document that has one is read
+    // with every negative zero as 0 (see `negative_zero_is_read_back_bit_for_bit` for the
+    // documents that do not).
     let zero = read("-0", "-0.0", "-0.0").expect("negative zero");
     assert_eq!((zero.count, zero.offset), (0, 0));
     assert!(zero.ratio == 0.0 && zero.ratio.is_sign_positive());
@@ -350,10 +359,7 @@ fn transform(member: &str, value: &str) -> Result<Transform, starkpel_core::Deco
 fn bounds_are_checked_on_the_number_that_was_written() {
     // On the bound: accepted, and the stored binary32 is the bound.
     assert_eq!(transform("scale", "1000").expect("maximum").scale, 1000.0);
-    assert_eq!(
-        transform("scale", "1000.0").expect("maximum").scale,
-        1000.0
-    );
+    assert_eq!(transform("scale", "1000.0").expect("maximum").scale, 1000.0);
     assert_eq!(
         transform("translation", "[-1000000,1e6,0]")
             .expect("bounds")
@@ -410,7 +416,10 @@ fn bounds_are_checked_on_the_number_that_was_written() {
     };
     assert!(with("/hands/0/confidence", json!(1)).is_ok(), "{file}");
     assert!(with("/hands/0/confidence", json!(0)).is_ok(), "{file}");
-    assert!(with("/hands/0/joints/25/2", json!(-1.0e6)).is_ok(), "{file}");
+    assert!(
+        with("/hands/0/joints/25/2", json!(-1.0e6)).is_ok(),
+        "{file}"
+    );
     for (pointer, value) in [
         ("/hands/0/confidence", json!(1.000000001)),
         ("/hands/0/confidence", json!(-1e-50)),
@@ -463,4 +472,78 @@ fn size_limits_are_inclusive() {
         ),
         "{file}: one byte over the limit"
     );
+}
+
+/// Sets one coordinate of the first hand to the binary32 negative zero.
+fn with_negative_zero(frame: &HandFrame) -> HandFrame {
+    let mut changed = frame.clone();
+    let hand = changed.hands.first_mut().expect("the example has a hand");
+    hand.joints[3][1] = -0.0;
+    hand.joints[7][0] = 0.0;
+    changed
+}
+
+fn zero_bits(frame: &HandFrame) -> (u32, u32) {
+    let joints = &frame.hands[0].joints;
+    (joints[3][1].to_bits(), joints[7][0].to_bits())
+}
+
+const NEGATIVE_THEN_POSITIVE_ZERO: (u32, u32) = (0x8000_0000, 0);
+
+/// A negative zero is written `-0.0` by every encoder of this crate and comes back as the same
+/// bits: state hashes are over bit patterns and a replay injects the frames of the log again.
+#[test]
+fn negative_zero_is_read_back_bit_for_bit() {
+    // A hand frame on its own.
+    let bytes = read_contract("examples/valid/hand-frame/one-right-hand-open.json");
+    let frame: HandFrame = decode(&bytes).expect("valid example");
+    let changed = with_negative_zero(&frame);
+    let written = serde_json::to_string(&changed).expect("frame");
+    assert_eq!(
+        written.matches(",-0.0,").count(),
+        1,
+        "the encoder writes the sign: {written}"
+    );
+    let back: HandFrame = decode(written.as_bytes()).expect("what was written is read");
+    assert_eq!(zero_bits(&back), NEGATIVE_THEN_POSITIVE_ZERO);
+    assert_eq!(serde_json::to_string(&back).expect("frame"), written);
+    // The integer spelling of a negative zero is the same number for a binary32 member.
+    let other = written.replacen(",-0.0,", ",-0,", 1);
+    let back: HandFrame = decode(other.as_bytes()).expect("`-0` in a coordinate");
+    assert_eq!(zero_bits(&back), NEGATIVE_THEN_POSITIVE_ZERO);
+
+    // The same frame inside a session-log record (`input_hands`), through the reader of the
+    // log and through the second layer of the chain verifier.
+    let line = read_contract("examples/valid/session-log-record/vector-2-input-hands.json");
+    let line = serde_json::to_vec(&json_of(&line, "input_hands example")).expect("compact");
+    let mut record = parse_record(&line).expect("valid example");
+    let LogBody::InputHands(input) = &mut record.body else {
+        panic!("vector-2-input-hands.json is not an input_hands record");
+    };
+    input.frame = with_negative_zero(&input.frame);
+    let written = serde_json::to_string(&record).expect("record");
+    assert_eq!(written.matches(",-0.0,").count(), 1, "{written}");
+    assert!(record_conforms(record.seq, written.as_bytes()));
+    let back = parse_record(written.as_bytes()).expect("what was written is read");
+    let LogBody::InputHands(input) = &back.body else {
+        panic!("the kind changed");
+    };
+    assert_eq!(zero_bits(&input.frame), NEGATIVE_THEN_POSITIVE_ZERO);
+    assert_eq!(serde_json::to_string(&back).expect("record"), written);
+
+    // An integer member written as a negative zero is still the integer 0 (JSON Schema reads
+    // it so); the record conforms and its other members are read.
+    let mut document = json_of(written.as_bytes(), "record");
+    document["data"]["tick"] = Value::from(0);
+    let text = serde_json::to_string(&document).expect("record");
+    let needle = "\"tick\":0";
+    assert_eq!(text.matches(needle).count(), 1, "{text}");
+    let negative_tick = text.replacen(needle, "\"tick\":-0.0", 1);
+    let back = parse_record(negative_tick.as_bytes()).expect("`-0.0` is the integer 0");
+    let LogBody::InputHands(input) = &back.body else {
+        panic!("the kind changed");
+    };
+    assert_eq!(input.tick, 0);
+    // `seq` and `t_ns` keep their own rule: `-0` is an integer literal, `-0.0` is not.
+    assert!(parse_record(text.replacen("\"seq\":2", "\"seq\":2.0", 1).as_bytes()).is_err());
 }

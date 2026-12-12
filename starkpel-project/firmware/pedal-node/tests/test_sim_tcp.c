@@ -792,6 +792,61 @@ static void test_reconnect_boots_the_node_again(void)
     PN_CHECK(wait_for(&g_peer, is_event, PN_EVENT_STOP_RELEASED, &it, WAIT_MS));
 }
 
+/* Value of one counter in the last STATS line, or -1. */
+static long stats_value(const peer_t *p, const char *key)
+{
+    char pattern[64];
+    const char *at;
+
+    (void)snprintf(pattern, sizeof pattern, " %s=", key);
+    at = strstr(p->last_stats, pattern);
+    return (at == NULL) ? -1L : strtol(at + strlen(pattern), NULL, 10);
+}
+
+/*
+ * The simulator process is held up for longer than its catch-up limit
+ * (100 ms) but for less than the watchdog timeout: it must not replay the
+ * lost ticks as if the node had sampled its inputs all along. The
+ * millisecond counter jumps and the node treats it as a blind interval:
+ * stop asserted again, with its EVENT, and released 50 ms later.
+ */
+static void test_held_up_simulator_is_a_blind_interval(void)
+{
+    struct timespec nap;
+    uint64_t settle_until;
+    uint32_t uptime_before;
+    long gaps_before;
+    rx_item_t it;
+
+    REQUIRE_SIM();
+    /* Settle: read what is pending, so that the last STATUS seen is recent. */
+    settle_until = now_ms() + 60u;
+    while (now_ms() < settle_until) {
+        (void)next_frame(&g_peer, &it, 10);
+    }
+    command(&g_peer, "stats", "OK stats");
+    gaps_before = stats_value(&g_peer, "sample_gaps");
+    PN_CHECK(gaps_before >= 0L);
+    PN_CHECK_EQ(stats_value(&g_peer, "inputs"), 0u);
+    uptime_before = g_peer.last_status_uptime;
+
+    PN_CHECK(kill(g_peer.pid, SIGSTOP) == 0);
+    nap.tv_sec = 0;
+    nap.tv_nsec = 300000000L;
+    (void)nanosleep(&nap, NULL);
+    PN_CHECK(kill(g_peer.pid, SIGCONT) == 0);
+
+    PN_CHECK(wait_for(&g_peer, is_event, PN_EVENT_STOP_ASSERTED, &it, WAIT_MS));
+    PN_CHECK_EQ(it.frame.payload.event.inputs, PN_INPUT_STOP_ASSERTED);
+    printf("  node clock across a 300 ms hold-up of the process: +%lu ms since the last STATUS\n",
+           (unsigned long)(it.frame.payload.event.uptime_ms - uptime_before));
+    PN_CHECK((it.frame.payload.event.uptime_ms - uptime_before) >= 250u);
+    PN_CHECK(wait_for(&g_peer, is_event, PN_EVENT_STOP_RELEASED, &it, WAIT_MS));
+    command(&g_peer, "stats", "OK stats");
+    PN_CHECK(stats_value(&g_peer, "sample_gaps") > gaps_before);
+    PN_CHECK_EQ(stats_value(&g_peer, "tx_frames_dropped"), 0u);
+}
+
 static void test_link_invariants_and_quit(void)
 {
     int status = 0;
@@ -862,6 +917,7 @@ int main(int argc, char **argv)
     PN_RUN(test_host_timeout_and_recovery);
     PN_RUN(test_watchdog_reset_after_a_stalled_loop);
     PN_RUN(test_reconnect_boots_the_node_again);
+    PN_RUN(test_held_up_simulator_is_a_blind_interval);
     PN_RUN(test_link_invariants_and_quit);
 
     result = pn_test_finish();

@@ -340,7 +340,10 @@ mod tests {
         .unwrap();
         assert_eq!(n.p, [-1.0e6, 1.0e6, 0.1]);
         assert_eq!(n.list, vec![[1.0, 2.0, 3.0], [-1.0e6, 0.0, 1.0e6]]);
-        assert_eq!((n.q, n.oq), ([-1.0, 1.0, 0.0, 0.5], Some([0.0, 0.0, 0.0, 1.0])));
+        assert_eq!(
+            (n.q, n.oq),
+            ([-1.0, 1.0, 0.0, 0.5], Some([0.0, 0.0, 0.0, 1.0]))
+        );
         assert_eq!((n.u, n.ou, n.s, n.r), (1.0, Some(0.0), 1000.0, 10.0));
         assert_eq!(read(r#"{"s":999.99999999999}"#).unwrap().s, 1000.0);
         assert_eq!(read(r#"{"u":0.99999999999}"#).unwrap().u, 1.0);
