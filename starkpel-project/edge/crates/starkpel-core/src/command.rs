@@ -60,7 +60,12 @@ str_enum! {
 
 /// A command for the runtime.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "name", content = "params", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(
+    tag = "name",
+    content = "params",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
 pub enum RuntimeCommand {
     /// Selects the interaction tool.
     SetTool {
@@ -75,13 +80,25 @@ pub enum RuntimeCommand {
     /// Controls the playback of the motion sequence; at least one member is present.
     Playback {
         /// Play or pause.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional",
+            skip_serializing_if = "Option::is_none"
+        )]
         playing: Option<bool>,
         /// Seek to a phase position.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional",
+            skip_serializing_if = "Option::is_none"
+        )]
         phase: Option<f64>,
         /// Playback speed factor, 0.05 to 4.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional",
+            skip_serializing_if = "Option::is_none"
+        )]
         speed: Option<f64>,
     },
     /// Undoes the last destructive action.
@@ -225,7 +242,10 @@ mod tests {
                 RuntimeCommand::SetTool { tool: Tool::Clip },
                 json!({"name": "set_tool", "params": {"tool": "clip"}}),
             ),
-            (RuntimeCommand::Undo {}, json!({"name": "undo", "params": {}})),
+            (
+                RuntimeCommand::Undo {},
+                json!({"name": "undo", "params": {}}),
+            ),
             (
                 RuntimeCommand::Playback {
                     playing: Some(false),
@@ -295,7 +315,9 @@ mod tests {
         // Unknown names and values.
         assert!(parse(json!({"name": "self_destruct", "params": {}})).is_err());
         assert!(parse(json!({"name": "arm_tool", "params": {"tool": "measure"}})).is_err());
-        assert!(parse(json!({"name": "set_operator", "params": {"user_id": "a@b.example"}})).is_err());
+        assert!(
+            parse(json!({"name": "set_operator", "params": {"user_id": "a@b.example"}})).is_err()
+        );
         // Optional members may not be null; the required nullable one may not be missing.
         assert!(parse(json!({"name": "playback", "params": {"playing": null}})).is_err());
         assert!(parse(json!({"name": "start_recording", "params": {}})).is_err());

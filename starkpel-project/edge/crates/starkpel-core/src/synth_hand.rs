@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use glam::{DQuat, DVec3, Quat, Vec3};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::hand::{Finger, Hand, HandJoint, Handedness, JOINT_COUNT};
@@ -97,14 +97,14 @@ pub struct PosePlacement {
     pub orientation: Quat,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct PosesFile {
     units: String,
     joint_names: Vec<String>,
     right: BTreeMap<String, PoseEntry>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct PoseEntry {
     joints: Vec<[f64; 3]>,
 }
@@ -282,7 +282,11 @@ fn lerp_f64(a: DVec3, b: DVec3, w: f64) -> DVec3 {
     a * (1.0 - w) + b * w
 }
 
-fn place_f64(canonical: &[DVec3; JOINT_COUNT], position: DVec3, orientation: DQuat) -> PlacedJoints {
+fn place_f64(
+    canonical: &[DVec3; JOINT_COUNT],
+    position: DVec3,
+    orientation: DQuat,
+) -> PlacedJoints {
     canonical.map(|c| (position + orientation * c).as_vec3())
 }
 
@@ -409,7 +413,10 @@ mod tests {
     fn bones_form_a_tree_over_all_joints() {
         let mut reached = vec![HandJoint::Palm];
         for (parent, child) in BONES {
-            assert!(reached.contains(&parent), "{parent:?} used before being reached");
+            assert!(
+                reached.contains(&parent),
+                "{parent:?} used before being reached"
+            );
             assert!(!reached.contains(&child), "{child:?} reached twice");
             reached.push(child);
         }
@@ -457,7 +464,8 @@ mod tests {
 
     #[test]
     fn poses_have_the_expected_finger_extension() {
-        let ratio = |kind, finger| extension_ratio(&hand().canonical(kind, Handedness::Right), finger);
+        let ratio =
+            |kind, finger| extension_ratio(&hand().canonical(kind, Handedness::Right), finger);
         for finger in Finger::ALL {
             assert!(ratio(PoseKind::Flat, finger) > 0.99);
             assert!(ratio(PoseKind::Open, finger) > 0.99);
@@ -503,7 +511,8 @@ mod tests {
         // +90 degrees about Y sends -Z (finger direction) to -X.
         let orientation = Quat::from_rotation_y(FRAC_PI_2);
         let right = hand().canonical(PoseKind::Flat, Handedness::Right);
-        let placed_left = hand().pose_joints(PoseKind::Flat, Handedness::Left, position, orientation);
+        let placed_left =
+            hand().pose_joints(PoseKind::Flat, Handedness::Left, position, orientation);
         for (i, r) in right.iter().enumerate() {
             let mirrored = Vec3::new(-r.x, r.y, r.z);
             let expected = position + orientation * mirrored;
@@ -628,7 +637,10 @@ mod tests {
         let mut doc: serde_json::Value = serde_json::from_str(HAND_POSES_JSON).unwrap();
         doc["units"] = "mm".into();
         let err = SynthHand::from_json(&doc.to_string()).unwrap_err();
-        assert!(matches!(err, SynthHandError::Content(ref m) if m.contains("units")), "{err}");
+        assert!(
+            matches!(err, SynthHandError::Content(ref m) if m.contains("units")),
+            "{err}"
+        );
 
         let mut doc: serde_json::Value = serde_json::from_str(HAND_POSES_JSON).unwrap();
         doc["joint_names"].as_array_mut().unwrap().swap(0, 1);
@@ -640,7 +652,10 @@ mod tests {
         let mut doc: serde_json::Value = serde_json::from_str(HAND_POSES_JSON).unwrap();
         doc["right"].as_object_mut().unwrap().remove("fist");
         let err = SynthHand::from_json(&doc.to_string()).unwrap_err();
-        assert!(matches!(err, SynthHandError::Content(ref m) if m.contains("fist")), "{err}");
+        assert!(
+            matches!(err, SynthHandError::Content(ref m) if m.contains("fist")),
+            "{err}"
+        );
 
         let mut doc: serde_json::Value = serde_json::from_str(HAND_POSES_JSON).unwrap();
         doc["right"]["open"]["joints"].as_array_mut().unwrap().pop();
@@ -652,7 +667,10 @@ mod tests {
         let mut doc: serde_json::Value = serde_json::from_str(HAND_POSES_JSON).unwrap();
         doc["right"]["open"]["joints"][0] = serde_json::json!([0.0, 0.01, 0.0]);
         let err = SynthHand::from_json(&doc.to_string()).unwrap_err();
-        assert!(matches!(err, SynthHandError::Content(ref m) if m.contains("origin")), "{err}");
+        assert!(
+            matches!(err, SynthHandError::Content(ref m) if m.contains("origin")),
+            "{err}"
+        );
 
         let mut doc: serde_json::Value = serde_json::from_str(HAND_POSES_JSON).unwrap();
         doc["right"]["open"]["joints"][7] = serde_json::json!([62.0, 0.0, 0.0]);
@@ -661,7 +679,13 @@ mod tests {
             Err(SynthHandError::Content(_))
         ));
 
-        assert!(matches!(SynthHand::from_json("{"), Err(SynthHandError::Json(_))));
-        assert!(matches!(SynthHand::from_json("{}"), Err(SynthHandError::Json(_))));
+        assert!(matches!(
+            SynthHand::from_json("{"),
+            Err(SynthHandError::Json(_))
+        ));
+        assert!(matches!(
+            SynthHand::from_json("{}"),
+            Err(SynthHandError::Json(_))
+        ));
     }
 }

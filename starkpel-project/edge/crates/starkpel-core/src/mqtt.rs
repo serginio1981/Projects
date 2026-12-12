@@ -18,9 +18,7 @@ use crate::common::{
 };
 use crate::crypto::{Sha256Hex, SignedEnvelope, TicketError};
 use crate::error::{check, ContractError, Validate};
-use crate::ids::{
-    CanonicalUuid, CaseId, DeviceId, Semver, SessionId, TenantId, TicketId, UserId,
-};
+use crate::ids::{CanonicalUuid, CaseId, DeviceId, Semver, SessionId, TenantId, TicketId, UserId};
 use crate::serde_util::{nullable, optional};
 use crate::strict_json;
 use crate::time::Timestamp;
@@ -244,7 +242,11 @@ pub fn parse_topic(topic: &str) -> Result<ParsedTopic, TopicError> {
     // The longest suffix has three levels; one more is enough to detect an extra level.
     let rest: Vec<&str> = levels.take(4).collect();
     let kind = TopicKind::from_levels(&rest)?;
-    Ok(ParsedTopic { tenant, device, kind })
+    Ok(ParsedTopic {
+        tenant,
+        device,
+        kind,
+    })
 }
 
 /// Topic names of one device: `starkpel/v1/{tenant}/devices/{device}/...`.
@@ -263,7 +265,11 @@ impl Topics {
     #[must_use]
     pub fn new(tenant: TenantId, device: DeviceId) -> Self {
         let prefix = format!("{TOPIC_ROOT}/{tenant}/devices/{device}");
-        Self { tenant, device, prefix }
+        Self {
+            tenant,
+            device,
+            prefix,
+        }
     }
 
     /// The tenant.
@@ -676,7 +682,10 @@ impl Validate for ShadowDesired {
         check::max_items("withdrawn_cases", self.withdrawn_cases.len(), 256)?;
         check::each("withdrawn_cases", &self.withdrawn_cases)?;
         if DESIRED_KNOWN_MEMBERS.len() + self.extensions.len() > DESIRED_MAX_MEMBERS {
-            return check::fail("", format!("at most {DESIRED_MAX_MEMBERS} top-level members"));
+            return check::fail(
+                "",
+                format!("at most {DESIRED_MAX_MEMBERS} top-level members"),
+            );
         }
         for name in self.extensions.keys() {
             if !check::snake_name(name, 47) {
@@ -719,8 +728,16 @@ impl DesiredError {
     #[must_use]
     pub fn new(version: u64, code: DesiredErrorCode, message: &str) -> Self {
         let message = clip_message(message);
-        let message = if message.is_empty() { code.as_str().to_owned() } else { message };
-        Self { version, code, message }
+        let message = if message.is_empty() {
+            code.as_str().to_owned()
+        } else {
+            message
+        };
+        Self {
+            version,
+            code,
+            message,
+        }
     }
 }
 
@@ -843,9 +860,11 @@ impl Validate for TicketStatus {
                     "must be present when accepted",
                 )
             }
-            TicketVerdict::Rejected => {
-                check::ensure(self.error.is_some(), "error", "must be present when rejected")
-            }
+            TicketVerdict::Rejected => check::ensure(
+                self.error.is_some(),
+                "error",
+                "must be present when rejected",
+            ),
         }
     }
 }
@@ -947,9 +966,10 @@ impl Validate for ReportedPeripheral {
             "must be true when the peripheral is not connected",
         )?;
         match &self.fw_version {
-            Some(v) if !is_firmware_version(v) => {
-                check::fail("fw_version", "must be three numbers of 1 to 3 digits joined by dots")
-            }
+            Some(v) if !is_firmware_version(v) => check::fail(
+                "fw_version",
+                "must be three numbers of 1 to 3 digits joined by dots",
+            ),
             _ => Ok(()),
         }
     }
@@ -1046,7 +1066,11 @@ impl Validate for ShadowReported {
     fn validate(&self) -> Result<(), ContractError> {
         check::int_range("version", self.version, 1, crate::MAX_SAFE_INTEGER)?;
         check::u53("desired_version_applied", self.desired_version_applied)?;
-        check::max_items("desired_ignored_fields", self.desired_ignored_fields.len(), 32)?;
+        check::max_items(
+            "desired_ignored_fields",
+            self.desired_ignored_fields.len(),
+            32,
+        )?;
         check::unique("desired_ignored_fields", &self.desired_ignored_fields)?;
         for (i, name) in self.desired_ignored_fields.iter().enumerate() {
             if !check::snake_name(name, 47) {
@@ -1198,16 +1222,42 @@ impl Validate for TelemetryMetrics {
         check_period("period_s", self.period_s)?;
         check::u53("uptime_s", self.uptime_s)?;
         check::nested("system", &self.system)?;
-        check::int_range("runtime.ws_clients", u64::from(self.runtime.ws_clients), 0, 1024)?;
+        check::int_range(
+            "runtime.ws_clients",
+            u64::from(self.runtime.ws_clients),
+            0,
+            1024,
+        )?;
         for (name, v) in [
             ("runtime.ticks_total", self.runtime.ticks_total),
-            ("runtime.tick_overruns_total", self.runtime.tick_overruns_total),
-            ("runtime.frames_emitted_total", self.runtime.frames_emitted_total),
-            ("tracking.hand_frames_total", self.tracking.hand_frames_total),
-            ("tracking.tracking_losses_total", self.tracking.tracking_losses_total),
-            ("peripheral.frames_ok_total", self.peripheral.frames_ok_total),
-            ("peripheral.frames_rejected_total", self.peripheral.frames_rejected_total),
-            ("peripheral.link_losses_total", self.peripheral.link_losses_total),
+            (
+                "runtime.tick_overruns_total",
+                self.runtime.tick_overruns_total,
+            ),
+            (
+                "runtime.frames_emitted_total",
+                self.runtime.frames_emitted_total,
+            ),
+            (
+                "tracking.hand_frames_total",
+                self.tracking.hand_frames_total,
+            ),
+            (
+                "tracking.tracking_losses_total",
+                self.tracking.tracking_losses_total,
+            ),
+            (
+                "peripheral.frames_ok_total",
+                self.peripheral.frames_ok_total,
+            ),
+            (
+                "peripheral.frames_rejected_total",
+                self.peripheral.frames_rejected_total,
+            ),
+            (
+                "peripheral.link_losses_total",
+                self.peripheral.link_losses_total,
+            ),
             ("queue.pending_messages", self.queue.pending_messages),
             ("queue.pending_bytes", self.queue.pending_bytes),
             ("queue.dropped_total", self.queue.dropped_total),
@@ -1388,11 +1438,20 @@ impl Validate for DeviceEvent {
     fn validate(&self) -> Result<(), ContractError> {
         match self {
             DeviceEvent::SessionStarted { case, .. } => check::nested("case", case),
-            DeviceEvent::SessionEnded { duration_s, record_count, .. } => {
+            DeviceEvent::SessionEnded {
+                duration_s,
+                record_count,
+                ..
+            } => {
                 check::num_range("duration_s", *duration_s, 0.0, 604_800.0)?;
                 check::int_range("record_count", *record_count, 2, crate::MAX_SAFE_INTEGER)
             }
-            DeviceEvent::Alarm { code, state, message, .. } => {
+            DeviceEvent::Alarm {
+                code,
+                state,
+                message,
+                ..
+            } => {
                 check::str_len("message", message, 1, MAX_MESSAGE_CHARS)?;
                 // Section 8 (not expressible in the schema as written).
                 check::ensure(
@@ -1586,11 +1645,17 @@ impl Serialize for CommandRequest {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let params = match &self.command {
             DeviceCommand::Ping => ParamsOut::Ping {},
-            DeviceCommand::SyncCases { reverify } => ParamsOut::SyncCases { reverify: *reverify },
+            DeviceCommand::SyncCases { reverify } => ParamsOut::SyncCases {
+                reverify: *reverify,
+            },
             DeviceCommand::RunSelfTest { tests } => ParamsOut::RunSelfTest { tests },
-            DeviceCommand::CollectDiagnostics { include_logs, max_bytes } => {
-                ParamsOut::CollectDiagnostics { include_logs: *include_logs, max_bytes: *max_bytes }
-            }
+            DeviceCommand::CollectDiagnostics {
+                include_logs,
+                max_bytes,
+            } => ParamsOut::CollectDiagnostics {
+                include_logs: *include_logs,
+                max_bytes: *max_bytes,
+            },
             DeviceCommand::StartOta { manifest } => ParamsOut::StartOta { manifest },
         };
         let mut out = serializer.serialize_struct("CommandRequest", 5)?;
@@ -1621,8 +1686,11 @@ impl<'de> Deserialize<'de> for CommandRequest {
             DeviceCommandName::Ping => {
                 from_value::<PingParams>(raw.params).map(|PingParams {}| DeviceCommand::Ping)
             }
-            DeviceCommandName::SyncCases => from_value::<SyncCasesParams>(raw.params)
-                .map(|p| DeviceCommand::SyncCases { reverify: p.reverify }),
+            DeviceCommandName::SyncCases => {
+                from_value::<SyncCasesParams>(raw.params).map(|p| DeviceCommand::SyncCases {
+                    reverify: p.reverify,
+                })
+            }
             DeviceCommandName::RunSelfTest => from_value::<RunSelfTestParams>(raw.params)
                 .map(|p| DeviceCommand::RunSelfTest { tests: p.tests }),
             DeviceCommandName::CollectDiagnostics => {
@@ -1633,8 +1701,11 @@ impl<'de> Deserialize<'de> for CommandRequest {
                     }
                 })
             }
-            DeviceCommandName::StartOta => from_value::<StartOtaParams>(raw.params)
-                .map(|p| DeviceCommand::StartOta { manifest: p.manifest }),
+            DeviceCommandName::StartOta => {
+                from_value::<StartOtaParams>(raw.params).map(|p| DeviceCommand::StartOta {
+                    manifest: p.manifest,
+                })
+            }
         }
         .map_err(|e| serde::de::Error::custom(format!("params of `{}`: {e}", raw.name)))?;
         Ok(CommandRequest {
@@ -1752,7 +1823,11 @@ pub struct CommandDetail {
     /// Text for an operator, at most 300 characters (may be empty).
     pub message: String,
     /// Result of a command that finished well; an open object with at most 64 members.
-    #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub result: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
@@ -1993,7 +2068,9 @@ impl MqttMessage {
         self.validate().map_err(EncodeError::Contract)?;
         let payload = serde_json::to_vec(self).map_err(|e| EncodeError::Json(e.to_string()))?;
         if payload.len() > MAX_PAYLOAD_BYTES {
-            return Err(EncodeError::TooLarge { bytes: payload.len() });
+            return Err(EncodeError::TooLarge {
+                bytes: payload.len(),
+            });
         }
         Ok(payload)
     }
@@ -2165,7 +2242,10 @@ pub enum Rejection {
 
 impl Rejection {
     fn discard(reason: DiscardReason, message: impl Into<String>) -> Self {
-        Rejection::Discard { reason, message: message.into() }
+        Rejection::Discard {
+            reason,
+            message: message.into(),
+        }
     }
 
     /// Whether the message adds one to `telemetry-metrics.mqtt.discarded_total`.
@@ -2187,7 +2267,7 @@ fn data_member<'a>(document: &'a strict_json::Value, name: &str) -> Option<&'a s
 fn desired_version(document: &strict_json::Value) -> u64 {
     data_member(document, "version")
         .and_then(strict_json::Value::as_number)
-        .and_then(strict_json::Number::as_u64)
+        .and_then(strict_json::Number::as_u64_value)
         .filter(|v| *v <= crate::MAX_SAFE_INTEGER)
         .unwrap_or(0)
 }
@@ -2213,13 +2293,15 @@ fn desired_version(document: &strict_json::Value) -> u64 {
 /// [`Topics::receive`], which also checks that the topic is its own.
 pub fn receive(topic: &str, payload: &[u8]) -> Result<Received, Rejection> {
     use DiscardReason as R;
-    let parsed =
-        parse_topic(topic).map_err(|e| Rejection::discard(R::Topic, e.to_string()))?;
+    let parsed = parse_topic(topic).map_err(|e| Rejection::discard(R::Topic, e.to_string()))?;
     let kind = parsed.kind;
     if payload.len() > MAX_PAYLOAD_BYTES {
         return Err(Rejection::discard(
             R::PayloadTooLarge,
-            format!("{} bytes exceed the limit of {MAX_PAYLOAD_BYTES}", payload.len()),
+            format!(
+                "{} bytes exceed the limit of {MAX_PAYLOAD_BYTES}",
+                payload.len()
+            ),
         ));
     }
     if payload.is_empty() && kind.retained() {
@@ -2235,12 +2317,20 @@ pub fn receive(topic: &str, payload: &[u8]) -> Result<Received, Rejection> {
         }
     };
 
-    let document = strict_json::parse(payload)
-        .map_err(|e| invalid(R::InvalidJson, 0, e.to_string()))?;
+    let document =
+        strict_json::parse(payload).map_err(|e| invalid(R::InvalidJson, 0, e.to_string()))?;
     if !document.is_object() {
-        return Err(invalid(R::InvalidEnvelope, 0, "the payload is not an object".to_owned()));
+        return Err(invalid(
+            R::InvalidEnvelope,
+            0,
+            "the payload is not an object".to_owned(),
+        ));
     }
-    let version = if is_desired { desired_version(&document) } else { 0 };
+    let version = if is_desired {
+        desired_version(&document)
+    } else {
+        0
+    };
 
     // Rule 2 first: a known or unknown schema that is not the one of the topic is discarded
     // without looking at anything else.
@@ -2262,9 +2352,10 @@ pub fn receive(topic: &str, payload: &[u8]) -> Result<Received, Rejection> {
     }
     // Rule 3, leniently: a message that names another tenant or device is discarded even if
     // the rest of it is malformed (defence in depth on top of the ACL).
-    for (member, expected) in
-        [("tenant_id", parsed.tenant.as_str()), ("device_id", parsed.device.as_str())]
-    {
+    for (member, expected) in [
+        ("tenant_id", parsed.tenant.as_str()),
+        ("device_id", parsed.device.as_str()),
+    ] {
         if let Some(Some(found)) = document.get(member).map(strict_json::Value::as_str) {
             if found != expected {
                 return Err(Rejection::discard(
@@ -2275,15 +2366,24 @@ pub fn receive(topic: &str, payload: &[u8]) -> Result<Received, Rejection> {
         }
     }
 
-    // The payload is strict JSON (checked above); serde does the typed decoding.
-    let raw: RawEnvelope = serde_json::from_slice(payload)
+    // Typed decoding of the parsed document (numbers by value, as the schema reads them).
+    let raw: RawEnvelope = strict_json::deserialize_value(&document)
         .map_err(|e| invalid(R::InvalidEnvelope, version, e.to_string()))?;
     check::u53("seq", raw.seq).map_err(|e| invalid(R::InvalidEnvelope, version, e.to_string()))?;
 
-    let message = match raw.into_message().map_err(|e| e.to_string()).and_then(|message| {
-        message.body.validate().map_err(|e| e.at("data").to_string())?;
-        Ok(message)
-    }) {
+    let message = match raw
+        .into_message()
+        .map_err(|e| e.to_string())
+        .and_then(|message| {
+            // The envelope members were read from the text itself; what serde may have read
+            // from another JSON type is inside `data`.
+            strict_json::check_types(&document, &message).map_err(|e| e.to_string())?;
+            message
+                .body
+                .validate()
+                .map_err(|e| e.at("data").to_string())?;
+            Ok(message)
+        }) {
         Ok(message) => message,
         Err(message) => {
             return Err(match kind {
@@ -2336,7 +2436,11 @@ fn reject_command_request(
         }
         _ => CommandRejectCode::InvalidParams,
     };
-    Rejection::CommandRejected { cmd_id: topic_id, code, message }
+    Rejection::CommandRejected {
+        cmd_id: topic_id,
+        code,
+        message,
+    }
 }
 
 #[cfg(test)]
@@ -2348,7 +2452,10 @@ mod tests {
     const OTHER_CMD: &str = "1c0e3d4f-7a2b-4c8d-9e3f-4a5b6c7d8e9f";
 
     fn topics() -> Topics {
-        Topics::new(TenantId::new("tenant-a").unwrap(), DeviceId::new("table-01").unwrap())
+        Topics::new(
+            TenantId::new("tenant-a").unwrap(),
+            DeviceId::new("table-01").unwrap(),
+        )
     }
 
     fn cmd() -> CanonicalUuid {
@@ -2420,14 +2527,20 @@ mod tests {
         ];
         for kind in kinds {
             let name = topics.topic(kind);
-            assert!(name.starts_with("starkpel/v1/tenant-a/devices/table-01/"), "{name}");
+            assert!(
+                name.starts_with("starkpel/v1/tenant-a/devices/table-01/"),
+                "{name}"
+            );
             assert_eq!(topics.parse(&name), Ok(kind), "{name}");
             let parsed = parse_topic(&name).unwrap();
             assert_eq!(parsed.to_string(), name);
             assert_eq!(parsed.tenant.as_str(), "tenant-a");
             assert_eq!(parsed.device.as_str(), "table-01");
         }
-        assert_eq!(topics.presence(), "starkpel/v1/tenant-a/devices/table-01/presence");
+        assert_eq!(
+            topics.presence(),
+            "starkpel/v1/tenant-a/devices/table-01/presence"
+        );
         assert_eq!(
             topics.command_request(cmd()),
             format!("starkpel/v1/tenant-a/devices/table-01/cmd/req/{CMD}")
@@ -2436,10 +2549,22 @@ mod tests {
             topics.command_response(cmd()),
             format!("starkpel/v1/tenant-a/devices/table-01/cmd/res/{CMD}")
         );
-        assert_eq!(topics.state_desired(), format!("{}/state/desired", topics.prefix()));
-        assert_eq!(topics.state_reported(), format!("{}/state/reported", topics.prefix()));
-        assert_eq!(topics.telemetry_metrics(), format!("{}/telemetry/metrics", topics.prefix()));
-        assert_eq!(topics.telemetry_latency(), format!("{}/telemetry/latency", topics.prefix()));
+        assert_eq!(
+            topics.state_desired(),
+            format!("{}/state/desired", topics.prefix())
+        );
+        assert_eq!(
+            topics.state_reported(),
+            format!("{}/state/reported", topics.prefix())
+        );
+        assert_eq!(
+            topics.telemetry_metrics(),
+            format!("{}/telemetry/metrics", topics.prefix())
+        );
+        assert_eq!(
+            topics.telemetry_latency(),
+            format!("{}/telemetry/latency", topics.prefix())
+        );
         assert_eq!(topics.events(), format!("{}/events", topics.prefix()));
     }
 
@@ -2448,13 +2573,43 @@ mod tests {
         use Direction::{CloudToDevice, DeviceToCloud};
         let rows = [
             (TopicKind::Presence, DeviceToCloud, true, "presence/1"),
-            (TopicKind::StateReported, DeviceToCloud, true, "shadow-reported/1"),
-            (TopicKind::StateDesired, CloudToDevice, true, "shadow-desired/1"),
-            (TopicKind::TelemetryMetrics, DeviceToCloud, false, "telemetry-metrics/1"),
-            (TopicKind::TelemetryLatency, DeviceToCloud, false, "telemetry-latency/1"),
+            (
+                TopicKind::StateReported,
+                DeviceToCloud,
+                true,
+                "shadow-reported/1",
+            ),
+            (
+                TopicKind::StateDesired,
+                CloudToDevice,
+                true,
+                "shadow-desired/1",
+            ),
+            (
+                TopicKind::TelemetryMetrics,
+                DeviceToCloud,
+                false,
+                "telemetry-metrics/1",
+            ),
+            (
+                TopicKind::TelemetryLatency,
+                DeviceToCloud,
+                false,
+                "telemetry-latency/1",
+            ),
             (TopicKind::Events, DeviceToCloud, false, "device-event/1"),
-            (TopicKind::CommandRequest(cmd()), CloudToDevice, false, "command-request/1"),
-            (TopicKind::CommandResponse(cmd()), DeviceToCloud, false, "command-response/1"),
+            (
+                TopicKind::CommandRequest(cmd()),
+                CloudToDevice,
+                false,
+                "command-request/1",
+            ),
+            (
+                TopicKind::CommandResponse(cmd()),
+                DeviceToCloud,
+                false,
+                "command-response/1",
+            ),
         ];
         for (kind, direction, retained, schema) in rows {
             assert_eq!(kind.direction(), direction, "{kind:?}");
@@ -2466,8 +2621,26 @@ mod tests {
     #[test]
     fn hostile_identifiers_cannot_become_topic_levels() {
         let hostile = [
-            "", " ", "a b", "a/b", "/", "+", "#", "a+", "a#", "tenant/#", "..", "a.b", "$SYS",
-            "-leading", "_leading", "tab\tinside", "line\n", "nul\0", "ñandú", "a\u{202e}b",
+            "",
+            " ",
+            "a b",
+            "a/b",
+            "/",
+            "+",
+            "#",
+            "a+",
+            "a#",
+            "tenant/#",
+            "..",
+            "a.b",
+            "$SYS",
+            "-leading",
+            "_leading",
+            "tab\tinside",
+            "line\n",
+            "nul\0",
+            "ñandú",
+            "a\u{202e}b",
             &"a".repeat(65),
         ];
         for id in hostile {
@@ -2493,14 +2666,29 @@ mod tests {
         let cases = [
             ("", TopicError::Prefix),
             ("starkpel", TopicError::Prefix),
-            ("starkpel/v2/tenant-a/devices/table-01/presence", TopicError::Prefix),
-            ("Starkpel/v1/tenant-a/devices/table-01/presence", TopicError::Prefix),
-            ("/starkpel/v1/tenant-a/devices/table-01/presence", TopicError::Prefix),
-            ("starkpel/v1/tenant-a/device/table-01/presence", TopicError::Prefix),
+            (
+                "starkpel/v2/tenant-a/devices/table-01/presence",
+                TopicError::Prefix,
+            ),
+            (
+                "Starkpel/v1/tenant-a/devices/table-01/presence",
+                TopicError::Prefix,
+            ),
+            (
+                "/starkpel/v1/tenant-a/devices/table-01/presence",
+                TopicError::Prefix,
+            ),
+            (
+                "starkpel/v1/tenant-a/device/table-01/presence",
+                TopicError::Prefix,
+            ),
             ("starkpel/v1/tenant-a/devices", TopicError::Prefix),
             ("starkpel/v1//devices/table-01/presence", TopicError::Tenant),
             ("starkpel/v1/tenant-a/devices//presence", TopicError::Device),
-            ("starkpel/v1/+/devices/table-01/presence", TopicError::Tenant),
+            (
+                "starkpel/v1/+/devices/table-01/presence",
+                TopicError::Tenant,
+            ),
             ("starkpel/v1/tenant-a/devices/#", TopicError::Device),
         ];
         for (topic, expected) in cases {
@@ -2523,12 +2711,22 @@ mod tests {
         for topic in &unknown {
             assert_eq!(parse_topic(topic), Err(TopicError::Unknown), "{topic:?}");
         }
-        let bad_ids = ["+", "#", "", "not-a-uuid", &CMD.to_uppercase(), &format!("{{{CMD}}}")];
+        let bad_ids = [
+            "+",
+            "#",
+            "",
+            "not-a-uuid",
+            &CMD.to_uppercase(),
+            &format!("{{{CMD}}}"),
+        ];
         for id in bad_ids {
             let topic = format!("{p}/cmd/req/{id}");
             assert_eq!(parse_topic(&topic), Err(TopicError::CommandId), "{topic:?}");
         }
-        assert_eq!(parse_topic(&"a".repeat(MAX_TOPIC_BYTES + 1)), Err(TopicError::TooLong));
+        assert_eq!(
+            parse_topic(&"a".repeat(MAX_TOPIC_BYTES + 1)),
+            Err(TopicError::TooLong)
+        );
         // A well-formed topic of somebody else.
         assert_eq!(
             topics().parse("starkpel/v1/tenant-b/devices/table-01/presence"),
@@ -2543,10 +2741,14 @@ mod tests {
     #[test]
     fn filters_follow_the_acl_table() {
         let topics = topics();
-        let other = Topics::new(TenantId::new("tenant-a").unwrap(), DeviceId::new("table-02").unwrap());
+        let other = Topics::new(
+            TenantId::new("tenant-a").unwrap(),
+            DeviceId::new("table-02").unwrap(),
+        );
         let subscriptions = topics.device_subscriptions();
         let publish = topics.device_publish_filters();
-        let matches = |filters: &[String], topic: &str| filters.iter().any(|f| filter_matches(f, topic));
+        let matches =
+            |filters: &[String], topic: &str| filters.iter().any(|f| filter_matches(f, topic));
 
         // What the table receives and what it may publish.
         assert!(matches(&subscriptions, &topics.state_desired()));
@@ -2567,13 +2769,18 @@ mod tests {
         assert!(!matches(&publish, &topics.state_desired()));
         assert!(!matches(&publish, &topics.command_request(cmd())));
         // Nothing of another table.
-        for foreign in [other.state_desired(), other.presence(), other.command_request(cmd())] {
+        for foreign in [
+            other.state_desired(),
+            other.presence(),
+            other.command_request(cmd()),
+        ] {
             assert!(!matches(&subscriptions, &foreign), "{foreign}");
             assert!(!matches(&publish, &foreign), "{foreign}");
         }
 
         // The bridge is the counterpart, for every table.
-        let bridge = |filters: &[&str], topic: &str| filters.iter().any(|f| filter_matches(f, topic));
+        let bridge =
+            |filters: &[&str], topic: &str| filters.iter().any(|f| filter_matches(f, topic));
         for t in [&topics, &other] {
             assert!(bridge(&BRIDGE_PUBLISH_FILTERS, &t.state_desired()));
             assert!(bridge(&BRIDGE_PUBLISH_FILTERS, &t.command_request(cmd())));
@@ -2590,7 +2797,10 @@ mod tests {
                 assert!(bridge(&BRIDGE_SUBSCRIBE_FILTERS, &consumed), "{consumed}");
             }
             assert!(!bridge(&BRIDGE_SUBSCRIBE_FILTERS, &t.state_desired()));
-            assert!(!bridge(&BRIDGE_SUBSCRIBE_FILTERS, &t.command_request(cmd())));
+            assert!(!bridge(
+                &BRIDGE_SUBSCRIBE_FILTERS,
+                &t.command_request(cmd())
+            ));
         }
     }
 
@@ -2630,7 +2840,10 @@ mod tests {
         assert_eq!(message.body.schema(), SchemaId::CommandRequest);
         assert_eq!(message.topic(), topics().command_request(cmd()));
         let text = serde_json::to_string(&message).unwrap();
-        assert!(text.starts_with(r#"{"schema":"command-request/1","tenant_id":"tenant-a","#), "{text}");
+        assert!(
+            text.starts_with(r#"{"schema":"command-request/1","tenant_id":"tenant-a","#),
+            "{text}"
+        );
         let back: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(back, value);
         assert_eq!(message.to_payload().unwrap(), text.into_bytes());
@@ -2653,7 +2866,41 @@ mod tests {
         data["notes"] = json!("x".repeat(MAX_PAYLOAD_BYTES));
         let message: MqttMessage =
             serde_json::from_value(envelope("shadow-desired/1", data)).unwrap();
-        assert!(matches!(message.to_payload(), Err(EncodeError::TooLarge { bytes }) if bytes > MAX_PAYLOAD_BYTES));
+        assert!(
+            matches!(message.to_payload(), Err(EncodeError::TooLarge { bytes }) if bytes > MAX_PAYLOAD_BYTES)
+        );
+
+        // The limit is inclusive: a payload of exactly 65536 bytes is published and received,
+        // and one byte more is neither.
+        let sized = |extra: usize| -> MqttMessage {
+            let mut data = desired_data();
+            data["notes"] = json!("");
+            let empty = bytes(&envelope("shadow-desired/1", data.clone())).len();
+            data["notes"] = json!("x".repeat(MAX_PAYLOAD_BYTES - empty + extra));
+            serde_json::from_value(envelope("shadow-desired/1", data)).unwrap()
+        };
+        let payload = sized(0).to_payload().unwrap();
+        assert_eq!(payload.len(), MAX_PAYLOAD_BYTES);
+        let topics = topics();
+        assert!(matches!(
+            topics.receive(&topics.state_desired(), &payload),
+            Ok(Received::Message(_))
+        ));
+        assert_eq!(
+            sized(1).to_payload(),
+            Err(EncodeError::TooLarge {
+                bytes: MAX_PAYLOAD_BYTES + 1
+            })
+        );
+        let mut one_more = payload;
+        one_more.push(b' ');
+        assert!(matches!(
+            topics.receive(&topics.state_desired(), &one_more),
+            Err(Rejection::Discard {
+                reason: DiscardReason::PayloadTooLarge,
+                ..
+            })
+        ));
 
         let mut message: MqttMessage =
             serde_json::from_value(envelope("command-request/1", ping_data())).unwrap();
@@ -2689,7 +2936,10 @@ mod tests {
             json!({"status": "online", "reason": "connected",
                    "connected_at": "2026-01-15T09:00:00Z", "agent_version": "0.1.0"}),
         );
-        assert!(matches!(receive(&topics.presence(), &bytes(&presence)), Ok(Received::Message(_))));
+        assert!(matches!(
+            receive(&topics.presence(), &bytes(&presence)),
+            Ok(Received::Message(_))
+        ));
         // The table itself does not consume its own publications.
         assert_eq!(
             discard_reason(topics.receive(&topics.presence(), &bytes(&presence))),
@@ -2700,9 +2950,18 @@ mod tests {
     #[test]
     fn empty_payload_deletes_a_retained_message_and_is_not_an_error() {
         let topics = topics();
-        assert_eq!(topics.receive(&topics.state_desired(), b""), Ok(Received::RetainedDeletion));
-        assert_eq!(receive(&topics.presence(), b""), Ok(Received::RetainedDeletion));
-        assert_eq!(receive(&topics.state_reported(), b""), Ok(Received::RetainedDeletion));
+        assert_eq!(
+            topics.receive(&topics.state_desired(), b""),
+            Ok(Received::RetainedDeletion)
+        );
+        assert_eq!(
+            receive(&topics.presence(), b""),
+            Ok(Received::RetainedDeletion)
+        );
+        assert_eq!(
+            receive(&topics.state_reported(), b""),
+            Ok(Received::RetainedDeletion)
+        );
         // Commands and telemetry are never retained: an empty payload there is just invalid.
         assert_eq!(
             discard_reason(topics.receive(&topics.command_request(cmd()), b"")),
@@ -2721,7 +2980,10 @@ mod tests {
         let good = envelope("command-request/1", ping_data());
 
         // Topic problems.
-        assert_eq!(discard_reason(topics.receive("starkpel/v1/x", b"{}")), DiscardReason::Topic);
+        assert_eq!(
+            discard_reason(topics.receive("starkpel/v1/x", b"{}")),
+            DiscardReason::Topic
+        );
         assert_eq!(
             discard_reason(topics.receive(
                 "starkpel/v1/tenant-b/devices/table-01/state/desired",
@@ -2731,7 +2993,10 @@ mod tests {
         );
         // Size before anything else about the payload.
         let huge = vec![b' '; MAX_PAYLOAD_BYTES + 1];
-        assert_eq!(discard_reason(topics.receive(&req_topic, &huge)), DiscardReason::PayloadTooLarge);
+        assert_eq!(
+            discard_reason(topics.receive(&req_topic, &huge)),
+            DiscardReason::PayloadTooLarge
+        );
         // Strict JSON: duplicate keys, a BOM, NaN.
         for bad in [
             &br#"{"schema":"command-request/1","schema":"command-request/1"}"#[..],
@@ -2739,16 +3004,28 @@ mod tests {
             br#"{"seq": NaN}"#,
             b"not json",
         ] {
-            assert_eq!(discard_reason(topics.receive(&req_topic, bad)), DiscardReason::InvalidJson);
+            assert_eq!(
+                discard_reason(topics.receive(&req_topic, bad)),
+                DiscardReason::InvalidJson
+            );
         }
-        assert_eq!(discard_reason(topics.receive(&req_topic, b"[]")), DiscardReason::InvalidEnvelope);
+        assert_eq!(
+            discard_reason(topics.receive(&req_topic, b"[]")),
+            DiscardReason::InvalidEnvelope
+        );
         // Rule 2: schema of another topic, and an unknown major version, are not interpreted.
         let mut wrong = good.clone();
         wrong["schema"] = json!("shadow-desired/1");
-        assert_eq!(discard_reason(topics.receive(&req_topic, &bytes(&wrong))), DiscardReason::UnexpectedSchema);
+        assert_eq!(
+            discard_reason(topics.receive(&req_topic, &bytes(&wrong))),
+            DiscardReason::UnexpectedSchema
+        );
         let mut future = good.clone();
         future["schema"] = json!("command-request/2");
-        assert_eq!(discard_reason(topics.receive(&req_topic, &bytes(&future))), DiscardReason::UnexpectedSchema);
+        assert_eq!(
+            discard_reason(topics.receive(&req_topic, &bytes(&future))),
+            DiscardReason::UnexpectedSchema
+        );
         // Rule 3.
         for member in ["tenant_id", "device_id"] {
             let mut other = good.clone();
@@ -2762,16 +3039,28 @@ mod tests {
         // Envelope members other than `data`.
         let mut no_boot = good.clone();
         no_boot.as_object_mut().unwrap().remove("boot_id");
-        assert_eq!(discard_reason(topics.receive(&req_topic, &bytes(&no_boot))), DiscardReason::InvalidEnvelope);
+        assert_eq!(
+            discard_reason(topics.receive(&req_topic, &bytes(&no_boot))),
+            DiscardReason::InvalidEnvelope
+        );
         let mut offset = good.clone();
         offset["ts"] = json!("2026-01-15T10:00:00+01:00");
-        assert_eq!(discard_reason(topics.receive(&req_topic, &bytes(&offset))), DiscardReason::InvalidEnvelope);
+        assert_eq!(
+            discard_reason(topics.receive(&req_topic, &bytes(&offset))),
+            DiscardReason::InvalidEnvelope
+        );
         let mut big_seq = good.clone();
         big_seq["seq"] = json!(9_007_199_254_740_992u64);
-        assert_eq!(discard_reason(topics.receive(&req_topic, &bytes(&big_seq))), DiscardReason::InvalidEnvelope);
+        assert_eq!(
+            discard_reason(topics.receive(&req_topic, &bytes(&big_seq))),
+            DiscardReason::InvalidEnvelope
+        );
         let mut extra = good.clone();
         extra["extra"] = json!(true);
-        assert_eq!(discard_reason(topics.receive(&req_topic, &bytes(&extra))), DiscardReason::InvalidEnvelope);
+        assert_eq!(
+            discard_reason(topics.receive(&req_topic, &bytes(&extra))),
+            DiscardReason::InvalidEnvelope
+        );
         // Rule 4: a valid request published on the topic of another command.
         let other_topic = topics.command_request(CanonicalUuid::parse(OTHER_CMD).unwrap());
         assert_eq!(
@@ -2809,15 +3098,19 @@ mod tests {
     fn invalid_command_requests_are_answered_not_discarded() {
         let topics = topics();
         let req_topic = topics.command_request(cmd());
-        let rejected = |data: serde_json::Value| {
-            match topics.receive(&req_topic, &bytes(&envelope("command-request/1", data))) {
-                Err(Rejection::CommandRejected { cmd_id, code, message }) => {
-                    assert_eq!(cmd_id, cmd());
-                    assert!(!message.is_empty());
-                    code
-                }
-                other => panic!("expected a rejected command, got {other:?}"),
+        let rejected = |data: serde_json::Value| match topics
+            .receive(&req_topic, &bytes(&envelope("command-request/1", data)))
+        {
+            Err(Rejection::CommandRejected {
+                cmd_id,
+                code,
+                message,
+            }) => {
+                assert_eq!(cmd_id, cmd());
+                assert!(!message.is_empty());
+                code
             }
+            other => panic!("expected a rejected command, got {other:?}"),
         };
         // Unknown name.
         let mut data = ping_data();
@@ -2848,7 +3141,12 @@ mod tests {
         assert_eq!(rejected(data), CommandRejectCode::InvalidParams);
 
         // Without a trustworthy cmd_id there is nobody to answer.
-        for cmd_id in [json!(OTHER_CMD), json!(CMD.to_uppercase()), json!(17), json!(null)] {
+        for cmd_id in [
+            json!(OTHER_CMD),
+            json!(CMD.to_uppercase()),
+            json!(17),
+            json!(null),
+        ] {
             let mut data = ping_data();
             data["name"] = json!("reboot");
             data["cmd_id"] = cmd_id;
@@ -2923,10 +3221,16 @@ mod tests {
         assert_eq!(invalid(b"[1, 2]"), 0);
         // But a message of another schema version or for another table is only discarded.
         let future = envelope("shadow-desired/2", desired_data());
-        assert_eq!(discard_reason(topics.receive(&topic, &bytes(&future))), DiscardReason::UnexpectedSchema);
+        assert_eq!(
+            discard_reason(topics.receive(&topic, &bytes(&future))),
+            DiscardReason::UnexpectedSchema
+        );
         let mut foreign = envelope("shadow-desired/1", json!({"version": 3}));
         foreign["device_id"] = json!("table-99");
-        assert_eq!(discard_reason(topics.receive(&topic, &bytes(&foreign))), DiscardReason::IdentityMismatch);
+        assert_eq!(
+            discard_reason(topics.receive(&topic, &bytes(&foreign))),
+            DiscardReason::IdentityMismatch
+        );
 
         let error = DesiredError::new(12, DesiredErrorCode::InvalidMessage, &"é".repeat(400));
         error.validate().unwrap();
@@ -2971,9 +3275,7 @@ mod tests {
 
     #[test]
     fn desired_state_lists_are_checked() {
-        let case = |id: &str, version: u32| {
-            json!({"case_id": id, "case_version": version, "manifest_sha256": "ab".repeat(32)})
-        };
+        let case = |id: &str, version: u32| json!({"case_id": id, "case_version": version, "manifest_sha256": "ab".repeat(32)});
         let id_a = "11111111-2222-4333-8444-555555555555";
         let id_b = "66666666-7777-4888-9999-aaaaaaaaaaaa";
         let mut data = desired_data();
@@ -3064,7 +3366,10 @@ mod tests {
         parsed.validate().unwrap();
         assert_eq!(parsed.cases[0].case_ref().case_version, 1);
         let text = serde_json::to_string(&parsed).unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), reported);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            reported
+        );
 
         let check = |pointer: &str, value: serde_json::Value| {
             let mut doc = reported.clone();
@@ -3088,8 +3393,16 @@ mod tests {
         assert!(check("/desired_ignored_fields", json!(["a", "a"])).is_err());
         assert!(check("/desired_ignored_fields", json!(["Bad"])).is_err());
         assert!(check("/version", json!(0)).is_err());
-        assert!(check("/desired_error", json!({"version": 13, "code": "invalid_message", "message": ""})).is_err());
-        assert!(check("/desired_error", json!({"version": 13, "code": "apply_failed", "message": "runtime refused"})).is_ok());
+        assert!(check(
+            "/desired_error",
+            json!({"version": 13, "code": "invalid_message", "message": ""})
+        )
+        .is_err());
+        assert!(check(
+            "/desired_error",
+            json!({"version": 13, "code": "apply_failed", "message": "runtime refused"})
+        )
+        .is_ok());
         assert!(check("/peripheral/connected", json!(true)).is_ok());
     }
 
@@ -3112,7 +3425,11 @@ mod tests {
         ];
         for &from in S::ALL {
             for &to in S::ALL {
-                assert_eq!(from.can_transition_to(to), allowed.contains(&(from, to)), "{from} -> {to}");
+                assert_eq!(
+                    from.can_transition_to(to),
+                    allowed.contains(&(from, to)),
+                    "{from} -> {to}"
+                );
             }
         }
     }
@@ -3131,16 +3448,29 @@ mod tests {
         assert_eq!(event.event_id().to_string(), id);
         assert_eq!(event.occurred_at(), &ts("2026-01-15T09:00:00Z"));
         let text = serde_json::to_string(&event).unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), alarm);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            alarm
+        );
 
         // Single-occurrence alarms are never cleared.
         for &code in AlarmCode::ALL {
             let mut doc = alarm.clone();
             doc["code"] = json!(code.as_str());
             let event: DeviceEvent = serde_json::from_value(doc).unwrap();
-            assert_eq!(event.validate().is_err(), code.is_single_occurrence(), "{code}");
+            assert_eq!(
+                event.validate().is_err(),
+                code.is_single_occurrence(),
+                "{code}"
+            );
         }
-        assert_eq!(AlarmCode::ALL.iter().filter(|c| c.is_single_occurrence()).count(), 6);
+        assert_eq!(
+            AlarmCode::ALL
+                .iter()
+                .filter(|c| c.is_single_occurrence())
+                .count(),
+            6
+        );
 
         let ended = json!({
             "event": "session_ended", "event_id": id, "occurred_at": "2026-01-15T09:30:00Z",
@@ -3151,10 +3481,16 @@ mod tests {
         event.validate().unwrap();
         let mut one = ended.clone();
         one["record_count"] = json!(1);
-        assert!(serde_json::from_value::<DeviceEvent>(one).unwrap().validate().is_err());
+        assert!(serde_json::from_value::<DeviceEvent>(one)
+            .unwrap()
+            .validate()
+            .is_err());
         let mut long = ended.clone();
         long["duration_s"] = json!(604_801);
-        assert!(serde_json::from_value::<DeviceEvent>(long).unwrap().validate().is_err());
+        assert!(serde_json::from_value::<DeviceEvent>(long)
+            .unwrap()
+            .validate()
+            .is_err());
         // The members of one event are not accepted in another.
         let mut mixed = ended;
         mixed["code"] = json!("peripheral_lost");
@@ -3172,12 +3508,16 @@ mod tests {
             data["params"] = params;
             data
         };
-        let envelope_json = json!({"payload": "e30", "sig": "A".repeat(86), "key_id": "release-key-1"});
+        let envelope_json =
+            json!({"payload": "e30", "sig": "A".repeat(86), "key_id": "release-key-1"});
         let cases = [
             base("ping", json!({})),
             base("sync_cases", json!({"reverify": true})),
             base("run_self_test", json!({"tests": ["clock", "storage"]})),
-            base("collect_diagnostics", json!({"include_logs": false, "max_bytes": 1024})),
+            base(
+                "collect_diagnostics",
+                json!({"include_logs": false, "max_bytes": 1024}),
+            ),
             base("start_ota", json!({"manifest": envelope_json})),
         ];
         let mut names = Vec::new();
@@ -3185,7 +3525,10 @@ mod tests {
             let request: CommandRequest = serde_json::from_value(data.clone()).unwrap();
             names.push(request.command.name());
             let text = serde_json::to_string(&request).unwrap();
-            assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), data);
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+                data
+            );
         }
         assert_eq!(names, DeviceCommandName::ALL);
 
@@ -3200,9 +3543,21 @@ mod tests {
         assert!(decode(base("run_self_test", json!({"tests": []}))).is_err());
         assert!(decode(base("run_self_test", json!({"tests": ["clock", "clock"]}))).is_err());
         assert!(decode(base("run_self_test", json!({"tests": ["network"]}))).is_err());
-        assert!(decode(base("collect_diagnostics", json!({"include_logs": true, "max_bytes": 1023}))).is_err());
-        assert!(decode(base("collect_diagnostics", json!({"include_logs": true, "max_bytes": 1_073_741_825u32}))).is_err());
-        assert!(decode(base("collect_diagnostics", json!({"include_logs": true, "max_bytes": 1_073_741_824u32}))).is_ok());
+        assert!(decode(base(
+            "collect_diagnostics",
+            json!({"include_logs": true, "max_bytes": 1023})
+        ))
+        .is_err());
+        assert!(decode(base(
+            "collect_diagnostics",
+            json!({"include_logs": true, "max_bytes": 1_073_741_825u32})
+        ))
+        .is_err());
+        assert!(decode(base(
+            "collect_diagnostics",
+            json!({"include_logs": true, "max_bytes": 1_073_741_824u32})
+        ))
+        .is_ok());
         assert!(decode(base("start_ota", json!({"manifest": {"payload": "e30"}}))).is_err());
         assert!(decode(base("reboot", json!({}))).is_err());
 
@@ -3224,12 +3579,20 @@ mod tests {
             "",
             ts("2026-01-15T09:00:01Z"),
         )
-        .with_result(json!({"synced": 2, "failed": 0}).as_object().unwrap().clone());
+        .with_result(
+            json!({"synced": 2, "failed": 0})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
         done.validate().unwrap();
         let text = serde_json::to_string(&done).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["detail"]["result"]["synced"], json!(2));
-        assert_eq!(serde_json::from_value::<CommandResponse>(value).unwrap(), done);
+        assert_eq!(
+            serde_json::from_value::<CommandResponse>(value).unwrap(),
+            done
+        );
         // No `result` member unless there is a result; an explicit null is not accepted.
         let text = serde_json::to_string(&accepted).unwrap();
         assert!(!text.contains("result"), "{text}");
@@ -3247,8 +3610,7 @@ mod tests {
         wrong.detail.code = "Not A Code".to_owned();
         assert!(wrong.validate().is_err());
         let mut wrong = done.clone();
-        wrong.detail.result =
-            Some((0..65).map(|i| (format!("k{i}"), json!(i))).collect());
+        wrong.detail.result = Some((0..65).map(|i| (format!("k{i}"), json!(i))).collect());
         assert!(wrong.validate().is_err());
         // A code of a later revision is accepted as long as it matches the pattern.
         let mut newer = done;
@@ -3258,7 +3620,10 @@ mod tests {
             assert!(check::snake_name(code, 63), "{code}");
         }
         for &status in CommandResponseStatus::ALL {
-            assert_eq!(status.is_terminal(), status != CommandResponseStatus::Accepted);
+            assert_eq!(
+                status.is_terminal(),
+                status != CommandResponseStatus::Accepted
+            );
         }
     }
 
@@ -3279,7 +3644,10 @@ mod tests {
         let parsed: TelemetryMetrics = serde_json::from_value(metrics.clone()).unwrap();
         parsed.validate().unwrap();
         let text = serde_json::to_string(&parsed).unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), metrics);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            metrics
+        );
         let check = |pointer: &str, value: serde_json::Value| {
             let mut doc = metrics.clone();
             *doc.pointer_mut(pointer).unwrap() = value;
@@ -3305,11 +3673,17 @@ mod tests {
         parsed.validate().unwrap();
         let mut zero = latency.clone();
         zero["window_s"] = json!(0);
-        assert!(serde_json::from_value::<TelemetryLatency>(zero).unwrap().validate().is_err());
+        assert!(serde_json::from_value::<TelemetryLatency>(zero)
+            .unwrap()
+            .validate()
+            .is_err());
         let stage = json!({"stage": "sim_step", "count": 1, "min_us": 1, "mean_us": 1,
                            "p50_us": 1, "p95_us": 1, "p99_us": 1, "max_us": 1});
         let mut eight = latency;
         eight["stages"] = json!(vec![stage; 8]);
-        assert!(serde_json::from_value::<TelemetryLatency>(eight).unwrap().validate().is_err());
+        assert!(serde_json::from_value::<TelemetryLatency>(eight)
+            .unwrap()
+            .validate()
+            .is_err());
     }
 }

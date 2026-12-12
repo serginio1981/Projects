@@ -274,7 +274,11 @@ impl Timestamp {
         };
         // The schema pattern: month 01-12, day 01-31, hour 00-23, minute and second 00-59
         // (no leap second). Anything outside is a format error, not a calendar error.
-        if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 59
+        if !(1..=12).contains(&month)
+            || !(1..=31).contains(&day)
+            || hour > 23
+            || minute > 59
+            || second > 59
         {
             return Err(TimestampError::Format);
         }
@@ -590,7 +594,12 @@ mod tests {
         assert_eq!(micros.as_str(), "2026-01-15T14:30:00.000001Z");
         for t in [&whole, &millis, &micros] {
             assert_eq!(&Timestamp::parse(t.as_str()).unwrap(), t);
-            assert_eq!(Timestamp::from_unix_micros(t.unix_micros()).unwrap().as_str(), t.as_str());
+            assert_eq!(
+                Timestamp::from_unix_micros(t.unix_micros())
+                    .unwrap()
+                    .as_str(),
+                t.as_str()
+            );
         }
         // Year 10000 cannot be written with four digits.
         assert_eq!(

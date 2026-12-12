@@ -330,7 +330,10 @@ impl Semver {
         let mut core = [0u64; 3];
         let mut parts = core_text.split('.');
         for slot in &mut core {
-            let part = parts.next().filter(|p| is_numeric_identifier(p)).ok_or(SEMVER_ERR)?;
+            let part = parts
+                .next()
+                .filter(|p| is_numeric_identifier(p))
+                .ok_or(SEMVER_ERR)?;
             *slot = part.parse().map_err(|_| SEMVER_ERR)?;
         }
         if parts.next().is_some() {
@@ -369,14 +372,14 @@ impl Semver {
     /// (build metadata is ignored; a pre-release precedes its release).
     #[must_use]
     pub fn precedence(&self, other: &Semver) -> Ordering {
-        self.core.cmp(&other.core).then_with(|| {
-            match (self.pre_release(), other.pre_release()) {
+        self.core
+            .cmp(&other.core)
+            .then_with(|| match (self.pre_release(), other.pre_release()) {
                 (None, None) => Ordering::Equal,
                 (None, Some(_)) => Ordering::Greater,
                 (Some(_), None) => Ordering::Less,
                 (Some(a), Some(b)) => compare_pre_release(a, b),
-            }
-        })
+            })
     }
 }
 
@@ -470,11 +473,23 @@ mod tests {
 
     #[test]
     fn topic_ids_accept_only_safe_characters() {
-        for good in ["a", "A", "0", "demo-tenant", "table_0001", "T-1_x", &"a".repeat(64)] {
+        for good in [
+            "a",
+            "A",
+            "0",
+            "demo-tenant",
+            "table_0001",
+            "T-1_x",
+            &"a".repeat(64),
+        ] {
             assert!(TenantId::new(good).is_ok(), "{good:?}");
             assert!(DeviceId::new(good).is_ok(), "{good:?}");
         }
-        for bad in HOSTILE.iter().copied().chain(["-a", "_a", "a.b", "a:b", "a|b"]) {
+        for bad in HOSTILE
+            .iter()
+            .copied()
+            .chain(["-a", "_a", "a.b", "a:b", "a|b"])
+        {
             assert!(TenantId::new(bad).is_err(), "{bad:?}");
             assert!(DeviceId::new(bad).is_err(), "{bad:?}");
         }
@@ -491,7 +506,10 @@ mod tests {
         }
         assert!(UserId::new("user-0001").is_ok());
         assert!(UserId::new("idp|a.b:c_d-e").is_ok());
-        assert!(UserId::new("someone@example.org").is_err(), "an e-mail is not a user id");
+        assert!(
+            UserId::new("someone@example.org").is_err(),
+            "an e-mail is not a user id"
+        );
         assert!(UserId::new("a".repeat(128)).is_ok());
         assert!(UserId::new("a".repeat(129)).is_err());
         assert!(KeyId::new("test-vector-key-not-for-production").is_ok());
@@ -500,11 +518,25 @@ mod tests {
         assert!(Slug::new("Sim").is_err());
         assert!(TargetTriple::new("x86_64-unknown-linux-gnu").is_ok());
         assert!(TargetTriple::new("wasm32-unknown-unknown").is_ok());
+        // At most 64 characters.
+        let longest = format!("{}-b", "a".repeat(62));
+        assert_eq!(longest.len(), 64);
+        assert!(TargetTriple::new(longest).is_ok());
+        assert!(TargetTriple::new(format!("{}-b", "a".repeat(63))).is_err());
         assert!(TargetTriple::new("thumbv7em-none-eabihf").is_ok());
-        assert!(TargetTriple::new("x86_64").is_err(), "needs at least two parts");
-        assert!(TargetTriple::new("a-b-c-d-e-f").is_err(), "at most five parts");
+        assert!(
+            TargetTriple::new("x86_64").is_err(),
+            "needs at least two parts"
+        );
+        assert!(
+            TargetTriple::new("a-b-c-d-e-f").is_err(),
+            "at most five parts"
+        );
         assert!(TargetTriple::new("a--b").is_err());
-        assert!(TargetTriple::new("a.b-c").is_err(), "no dot in the first part");
+        assert!(
+            TargetTriple::new("a.b-c").is_err(),
+            "no dot in the first part"
+        );
     }
 
     #[test]
@@ -514,7 +546,9 @@ mod tests {
         assert_eq!(serde_json::to_string(&id).unwrap(), "\"demo-tenant\"");
         assert!(serde_json::from_str::<TenantId>("\"a/b\"").is_err());
         assert!(serde_json::from_str::<TenantId>("7").is_err());
-        assert!(serde_json::from_str::<CaseId>("\"0F8B6A52-7C1D-4E0A-B1B4-0C5A8F1D2E3F\"").is_err());
+        assert!(
+            serde_json::from_str::<CaseId>("\"0F8B6A52-7C1D-4E0A-B1B4-0C5A8F1D2E3F\"").is_err()
+        );
     }
 
     #[test]
@@ -581,8 +615,14 @@ mod tests {
         ] {
             assert!(Semver::parse(bad).is_err(), "{bad:?}");
         }
-        assert!(Semver::parse(&format!("1.0.0-{}", "a".repeat(58))).is_ok(), "64 characters");
-        assert!(Semver::parse(&format!("1.0.0-{}", "a".repeat(59))).is_err(), "65 characters");
+        assert!(
+            Semver::parse(&format!("1.0.0-{}", "a".repeat(58))).is_ok(),
+            "64 characters"
+        );
+        assert!(
+            Semver::parse(&format!("1.0.0-{}", "a".repeat(59))).is_err(),
+            "65 characters"
+        );
         let v = Semver::parse("1.2.3-rc.1+b7").unwrap();
         assert_eq!(v.core(), [1, 2, 3]);
         assert_eq!(v.pre_release(), Some("rc.1"));
@@ -616,7 +656,11 @@ mod tests {
         }
         let a = Semver::parse("1.0.0+build.1").unwrap();
         let b = Semver::parse("1.0.0+build.2").unwrap();
-        assert_eq!(a.precedence(&b), Ordering::Equal, "build metadata is ignored");
+        assert_eq!(
+            a.precedence(&b),
+            Ordering::Equal,
+            "build metadata is ignored"
+        );
         assert_ne!(a, b, "but the values are different");
         // Numeric identifiers larger than u64 still compare numerically.
         let big = Semver::parse("1.0.0-99999999999999999999999").unwrap();

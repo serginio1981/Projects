@@ -127,7 +127,7 @@ if(CMAKE_NM)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_core_symbols.cmake)
 endif()
 
-# The template port must refuse to compile until somebody implements it.
+# The template port must refuse to compile until somebody implements it...
 add_test(NAME template_port_is_guarded
   COMMAND ${CMAKE_C_COMPILER} -std=c99 -fsyntax-only
           -I${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -140,6 +140,16 @@ add_test(NAME template_main_is_guarded
           ${CMAKE_CURRENT_SOURCE_DIR}/ports/template/main_template.c)
 set_tests_properties(template_main_is_guarded PROPERTIES
   PASS_REGULAR_EXPRESSION "not implemented: requires a board and its toolchain")
+# ...and, apart from its guards, it must stay valid C that matches pn_hal.h.
+if(CMAKE_NM)
+  add_test(NAME template_port_matches_hal
+    COMMAND ${CMAKE_COMMAND}
+            -DPN_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -DPN_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/template_check
+            -DPN_CC=${CMAKE_C_COMPILER}
+            -DPN_NM=${CMAKE_NM}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_template_port.cmake)
+endif()
 
 # ---------------------------------------------------------------------------
 # Shared vectors of the contracts (optional: written by another component)

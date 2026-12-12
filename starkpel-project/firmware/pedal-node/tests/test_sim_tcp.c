@@ -54,6 +54,8 @@ typedef struct {
     /* Host side of the link. */
     pn_rx_t rx;
     unsigned long rejects;
+    bool have_first_byte; /* of this connection */
+    uint8_t first_byte;
     rx_item_t queue[FRAME_QUEUE_SIZE];
     size_t q_head;
     size_t q_count;
@@ -110,6 +112,7 @@ static bool child_read_line(peer_t *p, char *line, size_t cap, int timeout_ms)
         char *nl = memchr(p->out_buf, '\n', p->out_len);
         struct pollfd pfd;
         uint64_t now;
+        size_t used;
         ssize_t n;
 
         if (nl != NULL) {
@@ -122,9 +125,6 @@ static bool child_read_line(peer_t *p, char *line, size_t cap, int timeout_ms)
             memmove(p->out_buf, nl + 1, p->out_len);
             return true;
         }
-        if (p->out_len == sizeof p->out_buf) {
-            p->out_len = 0u; /* a line longer than the buffer: drop it */
-        }
         now = now_ms();
         if (now >= deadline) {
             return false;
@@ -135,11 +135,17 @@ static bool child_read_line(peer_t *p, char *line, size_t cap, int timeout_ms)
         if (poll(&pfd, 1, (int)(deadline - now)) <= 0) {
             continue;
         }
-        n = read(p->from_child, p->out_buf + p->out_len, sizeof p->out_buf - p->out_len);
+        /* The length is taken into a local after the last call that could
+         * touch *p, so that the bound of the read is evident. */
+        used = p->out_len;
+        if (used >= sizeof p->out_buf) {
+            used = 0u; /* a line longer than the buffer: drop it */
+        }
+        n = read(p->from_child, &p->out_buf[used], sizeof p->out_buf - used);
         if (n <= 0) {
             return false;
         }
-        p->out_len += (size_t)n;
+        p->out_len = used + (size_t)n;
     }
 }
 
@@ -165,6 +171,7 @@ static bool peer_connect(peer_t *p)
 
     /* A new connection is a new boot of the node. */
     pn_rx_init(&p->rx, PN_RECEIVER_HOST);
+    p->have_first_byte = false;
     p->q_head = 0u;
     p->q_count = 0u;
     p->expect_boot = true;
@@ -387,6 +394,10 @@ static void pump(peer_t *p, int timeout_ms)
             return;
         }
         now = now_ms();
+        if (!p->have_first_byte) {
+            p->have_first_byte = true;
+            p->first_byte = buf[0];
+        }
         for (i = 0; i < n; i++) {
             pn_frame_t frame;
             pn_reject_t reason = PN_REJECT_NONE;
@@ -498,6 +509,10 @@ static void test_boot_frames_on_connect(void)
     /* First frame: HELLO with seq 0 and the identity given on the command
      * line. */
     PN_CHECK(next_frame(&g_peer, &it, WAIT_MS));
+    /* The very first byte is a frame delimiter: it closes whatever the
+     * previous life of the node may have left unfinished on the line. */
+    PN_CHECK(g_peer.have_first_byte);
+    PN_CHECK_EQ(g_peer.first_byte, PN_FRAME_DELIMITER);
     PN_CHECK_EQ(it.frame.type, PN_FRAME_HELLO);
     PN_CHECK_EQ(it.frame.seq, 0u);
     PN_CHECK_EQ(it.frame.payload.hello.fw_major, PN_FW_VERSION_MAJOR);
@@ -522,9 +537,10 @@ static void test_boot_frames_on_connect(void)
     PN_CHECK_EQ(it.frame.payload.status.flags, PN_FLAG_HOST_TIMEOUT);
     PN_CHECK_EQ(it.frame.payload.status.led_state, PN_LED_STOPPED_OR_FAULT);
 
-    /* The stop button is not pressed: released 50 ms after boot. */
+    /* The stop button is not pressed: released on the 50th sample after
+     * boot, i.e. not before 50 ms. */
     PN_CHECK(wait_for(&g_peer, is_event, PN_EVENT_STOP_RELEASED, &it, WAIT_MS));
-    PN_CHECK(it.frame.payload.event.uptime_ms >= 51u);
+    PN_CHECK(it.frame.payload.event.uptime_ms >= 50u);
     PN_CHECK_EQ(it.frame.payload.event.inputs, 0u);
 }
 
@@ -603,13 +619,35 @@ static void test_inputs_produce_events(void)
     command(&g_peer, "clutch 2", "ERR usage: clutch 0|1");
 }
 
+/* HELLO frames among everything received during duration_ms. */
+static unsigned count_hellos_for(peer_t *p, int duration_ms)
+{
+    const uint64_t deadline = now_ms() + (uint64_t)duration_ms;
+    unsigned count = 0u;
+
+    for (;;) {
+        const uint64_t now = now_ms();
+        rx_item_t it;
+
+        if (now >= deadline) {
+            return count;
+        }
+        if (next_frame(p, &it, (int)(deadline - now)) && (it.frame.type == PN_FRAME_HELLO)) {
+            count++;
+        }
+    }
+}
+
 static void test_garbage_then_hello_request(void)
 {
     uint8_t noise[51];
     uint8_t wire[PN_MAX_WIRE_FRAME_SIZE];
+    uint8_t burst[3u * PN_MAX_WIRE_FRAME_SIZE];
     pn_frame_t f;
     rx_item_t it;
     size_t n;
+    size_t burst_len = 0u;
+    unsigned k;
 
     REQUIRE_SIM();
     /* 50 bytes of noise and a delimiter (overflow), a heartbeat with a
@@ -649,6 +687,20 @@ static void test_garbage_then_hello_request(void)
     PN_CHECK(strstr(g_peer.last_stats, " cobs_errors=0 ") != NULL);
     PN_CHECK(strstr(g_peer.last_stats, " led=1 ") != NULL);
     PN_CHECK(strstr(g_peer.last_stats, " tx_frames_dropped=0 ") != NULL);
+    PN_CHECK(strstr(g_peer.last_stats, " tx_frames_stale=0 ") != NULL);
+
+    /* Every valid request gets its own answer: three requests written at
+     * once (they reach the node in one tick) give three HELLO frames. */
+    PN_CHECK_EQ(count_hellos_for(&g_peer, 100), 0u);
+    memset(&f, 0, sizeof f);
+    f.type = (uint8_t)PN_FRAME_HELLO_REQ;
+    for (k = 0u; k < 3u; k++) {
+        f.seq = (uint16_t)(k + 1u);
+        burst_len += pn_frame_encode_wire(&f, &burst[burst_len], sizeof burst - burst_len);
+    }
+    PN_CHECK_EQ(burst_len, 3u * 8u);
+    send_bytes(&g_peer, burst, burst_len);
+    PN_CHECK_EQ(count_hellos_for(&g_peer, 400), 3u);
 }
 
 static void test_host_timeout_and_recovery(void)
@@ -759,7 +811,9 @@ static void test_link_invariants_and_quit(void)
     /* STATUS is never early; it is late only if the simulator process was
      * held up, which must be the exception. */
     PN_CHECK_EQ(g_peer.status_too_close, 0u);
-    PN_CHECK(g_peer.status_frames > 100u);
+    /* Enough frames for the checks above to mean something: the rate test
+     * alone asks for 35, and the other tests add at least as many. */
+    PN_CHECK(g_peer.status_frames >= 70u);
     PN_CHECK((g_peer.status_exact_20 * 2u) > g_peer.status_frames);
 
     command(&g_peer, "quit", "OK quit");

@@ -326,7 +326,11 @@ fn is_metric_name(name: &str) -> bool {
 impl Validate for MetricSample {
     fn validate(&self) -> Result<(), ContractError> {
         check::u53("tick", self.tick)?;
-        check::ensure(is_metric_name(&self.name), "name", "must be a dotted lowercase name")?;
+        check::ensure(
+            is_metric_name(&self.name),
+            "name",
+            "must be a dotted lowercase name",
+        )?;
         check::ensure(
             PlanMetricName::ALL.iter().all(|n| n.as_str() != self.name),
             "name",
@@ -719,10 +723,24 @@ pub enum RecordError {
 /// Reads one line (without its line feed) as a record: strict JSON, record shape and contract
 /// rules. This is the typed, second layer of the specification; it says nothing about the
 /// chain.
+///
+/// `seq` and `t_ns` must be integer literals (`12`, not `12.0` nor `1.2e1`), as section 1 of
+/// the specification requires of every record; the other integers are read by value, as the
+/// schema reads them.
 pub fn parse_record(line: &[u8]) -> Result<LogRecord, RecordError> {
-    strict_json::parse(line).map_err(|e| RecordError::Json(e.to_string()))?;
+    let document = strict_json::parse(line).map_err(|e| RecordError::Json(e.to_string()))?;
+    for name in ["seq", "t_ns"] {
+        let number = document
+            .get(name)
+            .and_then(strict_json::Value::as_number);
+        if number.is_some_and(|number| !number.is_integer_literal()) {
+            return Err(RecordError::Shape(format!(
+                "`{name}` is not an integer literal"
+            )));
+        }
+    }
     let record: LogRecord =
-        serde_json::from_slice(line).map_err(|e| RecordError::Shape(e.to_string()))?;
+        strict_json::from_value(&document).map_err(|e| RecordError::Shape(e.to_string()))?;
     record.validate()?;
     Ok(record)
 }
@@ -901,8 +919,8 @@ impl ChainWriter {
             prev: self.prev,
         };
         record.validate()?;
-        let line =
-            serde_json::to_string(&record).map_err(|e| ChainWriteError::Serialize(e.to_string()))?;
+        let line = serde_json::to_string(&record)
+            .map_err(|e| ChainWriteError::Serialize(e.to_string()))?;
         if line.len() > MAX_LINE_BYTES {
             return Err(ChainWriteError::LineTooLong(line.len()));
         }
@@ -1103,7 +1121,8 @@ impl<C: FnMut(u64, &[u8]) -> bool> ChainVerifier<C> {
         if self.outcome.is_none() {
             // Keep one byte beyond the limit at most: enough to know the line is too long.
             let room = (MAX_LINE_BYTES + 1).saturating_sub(self.current.len());
-            self.current.extend_from_slice(&part[..part.len().min(room)]);
+            self.current
+                .extend_from_slice(&part[..part.len().min(room)]);
         }
     }
 
@@ -1327,7 +1346,11 @@ mod tests {
             writer.append(1_000, peripheral(0)).unwrap(),
         ];
         for i in 0..middle {
-            records.push(writer.append(2_000 + i * 10, sample(i, i as f64 * 0.5)).unwrap());
+            records.push(
+                writer
+                    .append(2_000 + i * 10, sample(i, i as f64 * 0.5))
+                    .unwrap(),
+            );
         }
         records.push(
             writer
@@ -1342,7 +1365,10 @@ mod tests {
         );
         assert!(writer.is_closed());
         assert_eq!(writer.records(), middle + 3);
-        assert_eq!(writer.last_record_sha256(), records.last().map(|r| r.sha256));
+        assert_eq!(
+            writer.last_record_sha256(),
+            records.last().map(|r| r.sha256)
+        );
         let bytes = records
             .iter()
             .cloned()
@@ -1352,7 +1378,10 @@ mod tests {
     }
 
     fn file_of(lines: &[&str]) -> Vec<u8> {
-        lines.iter().flat_map(|l| [l.as_bytes(), b"\n"].concat()).collect()
+        lines
+            .iter()
+            .flat_map(|l| [l.as_bytes(), b"\n"].concat())
+            .collect()
     }
 
     #[test]
@@ -1375,12 +1404,18 @@ mod tests {
         assert!(report.is_replayable() && !report.is_truncated());
         // Writer conventions: compact, members in the recommended order, non-ASCII kept as
         // UTF-8, chained by the hash of the exact bytes.
-        assert!(records[0].line.starts_with(r#"{"seq":0,"t_ns":1000,"kind":"session_start","data":{"log_format":1,"#));
-        assert!(records[0].line.ends_with(&format!(r#","prev":"{}"}}"#, "0".repeat(64))));
+        assert!(records[0]
+            .line
+            .starts_with(r#"{"seq":0,"t_ns":1000,"kind":"session_start","data":{"log_format":1,"#));
+        assert!(records[0]
+            .line
+            .ends_with(&format!(r#","prev":"{}"}}"#, "0".repeat(64))));
         assert!(records[0].line.contains("ñ, é, 手"));
         for pair in records.windows(2) {
             assert_eq!(pair[0].sha256, Sha256Hex::of(pair[0].line.as_bytes()));
-            assert!(pair[1].line.ends_with(&format!(r#","prev":"{}"}}"#, pair[0].sha256)));
+            assert!(pair[1]
+                .line
+                .ends_with(&format!(r#","prev":"{}"}}"#, pair[0].sha256)));
         }
         // Every line reads back as the record that was written.
         for record in &records {
@@ -1505,7 +1540,10 @@ mod tests {
         assert_eq!(report.verdict, Verdict::Incomplete);
         assert_eq!(report.records, 5);
         assert_eq!(report.last_record_sha256, Some(records[4].sha256));
-        assert_eq!(report.truncated_tail_bytes, (records[5].line.len() / 2) as u64);
+        assert_eq!(
+            report.truncated_tail_bytes,
+            (records[5].line.len() / 2) as u64
+        );
         assert!(report.is_truncated() && report.is_replayable());
         // A whole last line without its line feed is still a truncated tail.
         let report = verify_log_bytes(&bytes[..bytes.len() - 1]);
@@ -1516,19 +1554,35 @@ mod tests {
         let mut with_tail = bytes.clone();
         with_tail.extend_from_slice(b"{\"seq\":8");
         let report = verify_log_bytes(&with_tail);
-        assert_eq!((report.verdict, report.records, report.truncated_tail_bytes), (Verdict::Incomplete, 8, 8));
+        assert_eq!(
+            (report.verdict, report.records, report.truncated_tail_bytes),
+            (Verdict::Incomplete, 8, 8)
+        );
         // Only part of the first line.
         let report = verify_log_bytes(&bytes[..10]);
         assert_eq!(
-            (report.verdict, report.reason, report.line, report.truncated_tail_bytes),
-            (Verdict::Invalid, Some(InvalidReason::NoCompleteRecord), None, 10)
+            (
+                report.verdict,
+                report.reason,
+                report.line,
+                report.truncated_tail_bytes
+            ),
+            (
+                Verdict::Invalid,
+                Some(InvalidReason::NoCompleteRecord),
+                None,
+                10
+            )
         );
         let report = verify_log_bytes(b"");
         assert_eq!(
             (report.verdict, report.reason, report.line),
             (Verdict::Invalid, Some(InvalidReason::EmptyFile), None)
         );
-        assert_eq!(verify_chain(Vec::<&[u8]>::new(), 0).reason, Some(InvalidReason::EmptyFile));
+        assert_eq!(
+            verify_chain(Vec::<&[u8]>::new(), 0).reason,
+            Some(InvalidReason::EmptyFile)
+        );
         assert_eq!(
             verify_chain(Vec::<&[u8]>::new(), 7).reason,
             Some(InvalidReason::NoCompleteRecord)
@@ -1548,7 +1602,12 @@ mod tests {
         extra.extend_from_slice(b"{}\n");
         assert_eq!(
             verdict(&extra),
-            (Verdict::Invalid, Some(InvalidReason::RecordAfterSessionEnd), Some(5), None)
+            (
+                Verdict::Invalid,
+                Some(InvalidReason::RecordAfterSessionEnd),
+                Some(5),
+                None
+            )
         );
         // Not JSON, duplicate key, BOM, not an object.
         for bad in ["{", r#"{"seq":2,"seq":2}"#, "\u{feff}{}", "[]", ""] {
@@ -1556,7 +1615,12 @@ mod tests {
             with_bad.push(bad);
             assert_eq!(
                 verdict(&file_of(&with_bad)),
-                (Verdict::Invalid, Some(InvalidReason::NotJson), Some(2), None),
+                (
+                    Verdict::Invalid,
+                    Some(InvalidReason::NotJson),
+                    Some(2),
+                    None
+                ),
                 "{bad:?}"
             );
         }
@@ -1587,7 +1651,12 @@ mod tests {
         let not_start = r#"{"seq":0,"t_ns":0,"kind":"metric","data":{},"prev":"x"}"#;
         assert_eq!(
             verdict(&file_of(&[not_start])),
-            (Verdict::Invalid, Some(InvalidReason::FirstNotSessionStart), Some(0), None)
+            (
+                Verdict::Invalid,
+                Some(InvalidReason::FirstNotSessionStart),
+                Some(0),
+                None
+            )
         );
         // prev in upper case, missing or of another type does not match.
         let upper = lines[2].replacen(
@@ -1599,11 +1668,20 @@ mod tests {
         with_upper.push(&upper);
         // Only meaningful if the hash has a letter; SHA-256 output practically always does.
         assert_ne!(upper, lines[2]);
-        assert_eq!(verdict(&file_of(&with_upper)), (Verdict::Broken, None, None, Some(2)));
+        assert_eq!(
+            verdict(&file_of(&with_upper)),
+            (Verdict::Broken, None, None, Some(2))
+        );
         let no_prev = r#"{"seq":0,"t_ns":0,"kind":"session_start","data":{}}"#;
-        assert_eq!(verdict(&file_of(&[no_prev])), (Verdict::Broken, None, None, Some(0)));
+        assert_eq!(
+            verdict(&file_of(&[no_prev])),
+            (Verdict::Broken, None, None, Some(0))
+        );
         // CR LF line endings: the CR belongs to line 0 and to its hash.
-        let crlf: Vec<u8> = lines.iter().flat_map(|l| [l.as_bytes(), b"\r\n"].concat()).collect();
+        let crlf: Vec<u8> = lines
+            .iter()
+            .flat_map(|l| [l.as_bytes(), b"\r\n"].concat())
+            .collect();
         assert_eq!(verdict(&crlf), (Verdict::Broken, None, None, Some(1)));
     }
 
@@ -1625,7 +1703,12 @@ mod tests {
         let report = verifier.finish();
         assert_eq!(
             (report.verdict, report.reason, report.line, report.records),
-            (Verdict::Invalid, Some(InvalidReason::LineTooLong), Some(2), 2)
+            (
+                Verdict::Invalid,
+                Some(InvalidReason::LineTooLong),
+                Some(2),
+                2
+            )
         );
         assert_eq!(report.truncated_tail_bytes, 8);
 
@@ -1669,11 +1752,16 @@ mod tests {
         assert_eq!(writer.last_record_sha256(), None);
         assert_eq!(
             writer.append(0, peripheral(0)),
-            Err(ChainWriteError::FirstMustBeSessionStart(RecordKind::InputPeripheral))
+            Err(ChainWriteError::FirstMustBeSessionStart(
+                RecordKind::InputPeripheral
+            ))
         );
         assert_eq!(writer.records(), 0);
         writer.append(100, session_start()).unwrap();
-        assert_eq!(writer.append(100, session_start()), Err(ChainWriteError::SecondSessionStart));
+        assert_eq!(
+            writer.append(100, session_start()),
+            Err(ChainWriteError::SecondSessionStart)
+        );
         assert_eq!(
             writer.append(99, peripheral(0)),
             Err(ChainWriteError::Time {
@@ -1743,7 +1831,10 @@ mod tests {
             .unwrap();
         assert_eq!(end.seq, 2);
         assert!(end.line.contains(r#""record_count":3"#));
-        assert_eq!(writer.append(300, peripheral(1)), Err(ChainWriteError::Closed));
+        assert_eq!(
+            writer.append(300, peripheral(1)),
+            Err(ChainWriteError::Closed)
+        );
     }
 
     #[test]
@@ -1789,7 +1880,10 @@ mod tests {
             ..reserved
         };
         assert!(bad_key.validate().is_err());
-        assert_eq!(PlanMetricName::for_stage(PlanStage::Final).stage(), PlanStage::Final);
+        assert_eq!(
+            PlanMetricName::for_stage(PlanStage::Final).stage(),
+            PlanStage::Final
+        );
     }
 
     #[test]
@@ -1831,6 +1925,9 @@ mod tests {
         expected.extend_from_slice(&[0x01, 0x01]);
         assert_eq!(state_sha256(&positions, &removed), Sha256Hex::of(&expected));
         // Bit patterns, not values.
-        assert_ne!(state_sha256(&[[0.0; 3]], &[]), state_sha256(&[[-0.0, 0.0, 0.0]], &[]));
+        assert_ne!(
+            state_sha256(&[[0.0; 3]], &[]),
+            state_sha256(&[[-0.0, 0.0, 0.0]], &[])
+        );
     }
 }

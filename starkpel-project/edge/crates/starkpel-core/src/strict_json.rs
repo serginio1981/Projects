@@ -7,10 +7,16 @@
 //! go through [`parse`] or [`from_slice`].
 //!
 //! Numbers keep their literal text: the session-log verifier needs to tell `12` from `12.0`.
+//! Everywhere else a number is read **by value**, as JSON Schema does: `12`, `12.0` and
+//! `1.2e1` are the same integer (see [`Number::integer`] and [`deserialize_value`]).
+//!
+//! [`from_slice`] also closes the places where `serde` accepts more than the contracts do; see
+//! [`check_types`].
 
 use std::collections::HashSet;
 
 use serde::de::DeserializeOwned;
+use serde::Serialize;
 use thiserror::Error;
 
 /// Maximum nesting depth of arrays and objects accepted by [`parse`].
@@ -88,9 +94,99 @@ impl Number {
     }
 
     /// The value as a finite `f64` (`None` when the literal overflows binary64).
+    ///
+    /// The conversion is the correctly rounded one of the standard library.
     #[must_use]
     pub fn as_f64(&self) -> Option<f64> {
         self.0.parse::<f64>().ok().filter(|v| v.is_finite())
+    }
+
+    /// The exact value when the number is an integer whose magnitude fits in `u64`, whatever
+    /// its spelling: `12`, `12.0`, `1.2e1` and `120e-1` are all twelve, which is what JSON
+    /// Schema means by `"type": "integer"`. The flag is true for a negative value; zero is
+    /// never negative (`-0`, `-0.0`).
+    ///
+    /// The literal is evaluated in decimal, without going through floating point, so
+    /// `9007199254740993.0` is that integer and not its binary64 neighbour.
+    #[must_use]
+    pub fn integer(&self) -> Option<(bool, u64)> {
+        let (negative, unsigned) = match self.0.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, self.0.as_str()),
+        };
+        if self.is_integer_literal() {
+            let magnitude = unsigned.parse::<u64>().ok()?;
+            return Some((negative && magnitude != 0, magnitude));
+        }
+        let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+            Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+            None => (unsigned, None),
+        };
+        let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        // The significant digits, without leading zeros.
+        let digits: Vec<u8> = whole
+            .bytes()
+            .chain(fraction.bytes())
+            .skip_while(|digit| *digit == b'0')
+            .collect();
+        if digits.is_empty() {
+            return Some((false, 0));
+        }
+        // An exponent too long for `i64` belongs to a value far outside `u64` or far below 1.
+        let exponent = match exponent {
+            Some(text) => text.parse::<i64>().ok()?,
+            None => 0,
+        };
+        // The value is `kept x 10^shift`, with `kept` not ending in zero.
+        let trailing_zeros = digits.iter().rev().take_while(|d| **d == b'0').count();
+        let kept = digits.len() - trailing_zeros;
+        let shift = exponent
+            .checked_sub(i64::try_from(fraction.len()).ok()?)?
+            .checked_add(i64::try_from(trailing_zeros).ok()?)?;
+        // A negative shift leaves a fractional part; more than 20 digits do not fit in `u64`.
+        if shift < 0 || i64::try_from(kept).ok()?.checked_add(shift)? > 20 {
+            return None;
+        }
+        let mut magnitude = 0u64;
+        for digit in digits.iter().take(kept) {
+            magnitude = magnitude
+                .checked_mul(10)?
+                .checked_add(u64::from(digit - b'0'))?;
+        }
+        for _ in 0..shift {
+            magnitude = magnitude.checked_mul(10)?;
+        }
+        Some((negative, magnitude))
+    }
+
+    /// The value as `u64` when the number is a non-negative integer by value (`12`, `12.0`,
+    /// `1.2e1`, `-0`). Use [`Number::as_u64`] where the contract demands an integer literal.
+    #[must_use]
+    pub fn as_u64_value(&self) -> Option<u64> {
+        match self.integer() {
+            Some((false, magnitude)) => Some(magnitude),
+            _ => None,
+        }
+    }
+
+    /// The number as `serde_json` holds it: an integer when its value is one that fits in
+    /// `u64` or `i64`, otherwise the nearest finite binary64.
+    fn to_serde(&self) -> Result<serde_json::Number, StrictJsonError> {
+        let integer = match self.integer() {
+            Some((false, magnitude)) => Some(serde_json::Number::from(magnitude)),
+            Some((true, magnitude)) => 0i64
+                .checked_sub_unsigned(magnitude)
+                .map(serde_json::Number::from),
+            None => None,
+        };
+        integer
+            .or_else(|| self.as_f64().and_then(serde_json::Number::from_f64))
+            .ok_or_else(|| {
+                StrictJsonError::Decode(format!(
+                    "the number {} is outside the range of binary64",
+                    self.0
+                ))
+            })
     }
 }
 
@@ -144,6 +240,30 @@ impl Value {
     pub fn is_object(&self) -> bool {
         matches!(self, Value::Object(_))
     }
+
+    /// The document as a `serde_json` value, with every number read by value
+    /// ([`Number::to_serde`]). The nesting depth is bounded by [`MAX_DEPTH`].
+    fn to_serde(&self) -> Result<serde_json::Value, StrictJsonError> {
+        Ok(match self {
+            Value::Null => serde_json::Value::Null,
+            Value::Bool(flag) => serde_json::Value::Bool(*flag),
+            Value::Number(number) => serde_json::Value::Number(number.to_serde()?),
+            Value::String(text) => serde_json::Value::String(text.clone()),
+            Value::Array(items) => serde_json::Value::Array(
+                items
+                    .iter()
+                    .map(Value::to_serde)
+                    .collect::<Result<_, _>>()?,
+            ),
+            Value::Object(members) => {
+                let mut map = serde_json::Map::new();
+                for (key, member) in members {
+                    map.insert(key.clone(), member.to_serde()?);
+                }
+                serde_json::Value::Object(map)
+            }
+        })
+    }
 }
 
 /// Parses `bytes` as strict JSON.
@@ -166,15 +286,145 @@ pub fn parse(bytes: &[u8]) -> Result<Value, StrictJsonError> {
     Ok(value)
 }
 
-/// Checks that `bytes` is strict JSON and then decodes it into `T` with `serde_json`.
-pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, StrictJsonError> {
-    parse(bytes)?;
-    serde_json::from_slice(bytes).map_err(|e| StrictJsonError::Decode(e.to_string()))
+/// Typed decoding of a parsed document, with numbers read **by value**.
+///
+/// JSON Schema, the reference of the contracts, compares numbers by value: `12.0` and `1.2e1`
+/// are the integer 12, and `-0` is the integer 0. `serde_json` reading text does not agree (it
+/// refuses `12.0` for an integer member), so the typed decoding starts from the parsed
+/// document instead of from the bytes:
+///
+/// - a number whose value is an integer that fits in `u64` or `i64` is given to the type as
+///   that integer, however it was written;
+/// - any other number is given as the correctly rounded binary64 of its literal;
+/// - a number with no finite binary64 value (`1e999`) is an error.
+///
+/// Consequences worth knowing: the sign of a negative zero is not kept (`-0.0` is read as 0),
+/// and a member carried as untyped JSON holds `2` where the document said `2.0`.
+///
+/// This does **not** run [`check_types`]; use [`from_value`] unless the typed value is built
+/// in several steps.
+pub fn deserialize_value<T: DeserializeOwned>(document: &Value) -> Result<T, StrictJsonError> {
+    serde_json::from_value(document.to_serde()?).map_err(|e| StrictJsonError::Decode(e.to_string()))
+}
+
+/// Decodes a parsed document into `T` ([`deserialize_value`]) and checks the result with
+/// [`check_types`].
+pub fn from_value<T: DeserializeOwned + Serialize>(document: &Value) -> Result<T, StrictJsonError> {
+    let value: T = deserialize_value(document)?;
+    check_types(document, &value)?;
+    Ok(value)
+}
+
+/// Checks that `bytes` is strict JSON, decodes it into `T` ([`from_value`]: numbers by value)
+/// and checks the result with [`check_types`].
+pub fn from_slice<T: DeserializeOwned + Serialize>(bytes: &[u8]) -> Result<T, StrictJsonError> {
+    from_value(&parse(bytes)?)
 }
 
 /// [`from_slice`] for text.
-pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, StrictJsonError> {
+pub fn from_str<T: DeserializeOwned + Serialize>(text: &str) -> Result<T, StrictJsonError> {
     from_slice(text.as_bytes())
+}
+
+/// Checks that `document` has, at every place the typed `value` also writes, the JSON type
+/// the value writes there.
+///
+/// `serde` reads more documents than the contracts allow. A derived struct can be read from
+/// an array of its members in declaration order (`[true,false]` for `{"a":true,"b":false}`),
+/// a tagged enum from an array that starts with the tag, a unit variant from
+/// `{"name":null}`, and the tag of an enum nested in another tagged enum from the *index* of
+/// the variant (`"kind":0`). Each gives a typed value from a document the JSON Schema
+/// rejects. Writing the value back and comparing JSON types place by place refuses all of
+/// them without knowing the types involved.
+///
+/// Only types are compared, never values, and only where both sides have something: a member
+/// the document omits or the value does not write is skipped, and so is a `null` of the
+/// document (what a `null` may stand for is decided by the type). A number the type cannot
+/// hold (it would be written as `null`) is refused.
+pub fn check_types<T: Serialize + ?Sized>(
+    document: &Value,
+    value: &T,
+) -> Result<(), StrictJsonError> {
+    let written = serde_json::to_value(value).map_err(|e| {
+        StrictJsonError::Decode(format!("the decoded value cannot be written back: {e}"))
+    })?;
+    let mut path = String::new();
+    match type_mismatch(document, &written, &mut path) {
+        Some(what) => {
+            let place = if path.is_empty() {
+                "the document".to_owned()
+            } else {
+                format!("`{path}`")
+            };
+            Err(StrictJsonError::Decode(format!("{place} {what}")))
+        }
+        None => Ok(()),
+    }
+}
+
+/// First place, in document order, where the two trees have different JSON types; `path` is
+/// left pointing at it.
+fn type_mismatch(
+    document: &Value,
+    written: &serde_json::Value,
+    path: &mut String,
+) -> Option<String> {
+    use serde_json::Value as Written;
+    let expected = match (document, written) {
+        (Value::Null, _)
+        | (Value::Bool(_), Written::Bool(_))
+        | (Value::Number(_), Written::Number(_))
+        | (Value::String(_), Written::String(_)) => return None,
+        (Value::Array(items), Written::Array(written_items)) => {
+            for (index, (item, written_item)) in items.iter().zip(written_items).enumerate() {
+                let length = path.len();
+                path.push_str(&format!("[{index}]"));
+                if let Some(what) = type_mismatch(item, written_item, path) {
+                    return Some(what);
+                }
+                path.truncate(length);
+            }
+            return None;
+        }
+        (Value::Object(members), Written::Object(written_members)) => {
+            for (key, member) in members {
+                let Some(written_member) = written_members.get(key) else {
+                    continue;
+                };
+                let length = path.len();
+                if !path.is_empty() {
+                    path.push('.');
+                }
+                path.push_str(key);
+                if let Some(what) = type_mismatch(member, written_member, path) {
+                    return Some(what);
+                }
+                path.truncate(length);
+            }
+            return None;
+        }
+        (Value::Number(number), Written::Null) => {
+            return Some(format!(
+                "holds {}, a number the type cannot represent",
+                number.literal()
+            ));
+        }
+        (_, Written::Null) => "null",
+        (_, Written::Bool(_)) => "a boolean",
+        (_, Written::Number(_)) => "a number",
+        (_, Written::String(_)) => "a string",
+        (_, Written::Array(_)) => "an array",
+        (_, Written::Object(_)) => "an object",
+    };
+    let found = match document {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    };
+    Some(format!("is {found} where the contract has {expected}"))
 }
 
 struct Parser<'a> {
@@ -499,10 +749,7 @@ mod tests {
                 "{text:?} gave {e:?}"
             );
         }
-        assert_eq!(
-            parse(b"\xEF\xBB\xBF{}").unwrap_err(),
-            StrictJsonError::Bom
-        );
+        assert_eq!(parse(b"\xEF\xBB\xBF{}").unwrap_err(), StrictJsonError::Bom);
         assert_eq!(
             parse(b"{\"a\":\"\xFF\"}").unwrap_err(),
             StrictJsonError::InvalidUtf8
@@ -541,6 +788,120 @@ mod tests {
     }
 
     #[test]
+    fn numbers_have_an_exact_integer_value_whatever_their_spelling() {
+        let n = |text: &str| ok(text).as_number().cloned().unwrap();
+        for (text, expected) in [
+            ("12", Some((false, 12))),
+            ("12.0", Some((false, 12))),
+            ("12.000", Some((false, 12))),
+            ("1.2e1", Some((false, 12))),
+            ("1.2E+1", Some((false, 12))),
+            ("120e-1", Some((false, 12))),
+            ("0.0012e4", Some((false, 12))),
+            ("1200.0e-2", Some((false, 12))),
+            ("-12", Some((true, 12))),
+            ("-1.2e1", Some((true, 12))),
+            ("0", Some((false, 0))),
+            ("-0", Some((false, 0))),
+            ("-0.0", Some((false, 0))),
+            ("0e99999999999999999999999", Some((false, 0))),
+            ("0.000e-5", Some((false, 0))),
+            ("12.5", None),
+            ("1.2e0", None),
+            ("1e-1", None),
+            ("125e-1", None),
+            ("1e-99999999999999999999999", None),
+            ("1e99999999999999999999999", None),
+            // Exact in decimal: no detour through binary64.
+            ("9007199254740993", Some((false, 9_007_199_254_740_993))),
+            ("9007199254740993.0", Some((false, 9_007_199_254_740_993))),
+            ("9.007199254740993e15", Some((false, 9_007_199_254_740_993))),
+            ("18446744073709551615", Some((false, u64::MAX))),
+            ("1.8446744073709551615e19", Some((false, u64::MAX))),
+            ("18446744073709551616", None),
+            ("1.8446744073709551616e19", None),
+            ("1e19", Some((false, 10_000_000_000_000_000_000))),
+            ("1e20", None),
+            ("99999999999999999999999", None),
+        ] {
+            assert_eq!(n(text).integer(), expected, "{text}");
+            let unsigned = match expected {
+                Some((false, magnitude)) => Some(magnitude),
+                _ => None,
+            };
+            assert_eq!(n(text).as_u64_value(), unsigned, "{text}");
+        }
+        // The literal form is still told apart where a contract demands it.
+        assert_eq!(n("12.0").as_u64(), None);
+        assert_eq!(n("12.0").as_u64_value(), Some(12));
+    }
+
+    #[test]
+    fn typed_decoding_reads_numbers_by_value() {
+        #[derive(serde::Deserialize, serde::Serialize, Debug, PartialEq)]
+        #[serde(deny_unknown_fields)]
+        struct P {
+            a: u32,
+            b: i8,
+            x: f32,
+        }
+        let expected = Ok(P {
+            a: 7,
+            b: -2,
+            x: 3.0,
+        });
+        assert_eq!(from_str::<P>(r#"{"a":7,"b":-2,"x":3}"#), expected);
+        assert_eq!(from_str::<P>(r#"{"a":7.0,"b":-2.0,"x":3.0}"#), expected);
+        assert_eq!(from_str::<P>(r#"{"a":0.7e1,"b":-20e-1,"x":3E0}"#), expected);
+        // `-0` is the integer zero.
+        assert_eq!(
+            from_str::<P>(r#"{"a":-0,"b":-0.0,"x":-0.0}"#),
+            Ok(P {
+                a: 0,
+                b: 0,
+                x: 0.0
+            })
+        );
+        for text in [
+            r#"{"a":7.5,"b":0,"x":0}"#,
+            r#"{"a":-7,"b":0,"x":0}"#,
+            r#"{"a":4294967296.0,"b":0,"x":0}"#,
+            r#"{"a":0,"b":128,"x":0}"#,
+            r#"{"a":0,"b":1e400,"x":0}"#,
+            r#"{"a":0,"b":0,"x":1e400}"#,
+            r#"{"a":0,"b":0,"x":1e39}"#,
+        ] {
+            assert!(
+                matches!(from_str::<P>(text), Err(StrictJsonError::Decode(_))),
+                "{text}"
+            );
+        }
+        // A tagged enum buffers its content; the integer still arrives as one.
+        #[derive(serde::Deserialize, serde::Serialize, Debug, PartialEq)]
+        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+        enum Tagged {
+            Count { n: u64 },
+        }
+        assert_eq!(
+            from_str::<Tagged>(r#"{"kind":"count","n":9007199254740991.0}"#),
+            Ok(Tagged::Count {
+                n: (1 << 53) - 1
+            })
+        );
+        // `deserialize_value` is the typed step alone; `from_value` adds the type check.
+        let document = parse(br#"{"a":1e0,"b":0,"x":0.5}"#).unwrap();
+        assert_eq!(
+            deserialize_value::<P>(&document),
+            Ok(P {
+                a: 1,
+                b: 0,
+                x: 0.5
+            })
+        );
+        assert_eq!(from_value::<P>(&document), deserialize_value::<P>(&document));
+    }
+
+    #[test]
     fn depth_is_limited() {
         let deep_ok = format!("{}{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH));
         ok(&deep_ok);
@@ -553,7 +914,7 @@ mod tests {
 
     #[test]
     fn typed_decoding_goes_through_the_strict_check() {
-        #[derive(serde::Deserialize, Debug, PartialEq)]
+        #[derive(serde::Deserialize, serde::Serialize, Debug, PartialEq)]
         struct P {
             a: u32,
         }
@@ -569,5 +930,108 @@ mod tests {
             from_str::<P>(r#"{"a":"x"}"#),
             Err(StrictJsonError::Decode(_))
         ));
+    }
+
+    /// The documents `serde` would read although the contract types are different.
+    #[test]
+    fn typed_decoding_keeps_the_json_types_of_the_contract() {
+        use serde::{Deserialize, Serialize};
+
+        #[derive(Deserialize, Serialize, Debug, PartialEq)]
+        #[serde(deny_unknown_fields)]
+        struct Inner {
+            on: bool,
+            level: f32,
+        }
+        #[derive(Deserialize, Serialize, Debug, PartialEq)]
+        #[serde(rename_all = "snake_case")]
+        enum Colour {
+            Red,
+            Green,
+        }
+        #[derive(Deserialize, Serialize, Debug, PartialEq)]
+        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+        enum Event {
+            Started { inner: Inner },
+            Stopped { colour: Colour },
+        }
+        #[derive(Deserialize, Serialize, Debug, PartialEq)]
+        #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+        enum Message {
+            Event {
+                seq: u64,
+                data: Event,
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                note: Option<String>,
+            },
+        }
+
+        let good =
+            r#"{"type":"event","seq":1,"data":{"kind":"started","inner":{"on":true,"level":1}}}"#;
+        let expected = Message::Event {
+            seq: 1,
+            data: Event::Started {
+                inner: Inner {
+                    on: true,
+                    level: 1.0,
+                },
+            },
+            note: None,
+        };
+        assert_eq!(from_str::<Message>(good), Ok(expected));
+        // An explicit null and an absent member are the type's business, not a type mismatch.
+        assert!(
+            from_str::<Message>(&good.replacen("\"seq\":1", "\"seq\":1,\"note\":null", 1)).is_ok()
+        );
+
+        let refused = [
+            // A struct as the array of its members.
+            (
+                r#"{"type":"event","seq":1,"data":{"kind":"started","inner":[true,1]}}"#,
+                "`data.inner` is an array where the contract has an object",
+            ),
+            // The tag of a nested enum as the index of the variant.
+            (
+                r#"{"type":"event","seq":1,"data":{"kind":0,"inner":{"on":true,"level":1}}}"#,
+                "`data.kind` is a number where the contract has a string",
+            ),
+            // A tagged enum as an array that starts with the tag.
+            (
+                r#"{"type":"event","seq":1,"data":["started",{"on":true,"level":1}]}"#,
+                "`data` is an array where the contract has an object",
+            ),
+            // A unit variant as an object.
+            (
+                r#"{"type":"event","seq":1,"data":{"kind":"stopped","colour":{"green":null}}}"#,
+                "`data.colour` is an object where the contract has a string",
+            ),
+            // A number the type cannot hold.
+            (
+                r#"{"type":"event","seq":1,"data":{"kind":"started","inner":{"on":true,"level":1e39}}}"#,
+                "`data.inner.level` holds 1e39, a number the type cannot represent",
+            ),
+        ];
+        for (text, why) in refused {
+            // serde_json alone reads every one of them.
+            assert!(serde_json::from_str::<Message>(text).is_ok(), "{text}");
+            assert_eq!(
+                from_str::<Message>(text),
+                Err(StrictJsonError::Decode(why.to_owned())),
+                "{text}"
+            );
+        }
+        // At the root, and inside arrays.
+        assert_eq!(
+            from_str::<Inner>("[true,1]"),
+            Err(StrictJsonError::Decode(
+                "the document is an array where the contract has an object".to_owned()
+            ))
+        );
+        assert_eq!(
+            from_str::<Vec<Inner>>(r#"[{"on":true,"level":1},[false,2]]"#),
+            Err(StrictJsonError::Decode(
+                "`[1]` is an array where the contract has an object".to_owned()
+            ))
+        );
     }
 }

@@ -145,7 +145,12 @@ impl OtaManifest {
 
     /// Context checks of section 7, in contract order; the first failure gives the code.
     pub fn check_applicable(&self, ctx: &OtaContext<'_>) -> Result<(), OtaRejection> {
-        if !ctx.allow_http && self.artifacts.iter().any(|a| !a.url.starts_with("https://")) {
+        if !ctx.allow_http
+            && self
+                .artifacts
+                .iter()
+                .any(|a| !a.url.starts_with("https://"))
+        {
             return Err(OtaRejection::PayloadInvalid);
         }
         let names_unique = self

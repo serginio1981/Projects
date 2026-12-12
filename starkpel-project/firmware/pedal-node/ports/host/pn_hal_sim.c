@@ -20,6 +20,7 @@ typedef struct {
     bool clutch_pressed;
     bool aux_pressed;
     bool stop_loop_closed;
+    bool inputs_untouched;
     uint32_t input_reads;
 
     pn_reset_cause_t reset_cause;
@@ -135,6 +136,11 @@ void pn_hal_sim_set_stop_loop_closed(bool closed)
     g_sim.stop_loop_closed = closed;
 }
 
+void pn_hal_sim_set_inputs_untouched(bool untouched)
+{
+    g_sim.inputs_untouched = untouched;
+}
+
 uint32_t pn_hal_sim_input_read_count(void)
 {
     return g_sim.input_reads;
@@ -219,6 +225,9 @@ uint32_t pn_hal_millis(void)
 void pn_hal_read_inputs(pn_hal_inputs_t *out)
 {
     g_sim.input_reads++;
+    if (g_sim.inputs_untouched) {
+        return; /* a port that could not read: the caller's values stand */
+    }
     out->clutch_pressed = g_sim.clutch_pressed;
     out->aux_pressed = g_sim.aux_pressed;
     out->stop_loop_closed = g_sim.stop_loop_closed;

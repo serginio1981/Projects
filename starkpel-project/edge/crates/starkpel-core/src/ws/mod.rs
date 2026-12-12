@@ -13,10 +13,10 @@ use thiserror::Error;
 
 use crate::command::{CommandName, RuntimeCommand, SnapshotSlot};
 use crate::common::{
-    check_case_version, check_phase, check_reasons, Annotation, CommandOrigin,
-    CommandRejectReason, CommandStatus, LatencyStageSummary, LatencyTargets, Measurement, Mode,
-    Plane, Quality, RaisedCleared, RiskEvent, SessionEndReason, SessionState, SessionUser,
-    SupervisorReason, SupervisorState, SupervisorTransition, Tool, ToolArming, Transform, Warning,
+    check_case_version, check_phase, check_reasons, Annotation, CommandOrigin, CommandRejectReason,
+    CommandStatus, LatencyStageSummary, LatencyTargets, Measurement, Mode, Plane, Quality,
+    RaisedCleared, RiskEvent, SessionEndReason, SessionState, SessionUser, SupervisorReason,
+    SupervisorState, SupervisorTransition, Tool, ToolArming, Transform, Warning,
 };
 use crate::crypto::Sha256Hex;
 use crate::error::{check, ContractError, Validate};
@@ -212,11 +212,31 @@ impl Serialize for ClientMessage {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum ClientWire {
-    Hello { seq: u64, t_ns: u64, data: ClientHello },
-    HandFrame { seq: u64, t_ns: u64, data: HandFrame },
-    PeripheralState { seq: u64, t_ns: u64, data: PeripheralInputs },
-    Command { seq: u64, t_ns: u64, data: RuntimeCommand },
-    Ping { seq: u64, t_ns: u64, data: Empty },
+    Hello {
+        seq: u64,
+        t_ns: u64,
+        data: ClientHello,
+    },
+    HandFrame {
+        seq: u64,
+        t_ns: u64,
+        data: HandFrame,
+    },
+    PeripheralState {
+        seq: u64,
+        t_ns: u64,
+        data: PeripheralInputs,
+    },
+    Command {
+        seq: u64,
+        t_ns: u64,
+        data: RuntimeCommand,
+    },
+    Ping {
+        seq: u64,
+        t_ns: u64,
+        data: Empty,
+    },
 }
 
 impl<'de> Deserialize<'de> for ClientMessage {
@@ -228,7 +248,11 @@ impl<'de> Deserialize<'de> for ClientMessage {
                 (seq, t_ns, ClientBody::PeripheralState(data))
             }
             ClientWire::Command { seq, t_ns, data } => (seq, t_ns, ClientBody::Command(data)),
-            ClientWire::Ping { seq, t_ns, data: Empty {} } => (seq, t_ns, ClientBody::Ping),
+            ClientWire::Ping {
+                seq,
+                t_ns,
+                data: Empty {},
+            } => (seq, t_ns, ClientBody::Ping),
         };
         Ok(ClientMessage { seq, t_ns, body })
     }
@@ -256,8 +280,18 @@ pub struct InputPolicy {
 
 impl Validate for InputPolicy {
     fn validate(&self) -> Result<(), ContractError> {
-        check::int_range("peripheral_timeout_ms", self.peripheral_timeout_ms.into(), 100, 60_000)?;
-        check::int_range("aux_long_press_ms", self.aux_long_press_ms.into(), 100, 10_000)?;
+        check::int_range(
+            "peripheral_timeout_ms",
+            self.peripheral_timeout_ms.into(),
+            100,
+            60_000,
+        )?;
+        check::int_range(
+            "aux_long_press_ms",
+            self.aux_long_press_ms.into(),
+            100,
+            10_000,
+        )?;
         check::int_range(
             "disarm_after_clutch_released_ms",
             self.disarm_after_clutch_released_ms.into(),
@@ -307,7 +341,12 @@ impl Validate for CaseSummary {
         check_case_version("case_version", self.case_version)?;
         check::str_len("title", &self.title, 1, 200)?;
         check::int_range("phase_count", self.phase_count.into(), 1, 65_535)?;
-        check::int_range("cycle_duration_ms", self.cycle_duration_ms.into(), 1, 60_000)?;
+        check::int_range(
+            "cycle_duration_ms",
+            self.cycle_duration_ms.into(),
+            1,
+            60_000,
+        )?;
         if let Some(index) = self.rest_phase_index {
             check::int_range("rest_phase_index", index.into(), 0, 65_534)?;
         }
@@ -434,7 +473,10 @@ impl Validate for SupervisorStatus {
         let has_any = |set: &[R]| self.reasons.iter().any(|r| set.contains(r));
         let missing_case_or_permit = [R::NoCaseLoaded, R::NoSessionPermit];
         let (ok, rule) = match self.state {
-            S::Active => (self.reasons.is_empty(), "an active supervisor has no reasons"),
+            S::Active => (
+                self.reasons.is_empty(),
+                "an active supervisor has no reasons",
+            ),
             S::Degraded => (
                 has_any(&[R::LatencyBudgetExceeded]),
                 "degraded needs latency_budget_exceeded",
@@ -520,7 +562,11 @@ impl Validate for SessionStatus {
             check::str_len("scope_note", note, 0, 1000)?;
         }
         if self.state == SessionState::Active {
-            check::ensure(self.session_id.is_some(), "session_id", "required while active")?;
+            check::ensure(
+                self.session_id.is_some(),
+                "session_id",
+                "required while active",
+            )?;
             check::ensure(self.operator.is_some(), "operator", "required while active")?;
             check::ensure(
                 self.case_identity_confirmed,
@@ -528,7 +574,11 @@ impl Validate for SessionStatus {
                 "must be true while active",
             )?;
         } else {
-            check::ensure(self.session_id.is_none(), "session_id", "must be null without a session")?;
+            check::ensure(
+                self.session_id.is_none(),
+                "session_id",
+                "must be null without a session",
+            )?;
             check::ensure(
                 !self.plan_baseline_submitted,
                 "plan_baseline_submitted",
@@ -541,19 +591,31 @@ impl Validate for SessionStatus {
             )?;
         }
         if self.state == SessionState::None {
-            check::ensure(self.ticket_id.is_none(), "ticket_id", "must be null without a permit")?;
+            check::ensure(
+                self.ticket_id.is_none(),
+                "ticket_id",
+                "must be null without a permit",
+            )?;
             check::ensure(
                 self.authorized_users.is_empty(),
                 "authorized_users",
                 "must be empty without a permit",
             )?;
-            check::ensure(self.scope_note.is_none(), "scope_note", "must be null without a permit")?;
+            check::ensure(
+                self.scope_note.is_none(),
+                "scope_note",
+                "must be null without a permit",
+            )?;
             check::ensure(
                 !self.case_identity_confirmed,
                 "case_identity_confirmed",
                 "must be false without a permit",
             )?;
-            check::ensure(self.operator.is_none(), "operator", "must be null without a permit")
+            check::ensure(
+                self.operator.is_none(),
+                "operator",
+                "must be null without a permit",
+            )
         } else {
             check::min_items("authorized_users", self.authorized_users.len(), 1)
         }
@@ -591,7 +653,12 @@ const MAX_VOLUME_MM3: f64 = 1.0e12;
 
 impl Validate for SimStatus {
     fn validate(&self) -> Result<(), ContractError> {
-        check::num_range("removed_volume_mm3", self.removed_volume_mm3, 0.0, MAX_VOLUME_MM3)?;
+        check::num_range(
+            "removed_volume_mm3",
+            self.removed_volume_mm3,
+            0.0,
+            MAX_VOLUME_MM3,
+        )?;
         check::num_range_excl_min("dt_ms", self.dt_ms, 0.0, 1000.0)?;
         check::num_range("step_time_ms", self.step_time_ms, 0.0, 60_000.0)?;
         check::int_range("substeps", self.substeps.into(), 1, 1024)?;
@@ -656,7 +723,12 @@ pub struct SnapshotInfo {
 impl Validate for SnapshotInfo {
     fn validate(&self) -> Result<(), ContractError> {
         check::u53("tick", self.tick)?;
-        check::num_range("removed_volume_mm3", self.removed_volume_mm3, 0.0, MAX_VOLUME_MM3)
+        check::num_range(
+            "removed_volume_mm3",
+            self.removed_volume_mm3,
+            0.0,
+            MAX_VOLUME_MM3,
+        )
     }
 }
 
@@ -847,19 +919,39 @@ str_enum! {
 #[serde(deny_unknown_fields)]
 pub struct CommandResultData {
     /// Hash of the saved simulation state.
-    #[serde(default, deserialize_with = "optional_nullable", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub state_sha256: Option<Option<Sha256Hex>>,
     /// Take opened or closed.
-    #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub take_id: Option<u64>,
     /// Session started or ended.
-    #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub session_id: Option<SessionId>,
     /// Records of the closed session log.
-    #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub record_count: Option<u64>,
     /// Hash of the last line of the closed session log.
-    #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub last_record_sha256: Option<Sha256Hex>,
 }
 
@@ -912,7 +1004,11 @@ impl Validate for CommandResult {
                 "must be null for an applied command",
             ),
             CommandStatus::Rejected => {
-                check::ensure(self.reason.is_some(), "reason", "required for a rejected command")?;
+                check::ensure(
+                    self.reason.is_some(),
+                    "reason",
+                    "required for a rejected command",
+                )?;
                 check::ensure(
                     self.result.is_none(),
                     "result",
@@ -1197,8 +1293,14 @@ impl ServerBody {
 }
 
 /// The `type` values a server may send.
-pub const SERVER_MESSAGE_TYPES: [&str; 6] =
-    ["hello", "scene_state", "latency_report", "event", "error", "pong"];
+pub const SERVER_MESSAGE_TYPES: [&str; 6] = [
+    "hello",
+    "scene_state",
+    "latency_report",
+    "event",
+    "error",
+    "pong",
+];
 
 /// A text message from the runtime (`ws-server-message.schema.json`).
 #[derive(Debug, Clone, PartialEq)]
@@ -1243,12 +1345,36 @@ impl Serialize for ServerMessage {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum ServerWire {
-    Hello { seq: u64, t_ns: u64, data: Box<ServerHello> },
-    SceneState { seq: u64, t_ns: u64, data: Box<SceneState> },
-    LatencyReport { seq: u64, t_ns: u64, data: LatencyReport },
-    Event { seq: u64, t_ns: u64, data: Box<WsEvent> },
-    Error { seq: u64, t_ns: u64, data: WsError },
-    Pong { seq: u64, t_ns: u64, data: Pong },
+    Hello {
+        seq: u64,
+        t_ns: u64,
+        data: Box<ServerHello>,
+    },
+    SceneState {
+        seq: u64,
+        t_ns: u64,
+        data: Box<SceneState>,
+    },
+    LatencyReport {
+        seq: u64,
+        t_ns: u64,
+        data: LatencyReport,
+    },
+    Event {
+        seq: u64,
+        t_ns: u64,
+        data: Box<WsEvent>,
+    },
+    Error {
+        seq: u64,
+        t_ns: u64,
+        data: WsError,
+    },
+    Pong {
+        seq: u64,
+        t_ns: u64,
+        data: Pong,
+    },
 }
 
 impl<'de> Deserialize<'de> for ServerMessage {
@@ -1304,7 +1430,7 @@ fn envelope_seq(document: &strict_json::Value) -> Option<u64> {
     document
         .get("seq")
         .and_then(strict_json::Value::as_number)
-        .and_then(strict_json::Number::as_u64)
+        .and_then(strict_json::Number::as_u64_value)
         .filter(|seq| *seq <= crate::MAX_SAFE_INTEGER)
 }
 
@@ -1319,7 +1445,10 @@ pub fn decode_client_frame(frame: &[u8]) -> Result<ClientMessage, ClientFrameErr
     if frame.len() > MAX_CLIENT_TEXT_MESSAGE_BYTES {
         return Err(ClientFrameError::new(
             C::MessageTooLarge,
-            format!("{} bytes exceed the limit of {MAX_CLIENT_TEXT_MESSAGE_BYTES}", frame.len()),
+            format!(
+                "{} bytes exceed the limit of {MAX_CLIENT_TEXT_MESSAGE_BYTES}",
+                frame.len()
+            ),
             None,
         ));
     }
@@ -1327,14 +1456,26 @@ pub fn decode_client_frame(frame: &[u8]) -> Result<ClientMessage, ClientFrameErr
         .map_err(|e| ClientFrameError::new(C::InvalidJson, e.to_string(), None))?;
     let ref_seq = envelope_seq(&document);
     if !document.is_object() {
-        return Err(ClientFrameError::new(C::InvalidMessage, "the message is not an object", None));
+        return Err(ClientFrameError::new(
+            C::InvalidMessage,
+            "the message is not an object",
+            None,
+        ));
     }
     match document.get("type").map(strict_json::Value::as_str) {
         None => {
-            return Err(ClientFrameError::new(C::InvalidMessage, "missing member `type`", ref_seq))
+            return Err(ClientFrameError::new(
+                C::InvalidMessage,
+                "missing member `type`",
+                ref_seq,
+            ))
         }
         Some(None) => {
-            return Err(ClientFrameError::new(C::InvalidMessage, "`type` is not a string", ref_seq))
+            return Err(ClientFrameError::new(
+                C::InvalidMessage,
+                "`type` is not a string",
+                ref_seq,
+            ))
         }
         Some(Some(name)) if !CLIENT_MESSAGE_TYPES.contains(&name) => {
             return Err(ClientFrameError::new(
@@ -1345,8 +1486,7 @@ pub fn decode_client_frame(frame: &[u8]) -> Result<ClientMessage, ClientFrameErr
         }
         Some(Some(_)) => {}
     }
-    // The frame is strict JSON (checked above); serde does the typed decoding.
-    let message: ClientMessage = serde_json::from_slice(frame)
+    let message: ClientMessage = strict_json::from_value(&document)
         .map_err(|e| ClientFrameError::new(C::InvalidMessage, e.to_string(), ref_seq))?;
     message
         .validate()
@@ -1380,10 +1520,11 @@ pub enum ServerFrameError {
 /// kinds are reported as such instead of as errors, because clients must ignore them
 /// (`specs/ws-protocol.md`, section 10).
 pub fn decode_server_frame(frame: &[u8]) -> Result<ServerFrame, ServerFrameError> {
-    let document =
-        strict_json::parse(frame).map_err(|e| ServerFrameError::Json(e.to_string()))?;
+    let document = strict_json::parse(frame).map_err(|e| ServerFrameError::Json(e.to_string()))?;
     let Some(type_name) = document.get("type").and_then(strict_json::Value::as_str) else {
-        return Err(ServerFrameError::Contract("missing string member `type`".to_owned()));
+        return Err(ServerFrameError::Contract(
+            "missing string member `type`".to_owned(),
+        ));
     };
     if !SERVER_MESSAGE_TYPES.contains(&type_name) {
         return Ok(ServerFrame::UnknownType(type_name.to_owned()));
@@ -1400,7 +1541,7 @@ pub fn decode_server_frame(frame: &[u8]) -> Result<ServerFrame, ServerFrameError
         }
     }
     let message: ServerMessage =
-        serde_json::from_slice(frame).map_err(|e| ServerFrameError::Contract(e.to_string()))?;
+        strict_json::from_value(&document).map_err(|e| ServerFrameError::Contract(e.to_string()))?;
     message
         .validate()
         .map_err(|e| ServerFrameError::Contract(e.to_string()))?;
@@ -1420,7 +1561,11 @@ mod tests {
         json!({"type": "ping", "seq": seq, "t_ns": 10, "data": {}})
     }
 
-    fn supervisor(state: SupervisorState, reasons: &[SupervisorReason], enabled: bool) -> SupervisorStatus {
+    fn supervisor(
+        state: SupervisorState,
+        reasons: &[SupervisorReason],
+        enabled: bool,
+    ) -> SupervisorStatus {
         SupervisorStatus {
             state,
             reasons: reasons.to_vec(),
@@ -1472,36 +1617,56 @@ mod tests {
         assert_eq!(code(decode_client_frame(b"\xEF\xBB\xBF{}")), C::InvalidJson);
         assert_eq!(code(decode_client_frame(b"\xff")), C::InvalidJson);
         assert_eq!(
-            code(decode_client_frame(br#"{"type":"ping","seq":1,"seq":2,"t_ns":0,"data":{}}"#)),
+            code(decode_client_frame(
+                br#"{"type":"ping","seq":1,"seq":2,"t_ns":0,"data":{}}"#
+            )),
             C::InvalidJson
         );
         assert_eq!(
-            code(decode_client_frame(br#"{"type":"ping","seq":1,"t_ns":NaN,"data":{}}"#)),
+            code(decode_client_frame(
+                br#"{"type":"ping","seq":1,"t_ns":NaN,"data":{}}"#
+            )),
             C::InvalidJson
         );
 
         assert_eq!(code(decode_client_frame(b"[]")), C::InvalidMessage);
-        assert_eq!(code(client(json!({"seq": 1, "t_ns": 0, "data": {}}))), C::InvalidMessage);
-        assert_eq!(code(client(json!({"type": 7, "seq": 1, "t_ns": 0, "data": {}}))), C::InvalidMessage);
+        assert_eq!(
+            code(client(json!({"seq": 1, "t_ns": 0, "data": {}}))),
+            C::InvalidMessage
+        );
+        assert_eq!(
+            code(client(json!({"type": 7, "seq": 1, "t_ns": 0, "data": {}}))),
+            C::InvalidMessage
+        );
 
         let err = client(json!({"type": "teleport", "seq": 9, "t_ns": 0, "data": {}})).unwrap_err();
         assert_eq!((err.code, err.ref_seq), (C::UnknownType, Some(9)));
         assert!(!err.to_ws_error().fatal);
 
         // Schema violations of a known type.
-        let err = client(json!({"type": "ping", "seq": 3, "t_ns": 0, "data": {"x": 1}})).unwrap_err();
+        let err =
+            client(json!({"type": "ping", "seq": 3, "t_ns": 0, "data": {"x": 1}})).unwrap_err();
         assert_eq!((err.code, err.ref_seq), (C::InvalidMessage, Some(3)));
-        assert_eq!(code(client(json!({"type": "ping", "t_ns": 0, "data": {}}))), C::InvalidMessage);
         assert_eq!(
-            code(client(json!({"type": "ping", "seq": 1, "t_ns": 0, "data": {}, "extra": 1}))),
+            code(client(json!({"type": "ping", "t_ns": 0, "data": {}}))),
             C::InvalidMessage
         );
         assert_eq!(
-            code(client(json!({"type": "ping", "seq": -1, "t_ns": 0, "data": {}}))),
+            code(client(
+                json!({"type": "ping", "seq": 1, "t_ns": 0, "data": {}, "extra": 1})
+            )),
             C::InvalidMessage
         );
         assert_eq!(
-            code(client(json!({"type": "ping", "seq": 9_007_199_254_740_992u64, "t_ns": 0, "data": {}}))),
+            code(client(
+                json!({"type": "ping", "seq": -1, "t_ns": 0, "data": {}})
+            )),
+            C::InvalidMessage
+        );
+        assert_eq!(
+            code(client(
+                json!({"type": "ping", "seq": 9_007_199_254_740_992u64, "t_ns": 0, "data": {}})
+            )),
             C::InvalidMessage
         );
         assert_eq!(
@@ -1510,8 +1675,10 @@ mod tests {
             C::InvalidMessage
         );
         assert_eq!(
-            code(client(json!({"type": "peripheral_state", "seq": 1, "t_ns": 0, "data": {
-                "connected": false, "clutch_pressed": true, "stop_asserted": true, "aux_pressed": false}}))),
+            code(client(
+                json!({"type": "peripheral_state", "seq": 1, "t_ns": 0, "data": {
+                "connected": false, "clutch_pressed": true, "stop_asserted": true, "aux_pressed": false}})
+            )),
             C::InvalidMessage
         );
     }
@@ -1549,11 +1716,17 @@ mod tests {
         };
         assert!(!data.supports_current_version());
         for bad in [json!([]), json!([1, 1]), json!([0]), json!([65_536])] {
-            assert_eq!(client(hello(bad)).unwrap_err().code, WsErrorCode::InvalidMessage);
+            assert_eq!(
+                client(hello(bad)).unwrap_err().code,
+                WsErrorCode::InvalidMessage
+            );
         }
         let mut wrong_protocol = hello(json!([1]));
         wrong_protocol["data"]["protocol"] = json!("other-ws");
-        assert_eq!(client(wrong_protocol).unwrap_err().code, WsErrorCode::InvalidMessage);
+        assert_eq!(
+            client(wrong_protocol).unwrap_err().code,
+            WsErrorCode::InvalidMessage
+        );
     }
 
     #[test]
@@ -1582,7 +1755,10 @@ mod tests {
             (supervisor(S::Fault, &[], false), "reasons"),
             (supervisor(S::Idle, &[], false), "reasons"),
             (supervisor(S::Ready, &[R::NoCaseLoaded], false), "reasons"),
-            (supervisor(S::Stopped, &[R::StopAsserted], true), "interaction_enabled"),
+            (
+                supervisor(S::Stopped, &[R::StopAsserted], true),
+                "interaction_enabled",
+            ),
             (supervisor(S::Ready, &[], true), "interaction_enabled"),
             (
                 supervisor(S::Paused, &[R::UserRequest, R::UserRequest], false),
@@ -1626,7 +1802,10 @@ mod tests {
             authorized_users: vec![user],
             ..SessionStatus::NONE
         };
-        assert_eq!(none_with_users.validate().unwrap_err().path, "authorized_users");
+        assert_eq!(
+            none_with_users.validate().unwrap_err().path,
+            "authorized_users"
+        );
         let authorized_without_users = SessionStatus {
             authorized_users: vec![],
             ..authorized.clone()
@@ -1681,15 +1860,24 @@ mod tests {
         };
         assert!(applied.validate().is_ok());
         let text = serde_json::to_string(&applied).unwrap();
-        assert!(text.ends_with(r#""reason":null,"result":{"state_sha256":null}}"#), "{text}");
-        assert_eq!(serde_json::from_str::<CommandResult>(&text).unwrap(), applied);
+        assert!(
+            text.ends_with(r#""reason":null,"result":{"state_sha256":null}}"#),
+            "{text}"
+        );
+        assert_eq!(
+            serde_json::from_str::<CommandResult>(&text).unwrap(),
+            applied
+        );
 
         let rejected_without_reason = CommandResult {
             status: CommandStatus::Rejected,
             result: None,
             ..applied.clone()
         };
-        assert_eq!(rejected_without_reason.validate().unwrap_err().path, "reason");
+        assert_eq!(
+            rejected_without_reason.validate().unwrap_err().path,
+            "reason"
+        );
         let rejected_with_result = CommandResult {
             status: CommandStatus::Rejected,
             reason: Some(CommandRejectReason::NoSession),
@@ -1772,7 +1960,8 @@ mod tests {
         // An unknown member next to the tag is refused, also for newtype variants.
         let text = r#"{"kind":"tool_arming","tick":1,"tool":"resect","armed":true,"cause":"command","x":1}"#;
         assert!(serde_json::from_str::<WsEvent>(text).is_err());
-        let text = r#"{"kind":"tool_arming","tick":1,"tool":"resect","armed":true,"cause":"command"}"#;
+        let text =
+            r#"{"kind":"tool_arming","tick":1,"tool":"resect","armed":true,"cause":"command"}"#;
         assert!(serde_json::from_str::<WsEvent>(text).is_ok());
     }
 
@@ -1783,12 +1972,14 @@ mod tests {
             decode_server_frame(unknown_type.to_string().as_bytes()).unwrap(),
             ServerFrame::UnknownType("haptics".to_owned())
         );
-        let unknown_kind = json!({"type": "event", "seq": 1, "t_ns": 2, "data": {"kind": "confetti"}});
+        let unknown_kind =
+            json!({"type": "event", "seq": 1, "t_ns": 2, "data": {"kind": "confetti"}});
         assert_eq!(
             decode_server_frame(unknown_kind.to_string().as_bytes()).unwrap(),
             ServerFrame::UnknownEventKind("confetti".to_owned())
         );
-        let pong = json!({"type": "pong", "seq": 1, "t_ns": 2, "data": {"ping_seq": 0, "ping_t_ns": 1}});
+        let pong =
+            json!({"type": "pong", "seq": 1, "t_ns": 2, "data": {"ping_seq": 0, "ping_t_ns": 1}});
         assert_eq!(
             decode_server_frame(pong.to_string().as_bytes()).unwrap(),
             ServerFrame::Message(ServerMessage {
@@ -1800,8 +1991,14 @@ mod tests {
                 }),
             })
         );
-        assert!(matches!(decode_server_frame(b"{"), Err(ServerFrameError::Json(_))));
-        assert!(matches!(decode_server_frame(b"{}"), Err(ServerFrameError::Contract(_))));
+        assert!(matches!(
+            decode_server_frame(b"{"),
+            Err(ServerFrameError::Json(_))
+        ));
+        assert!(matches!(
+            decode_server_frame(b"{}"),
+            Err(ServerFrameError::Contract(_))
+        ));
         let broken = json!({"type": "pong", "seq": 1, "t_ns": 2, "data": {"ping_seq": 0}});
         assert!(matches!(
             decode_server_frame(broken.to_string().as_bytes()),

@@ -634,10 +634,14 @@ static void test_node_startup_bytes(void)
     pn_hal_sim_set_time(boot->uptime_ms);
     pn_node_init(&node);
     n = pn_hal_sim_tx_take(tx, sizeof tx);
-    PN_CHECK_EQ(n, hello->wire_len + boot->wire_len);
-    if (n == hello->wire_len + boot->wire_len) {
-        PN_CHECK_MEM_EQ(tx, hello->wire, hello->wire_len);
-        PN_CHECK_MEM_EQ(tx + hello->wire_len, boot->wire, boot->wire_len);
+    /* One delimiter first (it closes whatever a reset may have left on the
+     * wire; a receiver ignores it as an empty frame, section 3.3 of the
+     * contract), then exactly the bytes of the two vectors. */
+    PN_CHECK_EQ(n, 1u + hello->wire_len + boot->wire_len);
+    if (n == 1u + hello->wire_len + boot->wire_len) {
+        PN_CHECK_EQ(tx[0], PN_FRAME_DELIMITER);
+        PN_CHECK_MEM_EQ(tx + 1u, hello->wire, hello->wire_len);
+        PN_CHECK_MEM_EQ(tx + 1u + hello->wire_len, boot->wire, boot->wire_len);
     }
 }
 

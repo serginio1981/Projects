@@ -19,7 +19,7 @@ use crate::crypto::Sha256Hex;
 use crate::error::{check, ContractError, Validate};
 use crate::ids::{CanonicalUuid, CaseId, KeyId, Semver, Slug};
 use crate::mqtt::CaseSyncError;
-use crate::serde_util::{nullable, ConstBool, ConstU32};
+use crate::serde_util::{narrow, nullable, ConstBool, ConstU32};
 use crate::strict_json;
 use crate::time::Timestamp;
 
@@ -129,15 +129,26 @@ impl Validate for DeidAttestation {
         check::str_len("tool.name", &self.tool.name, 1, 64)?;
         check::str_len("profile.name", &self.profile.name, 1, 64)?;
         check::str_len("profile.version", &self.profile.version, 1, 32)?;
-        check::int_range("input.series_count", u64::from(self.input.series_count), 1, 100_000)?;
+        check::int_range(
+            "input.series_count",
+            u64::from(self.input.series_count),
+            1,
+            100_000,
+        )?;
         check::int_range(
             "input.instance_count",
             u64::from(self.input.instance_count),
             1,
             10_000_000,
         )?;
-        check::u53("actions.attributes_removed", self.actions.attributes_removed)?;
-        check::u53("actions.attributes_replaced", self.actions.attributes_replaced)?;
+        check::u53(
+            "actions.attributes_removed",
+            self.actions.attributes_removed,
+        )?;
+        check::u53(
+            "actions.attributes_replaced",
+            self.actions.attributes_replaced,
+        )?;
         check::u53("actions.uids_remapped", self.actions.uids_remapped)?;
         check::u53(
             "burned_in_annotations.instances_rejected",
@@ -332,8 +343,14 @@ impl ProcedureTemplate {
             "measurement_definitions",
             self.measurement_definitions.iter().map(|m| &m.id),
         )?;
-        unique_ids("annotation_vocabulary", self.annotation_vocabulary.iter().map(|a| &a.id))?;
-        unique_ids("plan_approaches", self.plan_approaches.iter().map(|p| &p.id))?;
+        unique_ids(
+            "annotation_vocabulary",
+            self.annotation_vocabulary.iter().map(|a| &a.id),
+        )?;
+        unique_ids(
+            "plan_approaches",
+            self.plan_approaches.iter().map(|p| &p.id),
+        )?;
         if let Some(view) = &self.default_view {
             check::ensure(
                 views.contains(view.as_str()),
@@ -362,7 +379,12 @@ impl ProcedureTemplate {
 
 impl Validate for ProcedureTemplate {
     fn validate(&self) -> Result<(), ContractError> {
-        check::int_range("template_version", u64::from(self.template_version), 1, 2_147_483_647)?;
+        check::int_range(
+            "template_version",
+            u64::from(self.template_version),
+            1,
+            2_147_483_647,
+        )?;
         check::str_len("title", &self.title, 1, 200)?;
         check::min_items("tools_enabled", self.tools_enabled.len(), 1)?;
         check::unique("tools_enabled", &self.tools_enabled)?;
@@ -377,24 +399,48 @@ impl Validate for ProcedureTemplate {
             0,
             u64::from(MAX_PHASE_INDEX),
         )?;
-        check::num_range("rehearsal.motion_scale", self.rehearsal.motion_scale, 0.05, 1.0)?;
+        check::num_range(
+            "rehearsal.motion_scale",
+            self.rehearsal.motion_scale,
+            0.05,
+            1.0,
+        )?;
         check::max_items("views", self.views.len(), 32)?;
         for (i, view) in self.views.iter().enumerate() {
             check_label(&format!("views[{i}].label"), &view.label, 80)?;
-            check::nested(&format!("views[{i}].model_transform"), &view.model_transform)?;
+            check::nested(
+                &format!("views[{i}].model_transform"),
+                &view.model_transform,
+            )?;
         }
         check::max_items("steps", self.steps.len(), 64)?;
         for (i, step) in self.steps.iter().enumerate() {
             check_label(&format!("steps[{i}].title"), &step.title, 120)?;
             check_label(&format!("steps[{i}].instructions"), &step.instructions, 500)?;
         }
-        check::max_items("measurement_definitions", self.measurement_definitions.len(), 64)?;
+        check::max_items(
+            "measurement_definitions",
+            self.measurement_definitions.len(),
+            64,
+        )?;
         for (i, definition) in self.measurement_definitions.iter().enumerate() {
-            check_label(&format!("measurement_definitions[{i}].label"), &definition.label, 80)?;
+            check_label(
+                &format!("measurement_definitions[{i}].label"),
+                &definition.label,
+                80,
+            )?;
         }
-        check::max_items("annotation_vocabulary", self.annotation_vocabulary.len(), 128)?;
+        check::max_items(
+            "annotation_vocabulary",
+            self.annotation_vocabulary.len(),
+            128,
+        )?;
         for (i, term) in self.annotation_vocabulary.iter().enumerate() {
-            check_label(&format!("annotation_vocabulary[{i}].label"), &term.label, 80)?;
+            check_label(
+                &format!("annotation_vocabulary[{i}].label"),
+                &term.label,
+                80,
+            )?;
         }
         check::max_items("plan_approaches", self.plan_approaches.len(), 32)?;
         for (i, approach) in self.plan_approaches.iter().enumerate() {
@@ -565,11 +611,13 @@ pub enum LandmarkGeometry {
     /// A point.
     Point {
         /// Position in metres.
+        #[serde(deserialize_with = "narrow::vec3")]
         position: Vec3,
     },
     /// A polyline of 2..=4096 points.
     Polyline {
         /// The points, in metres.
+        #[serde(deserialize_with = "narrow::vec3_list")]
         points: Vec<Vec3>,
         /// Whether the last point joins the first.
         closed: bool,
@@ -577,6 +625,7 @@ pub enum LandmarkGeometry {
     /// A solid sphere.
     Sphere {
         /// Centre in metres.
+        #[serde(deserialize_with = "narrow::vec3")]
         center: Vec3,
         /// Radius in metres, in (0, 10].
         radius_m: f64,
@@ -679,7 +728,9 @@ impl Blob {
     /// Number of elements: the product of `shape`. `None` if it does not fit in 64 bits.
     #[must_use]
     pub fn element_count(&self) -> Option<u64> {
-        self.shape.iter().try_fold(1u64, |product, &d| product.checked_mul(u64::from(d)))
+        self.shape
+            .iter()
+            .try_fold(1u64, |product, &d| product.checked_mul(u64::from(d)))
     }
 
     /// The size `shape` implies: 4 x the number of elements. `None` on overflow.
@@ -691,7 +742,10 @@ impl Blob {
 
 impl Validate for Blob {
     fn validate(&self) -> Result<(), ContractError> {
-        let name = self.path.strip_prefix("blobs/").and_then(|rest| rest.strip_suffix(".bin"));
+        let name = self
+            .path
+            .strip_prefix("blobs/")
+            .and_then(|rest| rest.strip_suffix(".bin"));
         check::ensure(
             name.is_some_and(check::slug),
             "path",
@@ -789,7 +843,12 @@ impl Validate for CaseManifest {
         check::nested("deid_attestation", &self.deid_attestation)?;
 
         let cycle = &self.anatomy.cycle;
-        check::int_range("anatomy.cycle.phase_count", u64::from(cycle.phase_count), 1, 65_535)?;
+        check::int_range(
+            "anatomy.cycle.phase_count",
+            u64::from(cycle.phase_count),
+            1,
+            65_535,
+        )?;
         check::int_range(
             "anatomy.cycle.cycle_duration_ms",
             u64::from(cycle.cycle_duration_ms),
@@ -823,7 +882,11 @@ impl Validate for CaseManifest {
                 0,
                 u64::from(MAX_PHASE_INDEX),
             )?;
-            check::max_items("sim_region.replaces_surfaces", region.replaces_surfaces.len(), 64)?;
+            check::max_items(
+                "sim_region.replaces_surfaces",
+                region.replaces_surfaces.len(),
+                64,
+            )?;
             check::unique("sim_region.replaces_surfaces", &region.replaces_surfaces)?;
             let material = &region.material;
             check::num_range_excl_min(
@@ -832,8 +895,14 @@ impl Validate for CaseManifest {
                 0.0,
                 100_000.0,
             )?;
-            check::unit("sim_region.material.distance_compliance", material.distance_compliance)?;
-            check::unit("sim_region.material.volume_compliance", material.volume_compliance)?;
+            check::unit(
+                "sim_region.material.distance_compliance",
+                material.distance_compliance,
+            )?;
+            check::unit(
+                "sim_region.material.volume_compliance",
+                material.volume_compliance,
+            )?;
             check::str_len("sim_region.material.note", &material.note, 1, 300)?;
         }
 
@@ -843,7 +912,8 @@ impl Validate for CaseManifest {
         check::min_items("blobs", self.blobs.len(), 2)?;
         check::max_items("blobs", self.blobs.len(), 256)?;
         for (name, blob) in &self.blobs {
-            blob.validate().map_err(|e| e.at(&format!("blobs.{name}")))?;
+            blob.validate()
+                .map_err(|e| e.at(&format!("blobs.{name}")))?;
         }
         Ok(())
     }
@@ -870,13 +940,18 @@ impl CaseManifest {
     /// Looks a landmark up by identifier.
     #[must_use]
     pub fn landmark(&self, id: &str) -> Option<&Landmark> {
-        self.landmarks.iter().find(|landmark| landmark.id.as_str() == id)
+        self.landmarks
+            .iter()
+            .find(|landmark| landmark.id.as_str() == id)
     }
 
     /// Looks a surface up by identifier.
     #[must_use]
     pub fn surface(&self, id: &str) -> Option<&Surface> {
-        self.anatomy.surfaces.iter().find(|surface| surface.id.as_str() == id)
+        self.anatomy
+            .surfaces
+            .iter()
+            .find(|surface| surface.id.as_str() == id)
     }
 
     fn check_blob(&self, path: &str, name: &Slug, expected: BlobUse) -> Result<(), ContractError> {
@@ -892,7 +967,9 @@ impl CaseManifest {
         }
         let shape_ok = blob.shape.len() == expected.dims
             && expected.last.is_none_or(|d| blob.shape.last() == Some(&d))
-            && expected.first.is_none_or(|d| blob.shape.first() == Some(&d));
+            && expected
+                .first
+                .is_none_or(|d| blob.shape.first() == Some(&d));
         if !shape_ok {
             return check::fail(
                 &format!("{at}.shape"),
@@ -912,7 +989,10 @@ impl CaseManifest {
         let phase_count = u32::from(cycle.phase_count);
 
         // 6. Unique identifiers.
-        let surfaces = unique_ids("anatomy.surfaces", self.anatomy.surfaces.iter().map(|s| &s.id))?;
+        let surfaces = unique_ids(
+            "anatomy.surfaces",
+            self.anatomy.surfaces.iter().map(|s| &s.id),
+        )?;
         let landmarks = unique_ids("landmarks", self.landmarks.iter().map(|l| &l.id))?;
 
         // 1 and 4. Every reference names a listed blob of the right type and shape.
@@ -922,12 +1002,22 @@ impl CaseManifest {
             self.check_blob(
                 &format!("{path}.positions"),
                 &surface.positions,
-                BlobUse { dtype: BlobDtype::F32, dims: 3, last: Some(3), first: Some(phase_count) },
+                BlobUse {
+                    dtype: BlobDtype::F32,
+                    dims: 3,
+                    last: Some(3),
+                    first: Some(phase_count),
+                },
             )?;
             self.check_blob(
                 &format!("{path}.indices"),
                 &surface.indices,
-                BlobUse { dtype: BlobDtype::U32, dims: 2, last: Some(3), first: None },
+                BlobUse {
+                    dtype: BlobDtype::U32,
+                    dims: 2,
+                    last: Some(3),
+                    first: None,
+                },
             )?;
             referenced.insert(&surface.positions);
             referenced.insert(&surface.indices);
@@ -936,24 +1026,43 @@ impl CaseManifest {
             self.check_blob(
                 "sim_region.nodes",
                 &region.nodes,
-                BlobUse { dtype: BlobDtype::F32, dims: 2, last: Some(3), first: None },
+                BlobUse {
+                    dtype: BlobDtype::F32,
+                    dims: 2,
+                    last: Some(3),
+                    first: None,
+                },
             )?;
             self.check_blob(
                 "sim_region.tetrahedra",
                 &region.tetrahedra,
-                BlobUse { dtype: BlobDtype::U32, dims: 2, last: Some(4), first: None },
+                BlobUse {
+                    dtype: BlobDtype::U32,
+                    dims: 2,
+                    last: Some(4),
+                    first: None,
+                },
             )?;
             self.check_blob(
                 "sim_region.fixed_nodes",
                 &region.fixed_nodes,
-                BlobUse { dtype: BlobDtype::U32, dims: 1, last: None, first: None },
+                BlobUse {
+                    dtype: BlobDtype::U32,
+                    dims: 1,
+                    last: None,
+                    first: None,
+                },
             )?;
             referenced.extend([&region.nodes, &region.tetrahedra, &region.fixed_nodes]);
         }
         for (name, blob) in &self.blobs {
             let at = format!("blobs.{name}");
             // 1. No entry that nothing names.
-            check::ensure(referenced.contains(name), &at, "blob is not referenced by the manifest")?;
+            check::ensure(
+                referenced.contains(name),
+                &at,
+                "blob is not referenced by the manifest",
+            )?;
             // 2. The path is derived from the name.
             check::ensure(
                 blob.path == Blob::path_for(name),
@@ -972,8 +1081,16 @@ impl CaseManifest {
         let mut labelled = BTreeSet::new();
         for (i, label) in cycle.phase_labels.iter().enumerate() {
             let path = format!("anatomy.cycle.phase_labels[{i}].phase_index");
-            check::ensure(label.phase_index < cycle.phase_count, &path, "must be below phase_count")?;
-            check::ensure(labelled.insert(label.phase_index), &path, "phase is labelled twice")?;
+            check::ensure(
+                label.phase_index < cycle.phase_count,
+                &path,
+                "must be below phase_count",
+            )?;
+            check::ensure(
+                labelled.insert(label.phase_index),
+                &path,
+                "phase is labelled twice",
+            )?;
         }
 
         // 8. Phases of the mesh and of the rehearsal.
@@ -1008,7 +1125,12 @@ impl CaseManifest {
         self.procedure_template
             .check_cross_constraints()
             .map_err(|e| e.at("procedure_template"))?;
-        for (i, definition) in self.procedure_template.measurement_definitions.iter().enumerate() {
+        for (i, definition) in self
+            .procedure_template
+            .measurement_definitions
+            .iter()
+            .enumerate()
+        {
             if let Some(id) = &definition.landmark_id {
                 check::ensure(
                     landmarks.contains(id.as_str()),
@@ -1048,14 +1170,16 @@ fn parse_supported(manifest_json: &[u8]) -> Result<strict_json::Value, ManifestE
     let document =
         strict_json::parse(manifest_json).map_err(|e| ManifestError::Invalid(e.to_string()))?;
     if !document.is_object() {
-        return Err(ManifestError::Invalid("the manifest is not an object".to_owned()));
+        return Err(ManifestError::Invalid(
+            "the manifest is not an object".to_owned(),
+        ));
     }
     // Step 2 comes before anything else is interpreted: an unknown format version is not a
     // malformed manifest.
     match document
         .get("bundle_format")
         .and_then(strict_json::Value::as_number)
-        .and_then(strict_json::Number::as_u64)
+        .and_then(strict_json::Number::as_u64_value)
     {
         Some(1) => Ok(document),
         Some(other) => Err(ManifestError::UnsupportedFormat(other)),
@@ -1083,11 +1207,12 @@ pub fn signing_key_id(manifest_json: &[u8]) -> Result<KeyId, ManifestError> {
 /// The caller verifies the signature (steps 3 and 4) and the expected hash (step 5) on the
 /// same bytes **before** trusting the result, and the blobs (steps 8 and 9) afterwards.
 pub fn decode_manifest(manifest_json: &[u8]) -> Result<CaseManifest, ManifestError> {
-    parse_supported(manifest_json)?;
-    // The bytes are strict JSON (checked above); serde does the typed decoding.
-    let manifest: CaseManifest = serde_json::from_slice(manifest_json)
+    let document = parse_supported(manifest_json)?;
+    let manifest: CaseManifest =
+        strict_json::from_value(&document).map_err(|e| ManifestError::Invalid(e.to_string()))?;
+    manifest
+        .validate()
         .map_err(|e| ManifestError::Invalid(e.to_string()))?;
-    manifest.validate().map_err(|e| ManifestError::Invalid(e.to_string()))?;
     manifest
         .check_cross_constraints()
         .map_err(|e| ManifestError::Invalid(e.to_string()))?;
@@ -1182,7 +1307,8 @@ mod tests {
 
     fn with(pointer: &str, value: serde_json::Value) -> serde_json::Value {
         let mut doc = manifest();
-        *doc.pointer_mut(pointer).unwrap_or_else(|| panic!("no {pointer}")) = value;
+        *doc.pointer_mut(pointer)
+            .unwrap_or_else(|| panic!("no {pointer}")) = value;
         doc
     }
 
@@ -1194,11 +1320,17 @@ mod tests {
         assert!(parsed.landmark("node").is_some());
         assert!(parsed.landmark("nope").is_none());
         assert!(parsed.surface("wall").is_some());
-        assert_eq!(parsed.procedure_template.default_model_transform().scale, 2.0);
+        assert_eq!(
+            parsed.procedure_template.default_model_transform().scale,
+            2.0
+        );
         assert!(parsed.procedure_template.enables(Tool::Resect));
         assert!(!parsed.procedure_template.enables(Tool::Incise));
         let text = serde_json::to_string(&parsed).unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), value);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            value
+        );
         let empty = &parsed.blobs[&Slug::new("sim_fixed").unwrap()];
         assert_eq!(empty.element_count(), Some(0));
         assert_eq!(empty.expected_byte_length(), Some(0));
@@ -1207,10 +1339,16 @@ mod tests {
     #[test]
     fn loading_steps_report_the_right_code() {
         let bytes = serde_json::to_vec(&manifest()).unwrap();
-        assert_eq!(signing_key_id(&bytes).unwrap().as_str(), "case-signing-key-1");
+        assert_eq!(
+            signing_key_id(&bytes).unwrap().as_str(),
+            "case-signing-key-1"
+        );
 
         let future = serde_json::to_vec(&with("/bundle_format", json!(2))).unwrap();
-        for result in [signing_key_id(&future).map(|_| ()), decode_manifest(&future).map(|_| ())] {
+        for result in [
+            signing_key_id(&future).map(|_| ()),
+            decode_manifest(&future).map(|_| ()),
+        ] {
             let error = result.unwrap_err();
             assert_eq!(error, ManifestError::UnsupportedFormat(2));
             assert_eq!(error.code(), CaseSyncError::UnsupportedFormat);
@@ -1226,14 +1364,20 @@ mod tests {
         for bytes in invalid {
             let error = signing_key_id(bytes).unwrap_err();
             assert_eq!(error.code(), CaseSyncError::ManifestInvalid, "{bytes:?}");
-            assert_eq!(decode_manifest(bytes).unwrap_err().code(), CaseSyncError::ManifestInvalid);
+            assert_eq!(
+                decode_manifest(bytes).unwrap_err().code(),
+                CaseSyncError::ManifestInvalid
+            );
         }
         // A supported format without a usable key identifier.
         assert!(matches!(
             signing_key_id(br#"{"bundle_format":1,"signing":{"key_id":"has space"}}"#),
             Err(ManifestError::Invalid(_))
         ));
-        assert!(matches!(signing_key_id(br#"{"bundle_format":1}"#), Err(ManifestError::Invalid(_))));
+        assert!(matches!(
+            signing_key_id(br#"{"bundle_format":1}"#),
+            Err(ManifestError::Invalid(_))
+        ));
     }
 
     #[test]
@@ -1250,7 +1394,10 @@ mod tests {
             with("/blobs/sim_nodes/dtype", json!("f64")),
             with("/blobs/sim_nodes/shape", json!([])),
             with("/blobs/sim_nodes/shape", json!([1, 2, 3, 4])),
-            with("/landmarks/0/geometry", json!({"type": "point", "position": [0.0, 0.0, 0.0]})),
+            with(
+                "/landmarks/0/geometry",
+                json!({"type": "point", "position": [0.0, 0.0, 0.0]}),
+            ),
             with("/landmarks/0/geometry/radius_m", json!(0)),
             with("/landmarks/1/geometry/points", json!([[0.0, 0.0, 0.0]])),
             with("/landmarks/0/uncertainty_margin_m", json!(1.5)),
@@ -1262,10 +1409,19 @@ mod tests {
             with("/signing/algorithm", json!("rsa")),
             with("/title", json!("")),
             with("/procedure_template/clinically_validated", json!(true)),
-            with("/procedure_template/tools_enabled", json!(["measure", "resect"])),
-            with("/procedure_template/tools_enabled", json!(["navigate", "navigate"])),
+            with(
+                "/procedure_template/tools_enabled",
+                json!(["measure", "resect"]),
+            ),
+            with(
+                "/procedure_template/tools_enabled",
+                json!(["navigate", "navigate"]),
+            ),
             with("/procedure_template/rehearsal/motion_scale", json!(1.5)),
-            with("/procedure_template/warning_thresholds/min_residual_thickness_mm", json!(0)),
+            with(
+                "/procedure_template/warning_thresholds/min_residual_thickness_mm",
+                json!(0),
+            ),
             with("/procedure_template/steps/0/tool", json!("laser")),
         ];
         for doc in &invalid {
@@ -1274,7 +1430,10 @@ mod tests {
         }
         // Only two blobs is the minimum; one is not enough for any manifest.
         let mut one = manifest();
-        one["blobs"].as_object_mut().unwrap().retain(|name, _| name == "wall_positions");
+        one["blobs"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|name, _| name == "wall_positions");
         assert!(decode(&one).is_err());
         // Unknown members are refused at every level.
         let mut extra = manifest();
@@ -1304,7 +1463,10 @@ mod tests {
         let parsed: DeidAttestation = serde_json::from_value(attestation.clone()).unwrap();
         parsed.validate().unwrap();
         let text = serde_json::to_string(&parsed).unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), attestation);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            attestation
+        );
 
         let mut study = manifest();
         study["source"]["kind"] = json!("deidentified_study");
@@ -1341,51 +1503,137 @@ mod tests {
     fn cross_constraints_of_group_a() {
         // Each entry breaks exactly one constraint; the path names the member at fault.
         let cases: Vec<(&str, serde_json::Value, &str)> = vec![
-            ("1 missing blob", with("/anatomy/surfaces/0/positions", json!("nowhere")),
-             "anatomy.surfaces[0].positions"),
-            ("2 path", with("/blobs/sim_nodes/path", json!("blobs/other.bin")), "blobs.sim_nodes.path"),
-            ("3 length", with("/blobs/sim_nodes/byte_length", json!(95)), "blobs.sim_nodes.byte_length"),
-            ("4 dtype", with("/blobs/sim_nodes/dtype", json!("u32")), "blobs.sim_nodes.dtype"),
-            ("4 dims", with("/blobs/sim_tets", blob("sim_tets", "u32", &[20])), "blobs.sim_tets.shape"),
-            ("4 last", with("/blobs/sim_tets", blob("sim_tets", "u32", &[5, 3])), "blobs.sim_tets.shape"),
-            ("4 phases", with("/blobs/wall_positions", blob("wall_positions", "f32", &[3, 8, 3])),
-             "blobs.wall_positions.shape"),
-            ("4 fixed", with("/blobs/sim_fixed", blob("sim_fixed", "u32", &[2, 1])), "blobs.sim_fixed.shape"),
-            ("7 range", with("/anatomy/cycle/phase_labels/0/phase_index", json!(2)),
-             "anatomy.cycle.phase_labels[0].phase_index"),
-            ("7 repeat", with("/anatomy/cycle/phase_labels",
-                json!([{"phase_index": 1, "label": "a"}, {"phase_index": 1, "label": "b"}])),
-             "anatomy.cycle.phase_labels[1].phase_index"),
-            ("8 rest", with("/sim_region/rest_phase_index", json!(1)),
-             "procedure_template.rehearsal.recommended_phase_index"),
-            ("8 recommended", with("/procedure_template/rehearsal/recommended_phase_index", json!(7)),
-             "procedure_template.rehearsal.recommended_phase_index"),
-            ("9 replaces", with("/sim_region/replaces_surfaces", json!(["ghost"])),
-             "sim_region.replaces_surfaces[0]"),
-            ("10 default view", with("/procedure_template/default_view", json!("back")),
-             "procedure_template.default_view"),
-            ("11 missing", with("/procedure_template/measurement_definitions/1/landmark_id", json!(null)),
-             "procedure_template.measurement_definitions[1].landmark_id"),
-            ("11 unexpected", with("/procedure_template/measurement_definitions/0/landmark_id", json!("node")),
-             "procedure_template.measurement_definitions[0].landmark_id"),
-            ("11 unknown", with("/procedure_template/measurement_definitions/1/landmark_id", json!("ghost")),
-             "procedure_template.measurement_definitions[1].landmark_id"),
-            ("12 tool", with("/procedure_template/steps/0/tool", json!("incise")),
-             "procedure_template.steps[0].tool"),
+            (
+                "1 missing blob",
+                with("/anatomy/surfaces/0/positions", json!("nowhere")),
+                "anatomy.surfaces[0].positions",
+            ),
+            (
+                "2 path",
+                with("/blobs/sim_nodes/path", json!("blobs/other.bin")),
+                "blobs.sim_nodes.path",
+            ),
+            (
+                "3 length",
+                with("/blobs/sim_nodes/byte_length", json!(95)),
+                "blobs.sim_nodes.byte_length",
+            ),
+            (
+                "4 dtype",
+                with("/blobs/sim_nodes/dtype", json!("u32")),
+                "blobs.sim_nodes.dtype",
+            ),
+            (
+                "4 dims",
+                with("/blobs/sim_tets", blob("sim_tets", "u32", &[20])),
+                "blobs.sim_tets.shape",
+            ),
+            (
+                "4 last",
+                with("/blobs/sim_tets", blob("sim_tets", "u32", &[5, 3])),
+                "blobs.sim_tets.shape",
+            ),
+            (
+                "4 phases",
+                with(
+                    "/blobs/wall_positions",
+                    blob("wall_positions", "f32", &[3, 8, 3]),
+                ),
+                "blobs.wall_positions.shape",
+            ),
+            (
+                "4 fixed",
+                with("/blobs/sim_fixed", blob("sim_fixed", "u32", &[2, 1])),
+                "blobs.sim_fixed.shape",
+            ),
+            (
+                "7 range",
+                with("/anatomy/cycle/phase_labels/0/phase_index", json!(2)),
+                "anatomy.cycle.phase_labels[0].phase_index",
+            ),
+            (
+                "7 repeat",
+                with(
+                    "/anatomy/cycle/phase_labels",
+                    json!([{"phase_index": 1, "label": "a"}, {"phase_index": 1, "label": "b"}]),
+                ),
+                "anatomy.cycle.phase_labels[1].phase_index",
+            ),
+            (
+                "8 rest",
+                with("/sim_region/rest_phase_index", json!(1)),
+                "procedure_template.rehearsal.recommended_phase_index",
+            ),
+            (
+                "8 recommended",
+                with(
+                    "/procedure_template/rehearsal/recommended_phase_index",
+                    json!(7),
+                ),
+                "procedure_template.rehearsal.recommended_phase_index",
+            ),
+            (
+                "9 replaces",
+                with("/sim_region/replaces_surfaces", json!(["ghost"])),
+                "sim_region.replaces_surfaces[0]",
+            ),
+            (
+                "10 default view",
+                with("/procedure_template/default_view", json!("back")),
+                "procedure_template.default_view",
+            ),
+            (
+                "11 missing",
+                with(
+                    "/procedure_template/measurement_definitions/1/landmark_id",
+                    json!(null),
+                ),
+                "procedure_template.measurement_definitions[1].landmark_id",
+            ),
+            (
+                "11 unexpected",
+                with(
+                    "/procedure_template/measurement_definitions/0/landmark_id",
+                    json!("node"),
+                ),
+                "procedure_template.measurement_definitions[0].landmark_id",
+            ),
+            (
+                "11 unknown",
+                with(
+                    "/procedure_template/measurement_definitions/1/landmark_id",
+                    json!("ghost"),
+                ),
+                "procedure_template.measurement_definitions[1].landmark_id",
+            ),
+            (
+                "12 tool",
+                with("/procedure_template/steps/0/tool", json!("incise")),
+                "procedure_template.steps[0].tool",
+            ),
         ];
         for (name, doc, path) in cases {
             let parsed: CaseManifest = serde_json::from_value(doc.clone()).unwrap();
-            parsed.validate().unwrap_or_else(|e| panic!("{name}: schema rules must hold: {e}"));
+            parsed
+                .validate()
+                .unwrap_or_else(|e| panic!("{name}: schema rules must hold: {e}"));
             let error = parsed.check_cross_constraints().unwrap_err();
             assert_eq!(error.path, path, "{name}: {error}");
-            assert_eq!(decode(&doc).unwrap_err().code(), CaseSyncError::ManifestInvalid, "{name}");
+            assert_eq!(
+                decode(&doc).unwrap_err().code(),
+                CaseSyncError::ManifestInvalid,
+                "{name}"
+            );
         }
 
         // 1. An entry that nothing names.
         let mut orphan = manifest();
         orphan["blobs"]["orphan"] = blob("orphan", "f32", &[1]);
         let parsed: CaseManifest = serde_json::from_value(orphan).unwrap();
-        assert_eq!(parsed.check_cross_constraints().unwrap_err().path, "blobs.orphan");
+        assert_eq!(
+            parsed.check_cross_constraints().unwrap_err().path,
+            "blobs.orphan"
+        );
 
         // 6. Repeated identifiers in each list.
         let duplicate = |pointer: &str| {
@@ -1398,8 +1646,14 @@ mod tests {
         };
         assert_eq!(duplicate("/anatomy/surfaces"), "anatomy.surfaces[1].id");
         assert_eq!(duplicate("/landmarks"), "landmarks[2].id");
-        assert_eq!(duplicate("/procedure_template/views"), "procedure_template.views[1].id");
-        assert_eq!(duplicate("/procedure_template/steps"), "procedure_template.steps[1].id");
+        assert_eq!(
+            duplicate("/procedure_template/views"),
+            "procedure_template.views[1].id"
+        );
+        assert_eq!(
+            duplicate("/procedure_template/steps"),
+            "procedure_template.steps[1].id"
+        );
         assert_eq!(
             duplicate("/procedure_template/measurement_definitions"),
             "procedure_template.measurement_definitions[2].id"

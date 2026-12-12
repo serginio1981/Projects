@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{check, ContractError, Validate};
 use crate::ids::Slug;
+use crate::serde_util::narrow;
 
 /// Number of joints of a hand.
 pub const JOINT_COUNT: usize = 26;
@@ -162,7 +163,12 @@ impl Finger {
     pub const fn joints(self) -> &'static [HandJoint] {
         use HandJoint as J;
         match self {
-            Finger::Thumb => &[J::ThumbMetacarpal, J::ThumbProximal, J::ThumbDistal, J::ThumbTip],
+            Finger::Thumb => &[
+                J::ThumbMetacarpal,
+                J::ThumbProximal,
+                J::ThumbDistal,
+                J::ThumbTip,
+            ],
             Finger::Index => &[
                 J::IndexMetacarpal,
                 J::IndexProximal,
@@ -236,15 +242,21 @@ pub struct Hand {
     /// Which hand.
     pub handedness: Handedness,
     /// Tracking confidence in [0, 1].
+    #[serde(deserialize_with = "narrow::unit")]
     pub confidence: f32,
     /// The 26 joint positions, metres, table frame.
+    #[serde(deserialize_with = "narrow::joints")]
     pub joints: JointPositions,
 }
 
 impl Hand {
     /// Builds a hand from `glam` vectors.
     #[must_use]
-    pub fn from_vec3(handedness: Handedness, confidence: f32, joints: &[Vec3; JOINT_COUNT]) -> Self {
+    pub fn from_vec3(
+        handedness: Handedness,
+        confidence: f32,
+        joints: &[Vec3; JOINT_COUNT],
+    ) -> Self {
         let mut out = [[0.0f32; 3]; JOINT_COUNT];
         for (dst, src) in out.iter_mut().zip(joints) {
             *dst = src.to_array();
@@ -410,18 +422,30 @@ mod tests {
     fn frame_validation() {
         assert!(frame(vec![]).validate().is_ok());
         assert!(frame(vec![hand(Handedness::Right)]).validate().is_ok());
-        assert!(frame(vec![hand(Handedness::Left), hand(Handedness::Right)]).validate().is_ok());
+        assert!(frame(vec![hand(Handedness::Left), hand(Handedness::Right)])
+            .validate()
+            .is_ok());
         let two_right = frame(vec![hand(Handedness::Right), hand(Handedness::Right)]);
         assert_eq!(two_right.validate().unwrap_err().path, "hands");
-        let three = frame(vec![hand(Handedness::Left), hand(Handedness::Right), hand(Handedness::Left)]);
+        let three = frame(vec![
+            hand(Handedness::Left),
+            hand(Handedness::Right),
+            hand(Handedness::Left),
+        ]);
         assert!(three.validate().is_err());
 
         let mut bad = hand(Handedness::Left);
         bad.confidence = 1.5;
-        assert_eq!(frame(vec![bad]).validate().unwrap_err().path, "hands[0].confidence");
+        assert_eq!(
+            frame(vec![bad]).validate().unwrap_err().path,
+            "hands[0].confidence"
+        );
         let mut bad = hand(Handedness::Left);
         bad.joints[3][1] = f32::NAN;
-        assert_eq!(frame(vec![bad]).validate().unwrap_err().path, "hands[0].joints[3]");
+        assert_eq!(
+            frame(vec![bad]).validate().unwrap_err().path,
+            "hands[0].joints[3]"
+        );
         let mut bad = hand(Handedness::Left);
         bad.joints[25][0] = f32::INFINITY;
         assert!(frame(vec![bad]).validate().is_err());
@@ -447,7 +471,10 @@ mod tests {
         let mut value = serde_json::to_value(&f).unwrap();
         value["extra"] = serde_json::json!(1);
         assert!(serde_json::from_value::<HandFrame>(value).is_err());
-        assert_eq!(f.hand(Handedness::Right).unwrap().joint(HandJoint::Wrist), Vec3::new(0.01, 0.1, -0.2));
+        assert_eq!(
+            f.hand(Handedness::Right).unwrap().joint(HandJoint::Wrist),
+            Vec3::new(0.01, 0.1, -0.2)
+        );
         assert!(f.hand(Handedness::Left).is_none());
         let h = hand(Handedness::Left);
         assert_eq!(Hand::from_vec3(Handedness::Left, 0.9, &h.joints_vec3()), h);

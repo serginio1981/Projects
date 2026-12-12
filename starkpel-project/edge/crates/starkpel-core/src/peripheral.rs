@@ -261,7 +261,10 @@ mod tests {
         };
         assert!(!pressed_without_link.is_fail_safe());
         assert!(pressed_without_link.validate().is_err());
-        assert_eq!(pressed_without_link.fail_safe(), PeripheralInputs::DISCONNECTED);
+        assert_eq!(
+            pressed_without_link.fail_safe(),
+            PeripheralInputs::DISCONNECTED
+        );
         assert!(PeripheralInputs::DISCONNECTED.validate().is_ok());
         assert!(PeripheralInputs::INITIAL.validate().is_ok());
 
@@ -303,23 +306,32 @@ mod tests {
         assert_eq!(state.inputs(), PeripheralInputs::DISCONNECTED);
         let text = serde_json::to_string(&state).unwrap();
         // Nullable members are written as null, never omitted.
-        assert!(text.contains(r#""led_state":null,"last_seq":null,"last_uptime_ms":null,"firmware":null"#));
-        assert_eq!(serde_json::from_str::<PeripheralState>(&text).unwrap(), state);
+        assert!(text
+            .contains(r#""led_state":null,"last_seq":null,"last_uptime_ms":null,"firmware":null"#));
+        assert_eq!(
+            serde_json::from_str::<PeripheralState>(&text).unwrap(),
+            state
+        );
     }
 
     #[test]
     fn state_validation_and_strict_shape() {
-        let mut state = PeripheralState::simulated(0, PeripheralSource::Serial, PeripheralInputs::INITIAL);
+        let mut state =
+            PeripheralState::simulated(0, PeripheralSource::Serial, PeripheralInputs::INITIAL);
         state.counters.crc_errors = 1 << 53;
         assert_eq!(state.validate().unwrap_err().path, "counters.crc_errors");
         state.counters.crc_errors = 0;
         state.connected = false;
         assert_eq!(state.validate().unwrap_err().path, "connected");
 
-        let good = PeripheralState::simulated(0, PeripheralSource::Serial, PeripheralInputs::INITIAL);
+        let good =
+            PeripheralState::simulated(0, PeripheralSource::Serial, PeripheralInputs::INITIAL);
         let mut value = serde_json::to_value(&good).unwrap();
         value.as_object_mut().unwrap().remove("firmware");
-        assert!(serde_json::from_value::<PeripheralState>(value).is_err(), "missing nullable member");
+        assert!(
+            serde_json::from_value::<PeripheralState>(value).is_err(),
+            "missing nullable member"
+        );
         let mut value = serde_json::to_value(&good).unwrap();
         value["last_seq"] = serde_json::json!(65_536);
         assert!(serde_json::from_value::<PeripheralState>(value).is_err());

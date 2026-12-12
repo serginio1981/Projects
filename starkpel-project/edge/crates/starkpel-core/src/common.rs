@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::crypto::Sha256Hex;
 use crate::error::{check, ContractError, Validate};
 use crate::ids::{CaseId, Slug, UserId};
-use crate::serde_util::nullable;
+use crate::serde_util::{narrow, nullable};
 
 /// A position or direction `[x, y, z]`, metres for positions.
 pub type Vec3 = [f32; 3];
@@ -342,8 +342,10 @@ pub struct SessionUser {
 #[serde(deny_unknown_fields)]
 pub struct Plane {
     /// A point of the plane.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub point: Vec3,
     /// Unit normal (tolerance 1e-3).
+    #[serde(deserialize_with = "narrow::vec3")]
     pub normal: Vec3,
 }
 
@@ -362,10 +364,13 @@ impl Validate for Plane {
 #[serde(deny_unknown_fields)]
 pub struct Transform {
     /// Translation in metres.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub translation: Vec3,
     /// Rotation quaternion `[x, y, z, w]`.
+    #[serde(deserialize_with = "narrow::quaternion")]
     pub rotation: Quaternion,
     /// Uniform scale factor, in (0, 1000].
+    #[serde(deserialize_with = "narrow::scale")]
     pub scale: f32,
 }
 
@@ -473,7 +478,12 @@ impl LatencyTargets {
 impl Validate for LatencyTargets {
     fn validate(&self) -> Result<(), ContractError> {
         check::int_range("runtime_p95_us", self.runtime_p95_us, 0, MAX_DURATION_US)?;
-        check::int_range("end_to_end_p95_us", self.end_to_end_p95_us, 0, MAX_DURATION_US)
+        check::int_range(
+            "end_to_end_p95_us",
+            self.end_to_end_p95_us,
+            0,
+            MAX_DURATION_US,
+        )
     }
 }
 
@@ -518,6 +528,7 @@ pub struct Measurement {
     #[serde(deserialize_with = "nullable")]
     pub landmark_id: Option<Slug>,
     /// End points: two for lengths, none for volumes.
+    #[serde(deserialize_with = "narrow::vec3_list")]
     pub points: Vec<Vec3>,
     /// Value in `unit`.
     pub value: f64,
@@ -546,11 +557,23 @@ impl Validate for Measurement {
         check_phase("phase", self.phase)?;
         check::u53("tick", self.tick)?;
         if self.kind == MeasurementKind::Volume {
-            check::ensure(self.unit == MeasurementUnit::Mm3, "unit", "a volume is in mm3")?;
+            check::ensure(
+                self.unit == MeasurementUnit::Mm3,
+                "unit",
+                "a volume is in mm3",
+            )?;
             check::ensure(self.points.is_empty(), "points", "a volume has no points")?;
         } else {
-            check::ensure(self.unit == MeasurementUnit::Mm, "unit", "a length is in mm")?;
-            check::ensure(self.points.len() == 2, "points", "a length has exactly two points")?;
+            check::ensure(
+                self.unit == MeasurementUnit::Mm,
+                "unit",
+                "a length is in mm",
+            )?;
+            check::ensure(
+                self.points.len() == 2,
+                "points",
+                "a length has exactly two points",
+            )?;
         }
         check::ensure(
             (self.kind == MeasurementKind::DistanceToLandmark) == self.landmark_id.is_some(),
@@ -583,8 +606,10 @@ pub struct Annotation {
     #[serde(deserialize_with = "nullable")]
     pub text: Option<String>,
     /// Anchor position.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub position: Vec3,
     /// Outline of a `region` (at least three points); empty for the other kinds.
+    #[serde(deserialize_with = "narrow::vec3_list")]
     pub points: Vec<Vec3>,
     /// Mode in which it was created.
     pub mode: Mode,
@@ -681,8 +706,10 @@ str_enum! {
 #[serde(deny_unknown_fields)]
 pub struct RiskRegion {
     /// Centre.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub center: Vec3,
     /// Radius in metres, in (0, 10].
+    #[serde(deserialize_with = "narrow::radius_m")]
     pub radius_m: f32,
 }
 
@@ -712,7 +739,12 @@ impl Validate for RiskEvent {
         check::int_range("risk_id", self.risk_id, 1, crate::error::MAX_SAFE_INTEGER)?;
         check::u53("tick", self.tick)?;
         check::vec3("region.center", &self.region.center)?;
-        check::num_range_excl_min("region.radius_m", f64::from(self.region.radius_m), 0.0, 10.0)?;
+        check::num_range_excl_min(
+            "region.radius_m",
+            f64::from(self.region.radius_m),
+            0.0,
+            10.0,
+        )?;
         check::ensure(
             (self.kind == RiskKind::HardLimitViolated) == self.landmark_id.is_some(),
             "landmark_id",
@@ -768,9 +800,11 @@ impl Plan {
     pub fn validate_for_stage(&self, stage: PlanStage) -> Result<(), ContractError> {
         self.validate()?;
         match stage {
-            PlanStage::Baseline => {
-                check::ensure(self.changed.is_none(), "changed", "must be null in a baseline plan")
-            }
+            PlanStage::Baseline => check::ensure(
+                self.changed.is_none(),
+                "changed",
+                "must be null in a baseline plan",
+            ),
             PlanStage::Final => check::ensure(
                 self.skipped || self.changed.is_some(),
                 "changed",
@@ -846,23 +880,40 @@ mod tests {
         };
         assert!(filled.validate_for_stage(PlanStage::Baseline).is_ok());
         assert!(filled.validate_for_stage(PlanStage::Final).is_err());
-        let final_plan = Plan { changed: Some(true), ..filled.clone() };
+        let final_plan = Plan {
+            changed: Some(true),
+            ..filled.clone()
+        };
         assert!(final_plan.validate_for_stage(PlanStage::Final).is_ok());
         assert!(final_plan.validate_for_stage(PlanStage::Baseline).is_err());
         assert!(Plan::SKIPPED.validate_for_stage(PlanStage::Final).is_ok());
-        assert!(Plan::SKIPPED.validate_for_stage(PlanStage::Baseline).is_ok());
-        let skipped_with_value = Plan { depth_mm: Some(1.0), ..Plan::SKIPPED };
+        assert!(Plan::SKIPPED
+            .validate_for_stage(PlanStage::Baseline)
+            .is_ok());
+        let skipped_with_value = Plan {
+            depth_mm: Some(1.0),
+            ..Plan::SKIPPED
+        };
         assert!(skipped_with_value.validate().is_err());
-        let too_deep = Plan { depth_mm: Some(1000.5), ..filled };
+        let too_deep = Plan {
+            depth_mm: Some(1000.5),
+            ..filled
+        };
         assert!(too_deep.validate().is_err());
     }
 
     #[test]
     fn transform_and_case_ref_ranges() {
         assert!(Transform::DEFAULT_MODEL.validate().is_ok());
-        let zero_scale = Transform { scale: 0.0, ..Transform::DEFAULT_MODEL };
+        let zero_scale = Transform {
+            scale: 0.0,
+            ..Transform::DEFAULT_MODEL
+        };
         assert!(zero_scale.validate().is_err());
-        let nan = Transform { translation: [f32::NAN, 0.0, 0.0], ..Transform::DEFAULT_MODEL };
+        let nan = Transform {
+            translation: [f32::NAN, 0.0, 0.0],
+            ..Transform::DEFAULT_MODEL
+        };
         assert!(nan.validate().is_err());
         assert!(LatencyTargets::PROVISIONAL.validate().is_ok());
     }

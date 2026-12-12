@@ -48,7 +48,15 @@ typedef struct {
 /*
  * Milliseconds since reset, from a free-running counter that wraps from
  * 0xFFFFFFFF to 0. Must keep counting even if the loop is late. It is the
- * source of `uptime_ms` and of every timeout.
+ * source of `uptime_ms`, of every timeout and of the sampling of the inputs
+ * (one sample per millisecond of this counter, however often pn_node_tick is
+ * called).
+ *
+ * The read must be atomic and the value must not go backwards. If it does
+ * misbehave (a torn read, a step), the portable code does not hang on it:
+ * STATUS keeps being sent, and the inputs go back to their safe side as
+ * after a blind interval (PN_MAX_SAMPLE_GAP_MS), which costs a stop of about
+ * 50 ms each time.
  */
 uint32_t pn_hal_millis(void);
 
@@ -63,6 +71,18 @@ void pn_hal_set_led(uint8_t led_state);
  * Queues up to len bytes for transmission and returns how many were accepted
  * (0 .. len). Must not block: if the transmitter cannot take more data now,
  * it accepts fewer bytes (or none) and the caller retries on a later tick.
+ *
+ * Accepted bytes must leave promptly. The portable code discards frames that
+ * the port has not accepted within PN_TX_MAX_BACKLOG_MS (pn_node.h) so that
+ * no stale state is delivered late; a port that accepts bytes into a large
+ * buffer of its own and holds them there defeats that rule. Keep the buffer
+ * of the port to what the line sends in a few milliseconds.
+ *
+ * "Accepted" is also what the portable code takes as "reported": the stop is
+ * not released until a frame that carries the stop bit has been accepted up
+ * to its delimiter. A port must therefore not accept bytes that it is going
+ * to throw away (for instance while a USB device is not configured: return 0
+ * instead).
  */
 size_t pn_hal_serial_write(const uint8_t *data, size_t len);
 

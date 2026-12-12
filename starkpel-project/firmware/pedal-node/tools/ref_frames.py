@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Independent reference for the expected bytes used in tests/test_protocol.c.
+"""Independent reference for the expected bytes used in tests/test_protocol.c
+and for the start-up bytes used in tests/test_node.c.
 
 This script does not share any code with the C implementation:
 
@@ -88,6 +89,16 @@ def reference_frames():
             "hello",
             "HELLO seq=0 fw=0.1.0 hw_rev=2 device_serial=0x89ABCDEF",
             frame(0x03, 0x0000, struct.pack("<BBBBI", 0, 1, 0, 2, 0x89ABCDEF)),
+        ),
+        (
+            "event_boot",
+            "EVENT seq=1 uptime_ms=0 event_code=0x07 (boot) inputs=0x02 flags=0x02",
+            frame(0x02, 0x0001, struct.pack("<IBBBB", 0, 0x07, 0x02, 0x02, 0x00)),
+        ),
+        (
+            "event_boot_wdt",
+            "EVENT seq=1 uptime_ms=0 event_code=0x07 (boot) inputs=0x02 flags=0x03",
+            frame(0x02, 0x0001, struct.pack("<IBBBB", 0, 0x07, 0x02, 0x03, 0x00)),
         ),
         (
             "host_heartbeat",

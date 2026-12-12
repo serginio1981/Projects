@@ -43,6 +43,10 @@ uint32_t pn_hal_sim_time(void);
 void pn_hal_sim_set_clutch(bool pressed);
 void pn_hal_sim_set_aux(bool pressed);
 void pn_hal_sim_set_stop_loop_closed(bool closed);
+/* While set, pn_hal_read_inputs returns without writing anything, like a
+ * port that could not read its pins: the node must take that as the safe
+ * side (stop loop open, pedals released). Cleared by pn_hal_sim_reset. */
+void pn_hal_sim_set_inputs_untouched(bool untouched);
 uint32_t pn_hal_sim_input_read_count(void);
 
 void pn_hal_sim_set_reset_cause(pn_reset_cause_t cause);

@@ -5,36 +5,34 @@
  * Debouncer for one digital input, driven by periodic samples (one sample
  * per call, nominally every 1 ms).
  *
- * Definition used by this module: the debounced state changes to a new level
- * when that level has been observed on (hold + 1) consecutive samples, i.e.
- * when it has stayed stable for `hold` sample intervals after the sample
- * that first showed it. With 1 ms sampling, hold = 5 means "the change takes
- * effect 5 ms after the first sample at the new level" and hold = 0 means
- * "on the first sample".
+ * Definition (the one of contracts/specs/pedal-protocol.md, section 8.1): the
+ * debounced state changes to a new level on the N-th consecutive sample that
+ * shows that level. N = 1 means "on the first sample"; with 1 ms sampling,
+ * N = 5 means "on the fifth consecutive sample", i.e. 4 ms after the first
+ * sample at the new level and between 4 and 5 ms after the electrical change
+ * (which happened somewhere in the millisecond before that first sample).
+ * Any sample at the old level restarts the count.
  *
- * The hold is counted in samples, not in clock time: if the caller samples
- * late, the debounce takes longer, never shorter.
+ * The count is in samples, not in clock time: if the caller samples late,
+ * the debounce takes longer, never shorter.
  *
- * The two directions have independent holds, which gives the asymmetric
+ * The two directions have independent counts, which gives the asymmetric
  * behaviour required for the stop input (assert at once, release slowly).
  */
 
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Largest usable hold value. */
-#define PN_DEBOUNCE_HOLD_MAX 65534u
-
 typedef struct {
-    uint16_t assert_hold;  /* hold for the false -> true transition */
-    uint16_t release_hold; /* hold for the true -> false transition */
-    uint16_t run;          /* consecutive samples that differ from `state` */
-    bool state;            /* debounced state */
+    uint16_t assert_samples;  /* consecutive samples for false -> true (>= 1) */
+    uint16_t release_samples; /* consecutive samples for true -> false (>= 1) */
+    uint16_t run;             /* consecutive samples that differ from `state` */
+    bool state;               /* debounced state */
 } pn_debounce_t;
 
-/* Holds above PN_DEBOUNCE_HOLD_MAX are clamped to it. */
-void pn_debounce_init(pn_debounce_t *d, bool initial_state, uint16_t assert_hold,
-                      uint16_t release_hold);
+/* A count of 0 is not meaningful and is treated as 1. */
+void pn_debounce_init(pn_debounce_t *d, bool initial_state, uint16_t assert_samples,
+                      uint16_t release_samples);
 
 /* Feeds one raw sample. Returns true if the debounced state changed. */
 bool pn_debounce_sample(pn_debounce_t *d, bool raw);

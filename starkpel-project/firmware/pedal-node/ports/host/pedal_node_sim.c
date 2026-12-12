@@ -292,12 +292,13 @@ static void print_stats(void)
     printf("STATS running=%d uptime_ms=%" PRIu32 " inputs=%u flags=%u led=%u"
            " rx_frames=%" PRIu32 " cobs_errors=%" PRIu32 " length_errors=%" PRIu32
            " crc_errors=%" PRIu32 " version_errors=%" PRIu32 " type_errors=%" PRIu32
-           " field_errors=%" PRIu32 " tx_frames=%" PRIu32 " tx_frames_dropped=%" PRIu32 "\n",
+           " field_errors=%" PRIu32 " tx_frames=%" PRIu32 " tx_frames_dropped=%" PRIu32
+           " tx_frames_stale=%" PRIu32 " sample_gaps=%" PRIu32 "\n",
            g_sim.running ? 1 : 0, pn_hal_millis(), (unsigned)pn_node_inputs(&g_node),
            (unsigned)pn_node_flags(&g_node), (unsigned)pn_node_led_state(&g_node), st->rx_frames,
            st->rx_rejects.cobs_errors, st->rx_rejects.length_errors, st->rx_rejects.crc_errors,
            st->rx_rejects.version_errors, st->rx_rejects.type_errors, st->rx_rejects.field_errors,
-           st->tx_frames, st->tx_frames_dropped);
+           st->tx_frames, st->tx_frames_dropped, st->tx_frames_stale, st->sample_gaps);
 }
 
 static void handle_command(char *line)

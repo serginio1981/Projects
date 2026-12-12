@@ -48,9 +48,12 @@ pub fn quat_from_contract(q: common::Quaternion) -> Result<Quat, MathError> {
 }
 
 /// Converts a `glam` quaternion into the contract form `[x, y, z, w]`.
+///
+/// Components are clamped to [-1, 1], the range of the contract: rounding can leave a
+/// component of a unit quaternion one step above 1, and a receiver would refuse it.
 #[must_use]
 pub fn quat_to_contract(q: Quat) -> common::Quaternion {
-    q.to_array()
+    q.to_array().map(|component| component.clamp(-1.0, 1.0))
 }
 
 /// Spherical interpolation by the shortest arc, with a normalised result.
@@ -60,7 +63,9 @@ pub fn quat_to_contract(q: Quat) -> common::Quaternion {
 /// agree within 1e-6 m. Both inputs must be unit quaternions.
 #[must_use]
 pub fn slerp_shortest(a: Quat, b: Quat, w: f32) -> Quat {
-    slerp_shortest_f64(a.as_dquat(), b.as_dquat(), f64::from(w)).as_quat().normalize()
+    slerp_shortest_f64(a.as_dquat(), b.as_dquat(), f64::from(w))
+        .as_quat()
+        .normalize()
 }
 
 /// Double-precision form of [`slerp_shortest`]; the inputs are renormalised first.
@@ -92,7 +97,10 @@ impl Plane3 {
 
     /// Builds a plane from the contract DTO.
     pub fn from_contract(plane: &common::Plane) -> Result<Self, MathError> {
-        Self::new(Vec3::from_array(plane.point), Vec3::from_array(plane.normal))
+        Self::new(
+            Vec3::from_array(plane.point),
+            Vec3::from_array(plane.normal),
+        )
     }
 
     /// The contract DTO of this plane.
@@ -292,7 +300,11 @@ impl Similarity {
 
     /// Builds a transform from the contract DTO.
     pub fn from_contract(t: &common::Transform) -> Result<Self, MathError> {
-        Self::new(Vec3::from_array(t.translation), Quat::from_array(t.rotation), t.scale)
+        Self::new(
+            Vec3::from_array(t.translation),
+            Quat::from_array(t.rotation),
+            t.scale,
+        )
     }
 
     /// The contract DTO of this transform.
@@ -348,7 +360,11 @@ impl Similarity {
     /// The equivalent 4x4 matrix (column vectors, as `glam` uses them).
     #[must_use]
     pub fn to_mat4(&self) -> Mat4 {
-        Mat4::from_scale_rotation_translation(Vec3::splat(self.scale), self.rotation, self.translation)
+        Mat4::from_scale_rotation_translation(
+            Vec3::splat(self.scale),
+            self.rotation,
+            self.translation,
+        )
     }
 }
 
@@ -401,8 +417,14 @@ mod tests {
             quat_from_contract([0.0, 0.0, 0.0, 0.49]),
             Err(MathError::QuaternionNorm(_))
         ));
-        assert!(matches!(quat_from_contract([0.0; 4]), Err(MathError::QuaternionNorm(_))));
-        assert_eq!(quat_from_contract([0.0, f32::NAN, 0.0, 1.0]), Err(MathError::NonFinite));
+        assert!(matches!(
+            quat_from_contract([0.0; 4]),
+            Err(MathError::QuaternionNorm(_))
+        ));
+        assert_eq!(
+            quat_from_contract([0.0, f32::NAN, 0.0, 1.0]),
+            Err(MathError::NonFinite)
+        );
         assert_eq!(quat_to_contract(Quat::IDENTITY), [0.0, 0.0, 0.0, 1.0]);
     }
 
@@ -433,7 +455,11 @@ mod tests {
             let r = slerp_shortest(a, b, w);
             assert!((r.length() - 1.0).abs() < 1e-6);
             let from_a = a.angle_between(if a.dot(r) < 0.0 { -r } else { r });
-            assert!((from_a - w * total).abs() < 2e-3, "angle {from_a} vs {}", w * total);
+            assert!(
+                (from_a - w * total).abs() < 2e-3,
+                "angle {from_a} vs {}",
+                w * total
+            );
         }
     }
 
@@ -445,8 +471,15 @@ mod tests {
         assert!(!plane.hides(Vec3::new(0.3, 0.1, 0.0)));
         assert!(!plane.hides(Vec3::new(0.3, 0.2, 0.0)));
         assert!((plane.signed_distance(Vec3::new(1.0, 0.35, -2.0)) - 0.25).abs() < 1e-6);
-        assert!(close(plane.project(Vec3::new(1.0, 0.35, -2.0)), Vec3::new(1.0, 0.1, -2.0), 1e-6));
-        assert_eq!(Plane3::new(Vec3::ZERO, Vec3::ZERO), Err(MathError::ZeroNormal));
+        assert!(close(
+            plane.project(Vec3::new(1.0, 0.35, -2.0)),
+            Vec3::new(1.0, 0.1, -2.0),
+            1e-6
+        ));
+        assert_eq!(
+            Plane3::new(Vec3::ZERO, Vec3::ZERO),
+            Err(MathError::ZeroNormal)
+        );
         assert_eq!(
             Plane3::new(Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 1.0)),
             Err(MathError::NonFinite)
@@ -476,7 +509,10 @@ mod tests {
         assert_eq!(s.length(), 2.0);
         assert_eq!(s.closest_parameter(Vec3::new(0.5, 1.0, 0.0)), 0.25);
         assert_eq!(s.closest_point(Vec3::new(-3.0, 1.0, 0.0)), Vec3::ZERO);
-        assert_eq!(s.closest_point(Vec3::new(9.0, 1.0, 0.0)), Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(
+            s.closest_point(Vec3::new(9.0, 1.0, 0.0)),
+            Vec3::new(2.0, 0.0, 0.0)
+        );
         assert!((s.distance_to_point(Vec3::new(1.0, 0.0, 3.0)) - 3.0).abs() < 1e-6);
         let degenerate = Segment3::new(Vec3::ONE, Vec3::ONE);
         assert_eq!(degenerate.closest_parameter(Vec3::ZERO), 0.0);
@@ -522,7 +558,10 @@ mod tests {
                     best = best.min(pa.distance(pb));
                 }
             }
-            assert!(d <= best + 1e-5, "closed form {d} worse than sampled {best}");
+            assert!(
+                d <= best + 1e-5,
+                "closed form {d} worse than sampled {best}"
+            );
             // The sampling step bounds how much better the exact answer can be.
             assert!(best - d <= (a.length() + b.length()) / 40.0 + 1e-5);
             assert!((b.distance_to_segment(&a) - d).abs() < 1e-5);
@@ -540,8 +579,16 @@ mod tests {
         // scale, then rotate (+90 degrees about Y sends +X to -Z), then translate.
         let p = t.transform_point(Vec3::new(0.1, 0.0, 0.0));
         assert!(close(p, Vec3::new(0.0, 0.15, -0.2), 1e-6), "{p}");
-        assert!(close(t.transform_vector(Vec3::X), Vec3::new(0.0, 0.0, -2.0), 1e-6));
-        assert!(close(t.transform_direction(Vec3::X), Vec3::new(0.0, 0.0, -1.0), 1e-6));
+        assert!(close(
+            t.transform_vector(Vec3::X),
+            Vec3::new(0.0, 0.0, -2.0),
+            1e-6
+        ));
+        assert!(close(
+            t.transform_direction(Vec3::X),
+            Vec3::new(0.0, 0.0, -1.0),
+            1e-6
+        ));
         assert_eq!(Similarity::default(), Similarity::IDENTITY);
         assert_eq!(Similarity::IDENTITY.transform_point(Vec3::ONE), Vec3::ONE);
         assert_eq!(
@@ -578,13 +625,21 @@ mod tests {
             )
             .unwrap();
             let p = random_vec(&mut rng, 0.5);
-            assert!(close(a.inverse().transform_point(a.transform_point(p)), p, 2e-5));
+            assert!(close(
+                a.inverse().transform_point(a.transform_point(p)),
+                p,
+                2e-5
+            ));
             assert!(close(
                 a.after(&b).transform_point(p),
                 a.transform_point(b.transform_point(p)),
                 2e-5
             ));
-            assert!(close(a.to_mat4().transform_point3(p), a.transform_point(p), 2e-5));
+            assert!(close(
+                a.to_mat4().transform_point3(p),
+                a.transform_point(p),
+                2e-5
+            ));
         }
     }
 }

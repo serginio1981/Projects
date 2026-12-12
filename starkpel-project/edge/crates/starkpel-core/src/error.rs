@@ -135,12 +135,17 @@ pub(crate) mod check {
         Ok(())
     }
 
-    /// `common.quaternion`: four numbers in [-1, 1].
+    /// `common.quaternion`: four numbers in [-1, 1] whose norm is not below 0.5. The schema
+    /// cannot express the norm; the definition asks receivers to reject such a quaternion.
     pub(crate) fn quat(path: &str, q: &[f32; 4]) -> Res {
         for c in q {
             if !c.is_finite() || c.abs() > 1.0 {
                 return fail(path, "components must be finite and within [-1, 1]");
             }
+        }
+        let norm_squared: f64 = q.iter().map(|c| f64::from(*c) * f64::from(*c)).sum();
+        if norm_squared < 0.25 {
+            return fail(path, "the norm must not be below 0.5");
         }
         Ok(())
     }
@@ -235,7 +240,9 @@ mod tests {
     fn path_prefixing() {
         let e = ContractError::new("", "x").at("data");
         assert_eq!(e.path, "data");
-        let e = ContractError::new("confidence", "x").at("hands[0]").at("data");
+        let e = ContractError::new("confidence", "x")
+            .at("hands[0]")
+            .at("data");
         assert_eq!(e.path, "data.hands[0].confidence");
         let e = ContractError::new("[2]", "x").at("joints");
         assert_eq!(e.path, "joints[2]");

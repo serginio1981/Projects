@@ -295,7 +295,13 @@ impl KeyRing {
                 unique.push(*usage);
             }
         }
-        self.keys.insert(key_id, KeyEntry { key, usages: unique });
+        self.keys.insert(
+            key_id,
+            KeyEntry {
+                key,
+                usages: unique,
+            },
+        );
         Ok(())
     }
 
@@ -493,10 +499,10 @@ impl SignedDocError {
 }
 
 /// A document type that travels in a [`SignedEnvelope`].
-pub trait SignedDocument: DeserializeOwned + Validate {
+pub trait SignedDocument: DeserializeOwned + Serialize + Validate {
     /// Usage the signing key must have.
     const USAGE: KeyUsage;
-    /// Name of the member that holds the format version (must be the integer 1).
+    /// Name of the member that holds the format version (a number of value 1).
     const FORMAT_MEMBER: &'static str;
 }
 
@@ -529,17 +535,18 @@ pub fn open_signed<T: SignedDocument>(
             "the payload is not a JSON object".to_owned(),
         ));
     }
-    // Step 4: the format member is the integer 1; anything else is an unknown format and the
-    // rest of the document is not interpreted.
+    // Step 4: the format member is a number of value 1 (`1.0` is 1, as for the `const` of the
+    // schema); anything else is an unknown format and the rest of the document is not
+    // interpreted.
     let format = value
         .get(T::FORMAT_MEMBER)
         .and_then(strict_json::Value::as_number)
-        .and_then(strict_json::Number::as_u64);
+        .and_then(strict_json::Number::as_u64_value);
     if format != Some(1) {
         return Err(SignedDocError::UnsupportedFormat);
     }
     // Step 5: the document matches its contract (including dates that exist in the calendar).
-    let document: T = serde_json::from_slice(&payload)
+    let document: T = strict_json::from_value(&value)
         .map_err(|e| SignedDocError::PayloadInvalid(e.to_string()))?;
     document
         .validate()
@@ -629,8 +636,12 @@ mod tests {
             ring.insert_hex(id.clone(), base_point, &[]),
             Err(KeyRingError::NoUsages("k1".into()))
         );
-        ring.insert_hex(id.clone(), base_point, &[KeyUsage::Ticket, KeyUsage::Ticket])
-            .unwrap();
+        ring.insert_hex(
+            id.clone(),
+            base_point,
+            &[KeyUsage::Ticket, KeyUsage::Ticket],
+        )
+        .unwrap();
         assert_eq!(ring.len(), 1);
         assert!(ring.allows(&id, KeyUsage::Ticket));
         assert!(!ring.allows(&id, KeyUsage::Ota));

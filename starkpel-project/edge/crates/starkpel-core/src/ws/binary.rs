@@ -134,7 +134,8 @@ impl BinaryFrame {
     #[must_use]
     pub const fn tick(&self) -> u64 {
         match self {
-            BinaryFrame::ParticlePositions { tick, .. } | BinaryFrame::SurfaceTopology { tick, .. } => *tick,
+            BinaryFrame::ParticlePositions { tick, .. }
+            | BinaryFrame::SurfaceTopology { tick, .. } => *tick,
         }
     }
 
@@ -208,7 +209,12 @@ pub enum EncodeError {
     NonFinitePosition(usize),
 }
 
-fn header_for(msg_type: u16, tick: u64, version: u32, elements: usize) -> Result<FrameHeader, EncodeError> {
+fn header_for(
+    msg_type: u16,
+    tick: u64,
+    version: u32,
+    elements: usize,
+) -> Result<FrameHeader, EncodeError> {
     if tick > MAX_SAFE_INTEGER {
         return Err(EncodeError::TickTooLarge(tick));
     }
@@ -231,7 +237,10 @@ pub fn encode_particle_positions_into(
     positions: &[[f32; 3]],
 ) -> Result<(), EncodeError> {
     let header = header_for(MSG_PARTICLE_POSITIONS, tick, version, positions.len())?;
-    if let Some(bad) = positions.iter().position(|p| p.iter().any(|c| !c.is_finite())) {
+    if let Some(bad) = positions
+        .iter()
+        .position(|p| p.iter().any(|c| !c.is_finite()))
+    {
         return Err(EncodeError::NonFinitePosition(bad));
     }
     // `count` fits in u32, so 12 * count fits in u64; on 32-bit targets `reserve` reports
@@ -278,7 +287,11 @@ pub fn encode_surface_topology_into(
 }
 
 /// Builds a `SURFACE_TOPOLOGY` frame.
-pub fn encode_surface_topology(tick: u64, version: u32, indices: &[u32]) -> Result<Vec<u8>, EncodeError> {
+pub fn encode_surface_topology(
+    tick: u64,
+    version: u32,
+    indices: &[u32],
+) -> Result<Vec<u8>, EncodeError> {
     let mut out = Vec::new();
     encode_surface_topology_into(&mut out, tick, version, indices)?;
     Ok(out)
@@ -380,7 +393,9 @@ pub fn decode(frame: &[u8], particle_count: Option<u32>) -> Result<Decoded, Bina
     let header = FrameHeader::parse(frame)?;
     // Check 3.
     if header.flags != 0 {
-        return Err(BinaryFrameError::NonzeroFlags { flags: header.flags });
+        return Err(BinaryFrameError::NonzeroFlags {
+            flags: header.flags,
+        });
     }
     // Check 4.
     let element_size: u64 = match header.msg_type {
@@ -401,7 +416,9 @@ pub fn decode(frame: &[u8], particle_count: Option<u32>) -> Result<Decoded, Bina
     let decoded = if header.msg_type == MSG_SURFACE_TOPOLOGY {
         // Check 6.
         if header.count % 3 != 0 {
-            return Err(BinaryFrameError::CountNotMultipleOf3 { count: header.count });
+            return Err(BinaryFrameError::CountNotMultipleOf3 {
+                count: header.count,
+            });
         }
         let indices: Vec<u32> = payload
             .chunks_exact(4)
@@ -514,7 +531,10 @@ mod tests {
             let bytes = encode_surface_topology(tick, version, &indices).unwrap();
             assert_eq!(bytes.len(), HEADER_LEN + 4 * indices.len());
             let frame = frame_of(decode(&bytes, Some(particles.max(1) as u32)).unwrap());
-            assert_eq!((frame.tick(), frame.version(), frame.msg_type()), (tick, version, 2));
+            assert_eq!(
+                (frame.tick(), frame.version(), frame.msg_type()),
+                (tick, version, 2)
+            );
             assert_eq!(
                 frame,
                 BinaryFrame::SurfaceTopology {
@@ -564,31 +584,52 @@ mod tests {
         // A frame that breaks several rules reports the first one in the order of the contract.
         let mut bytes = encode_surface_topology(1, 0, &[0, 1, 9]).unwrap();
         // index_out_of_range only.
-        assert_eq!(decode(&bytes, Some(4)).unwrap_err().reason(), "index_out_of_range");
+        assert_eq!(
+            decode(&bytes, Some(4)).unwrap_err().reason(),
+            "index_out_of_range"
+        );
         // Without context the same frame is accepted.
         assert!(decode(&bytes, None).is_ok());
         // count 4 with 16 payload bytes: multiple-of-3 comes before the index check.
         bytes[16] = 4;
         bytes.extend_from_slice(&7u32.to_le_bytes());
-        assert_eq!(decode(&bytes, Some(4)).unwrap_err().reason(), "count_not_multiple_of_3");
+        assert_eq!(
+            decode(&bytes, Some(4)).unwrap_err().reason(),
+            "count_not_multiple_of_3"
+        );
         // Remove one byte: length comes before multiple-of-3.
         bytes.pop();
-        assert_eq!(decode(&bytes, Some(4)).unwrap_err().reason(), "length_mismatch");
+        assert_eq!(
+            decode(&bytes, Some(4)).unwrap_err().reason(),
+            "length_mismatch"
+        );
         // Unknown type: ignored before the length is even looked at.
         bytes[4] = 9;
-        assert_eq!(decode(&bytes, Some(4)).unwrap(), Decoded::Ignored { msg_type: 9 });
+        assert_eq!(
+            decode(&bytes, Some(4)).unwrap(),
+            Decoded::Ignored { msg_type: 9 }
+        );
         // Flags come before the type.
         bytes[6] = 1;
-        assert_eq!(decode(&bytes, Some(4)).unwrap_err().reason(), "nonzero_flags");
+        assert_eq!(
+            decode(&bytes, Some(4)).unwrap_err().reason(),
+            "nonzero_flags"
+        );
         // Magic comes before the flags.
         bytes[3] = b'2';
         assert_eq!(decode(&bytes, Some(4)).unwrap_err().reason(), "bad_magic");
         // Truncation comes first.
-        assert_eq!(decode(&bytes[..10], Some(4)).unwrap_err().reason(), "truncated_header");
+        assert_eq!(
+            decode(&bytes[..10], Some(4)).unwrap_err().reason(),
+            "truncated_header"
+        );
 
         // Positions: non-finite comes before the particle count.
         let mut bytes = encode_particle_positions(1, 0, &[[0.0; 3], [0.0; 3]]).unwrap();
-        assert_eq!(decode(&bytes, Some(3)).unwrap_err().reason(), "count_mismatch");
+        assert_eq!(
+            decode(&bytes, Some(3)).unwrap_err().reason(),
+            "count_mismatch"
+        );
         bytes[HEADER_LEN + 12..HEADER_LEN + 16].copy_from_slice(&f32::INFINITY.to_le_bytes());
         assert_eq!(
             decode(&bytes, Some(3)),
@@ -619,7 +660,11 @@ mod tests {
     #[test]
     fn deferred_context_checks() {
         let positions = frame_of(
-            decode(&encode_particle_positions(3, 1, &[[0.0; 3]; 4]).unwrap(), None).unwrap(),
+            decode(
+                &encode_particle_positions(3, 1, &[[0.0; 3]; 4]).unwrap(),
+                None,
+            )
+            .unwrap(),
         );
         assert!(positions.check_against(4).is_ok());
         assert_eq!(
@@ -629,9 +674,8 @@ mod tests {
                 particle_count: 5
             })
         );
-        let topology = frame_of(
-            decode(&encode_surface_topology(3, 1, &[0, 1, 4]).unwrap(), None).unwrap(),
-        );
+        let topology =
+            frame_of(decode(&encode_surface_topology(3, 1, &[0, 1, 4]).unwrap(), None).unwrap());
         assert!(topology.check_against(5).is_ok());
         assert_eq!(
             topology.check_against(4),

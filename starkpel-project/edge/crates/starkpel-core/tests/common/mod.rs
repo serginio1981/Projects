@@ -1,4 +1,5 @@
-//! Helpers shared by the integration tests: locating and reading the contract files.
+//! Helpers shared by the integration tests: locating and reading the contract files, and
+//! mutating JSON documents.
 //!
 //! A contract file that is missing makes the calling test fail with a message that names it;
 //! nothing is skipped.
@@ -7,7 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{json, Value};
+use starkpel_core::strict_json;
 
 /// Root of the language-independent contracts.
 pub const CONTRACTS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../contracts");
@@ -40,7 +42,10 @@ pub fn read_contract_json(relative: &str) -> Value {
 pub fn list_contract_dir(relative: &str) -> Vec<String> {
     let path = contract_path(relative);
     let entries = std::fs::read_dir(&path).unwrap_or_else(|e| {
-        panic!("required contract directory `{relative}` cannot be read at {}: {e}", path.display())
+        panic!(
+            "required contract directory `{relative}` cannot be read at {}: {e}",
+            path.display()
+        )
     });
     let mut names: Vec<String> = entries
         .map(|entry| {
@@ -122,8 +127,120 @@ pub fn first_difference(a: &Value, b: &Value, path: &str) -> Option<String> {
                     return Some(format!("{path}/{key}: added by the round trip"));
                 }
             }
-            x.iter().find_map(|(key, p)| first_difference(p, &y[key], &format!("{path}/{key}")))
+            x.iter()
+                .find_map(|(key, p)| first_difference(p, &y[key], &format!("{path}/{key}")))
         }
         _ => (a != b).then(|| format!("{path}: {a} != {b}")),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mutations
+// ---------------------------------------------------------------------------------------------
+
+/// JSON pointers of every node of a document, the root (`""`) first.
+pub fn pointers(node: &Value, here: String, out: &mut Vec<String>) {
+    out.push(here.clone());
+    match node {
+        Value::Object(members) => {
+            for (key, child) in members {
+                let escaped = key.replace('~', "~0").replace('/', "~1");
+                pointers(child, format!("{here}/{escaped}"), out);
+            }
+        }
+        Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
+                pointers(child, format!("{here}/{index}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What a mutation does to one node.
+pub enum Change {
+    Replace(Value),
+    Remove,
+}
+
+/// Applies `change` at `pointer`; `None` when it does not apply (removing the root).
+pub fn mutate(document: &Value, pointer: &str, change: Change) -> Option<Value> {
+    let mut mutant = document.clone();
+    match change {
+        Change::Replace(value) => *mutant.pointer_mut(pointer)? = value,
+        Change::Remove => {
+            let (parent, token) = pointer.rsplit_once('/')?;
+            let key = token.replace("~1", "/").replace("~0", "~");
+            match mutant.pointer_mut(parent)? {
+                Value::Object(members) => {
+                    members.remove(&key)?;
+                }
+                Value::Array(items) => {
+                    items.remove(key.parse().ok()?);
+                }
+                _ => return None,
+            }
+        }
+    }
+    Some(mutant)
+}
+
+/// The node of a strict-JSON tree at a JSON pointer.
+pub fn strict_at<'a>(
+    root: &'a strict_json::Value,
+    pointer: &str,
+) -> Option<&'a strict_json::Value> {
+    let mut node = root;
+    for token in pointer.split('/').skip(1) {
+        let key = token.replace("~1", "/").replace("~0", "~");
+        node = match node {
+            strict_json::Value::Object(_) => node.get(&key)?,
+            strict_json::Value::Array(items) => items.get(key.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(node)
+}
+
+pub fn strict_to_json(node: &strict_json::Value) -> Value {
+    match node {
+        strict_json::Value::Null => Value::Null,
+        strict_json::Value::Bool(flag) => json!(flag),
+        strict_json::Value::Number(number) => serde_json::from_str(number.literal())
+            .unwrap_or_else(|e| panic!("number literal {}: {e}", number.literal())),
+        strict_json::Value::String(text) => json!(text),
+        strict_json::Value::Array(items) => {
+            Value::Array(items.iter().map(strict_to_json).collect())
+        }
+        strict_json::Value::Object(members) => Value::Object(
+            members
+                .iter()
+                .map(|(k, v)| (k.clone(), strict_to_json(v)))
+                .collect(),
+        ),
+    }
+}
+
+/// Every way of writing one object of `document` as the array of its members, in the order
+/// `written` (the same document as its DTO serializes it) has them: `(JSON pointer, mutant)`.
+/// `serde` reads a derived struct from such an array; the contracts do not allow it.
+pub fn member_array_mutants(document: &Value, written: &[u8]) -> Vec<(String, Value)> {
+    let ordered = starkpel_core::strict_json::parse(written)
+        .unwrap_or_else(|e| panic!("the DTO wrote something that is not strict JSON: {e}"));
+    let mut sites = Vec::new();
+    pointers(document, String::new(), &mut sites);
+    let mut out = Vec::new();
+    for pointer in sites {
+        if let Some(strict_json::Value::Object(members)) = strict_at(&ordered, &pointer) {
+            let values = members
+                .iter()
+                .map(|(_, value)| strict_to_json(value))
+                .collect();
+            if let Some(mutant) = mutate(document, &pointer, Change::Replace(Value::Array(values)))
+            {
+                out.push((pointer, mutant));
+            }
+        }
+    }
+    out
 }

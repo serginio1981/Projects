@@ -1,32 +1,32 @@
 #include "pn_debounce.h"
 
-static uint16_t clamp_hold(uint16_t hold)
+static uint16_t at_least_one(uint16_t samples)
 {
-    return (hold > PN_DEBOUNCE_HOLD_MAX) ? (uint16_t)PN_DEBOUNCE_HOLD_MAX : hold;
+    return (samples == 0u) ? (uint16_t)1u : samples;
 }
 
-void pn_debounce_init(pn_debounce_t *d, bool initial_state, uint16_t assert_hold,
-                      uint16_t release_hold)
+void pn_debounce_init(pn_debounce_t *d, bool initial_state, uint16_t assert_samples,
+                      uint16_t release_samples)
 {
-    d->assert_hold = clamp_hold(assert_hold);
-    d->release_hold = clamp_hold(release_hold);
+    d->assert_samples = at_least_one(assert_samples);
+    d->release_samples = at_least_one(release_samples);
     d->run = 0u;
     d->state = initial_state;
 }
 
 bool pn_debounce_sample(pn_debounce_t *d, bool raw)
 {
-    uint16_t hold;
+    uint16_t needed;
 
     if (raw == d->state) {
         d->run = 0u;
         return false;
     }
 
-    hold = raw ? d->assert_hold : d->release_hold;
-    /* hold <= 65534, so run reaches hold + 1 before it could overflow. */
+    needed = raw ? d->assert_samples : d->release_samples;
+    /* run < needed <= 65535 here, so the increment cannot overflow. */
     d->run++;
-    if (d->run > hold) {
+    if (d->run >= needed) {
         d->state = raw;
         d->run = 0u;
         return true;

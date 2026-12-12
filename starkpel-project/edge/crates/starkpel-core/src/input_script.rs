@@ -17,7 +17,7 @@ use crate::hand::{Hand, HandFrame, Handedness};
 use crate::ids::Slug;
 use crate::math::quat_from_contract;
 use crate::peripheral::PeripheralInputs;
-use crate::serde_util::{optional, ConstU32};
+use crate::serde_util::{narrow, optional, ConstU32};
 use crate::synth_hand::{PlacedJoints, PoseKind, PosePlacement, SynthHand};
 
 /// `source` of every hand frame generated from a script.
@@ -81,14 +81,23 @@ pub enum ScriptStep {
         /// Canonical pose.
         pose: PoseKind,
         /// Position of the palm joint, metres, table frame.
+        #[serde(deserialize_with = "narrow::vec3")]
         position: Vec3,
         /// Orientation `[x, y, z, w]`; identity (palm down, fingers towards -Z) if absent.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "narrow::optional_quaternion",
+            skip_serializing_if = "Option::is_none"
+        )]
         orientation: Option<Quaternion>,
         /// How this keyframe is reached from the previous one of the same hand.
         interpolation: Interpolation,
         /// Tracking confidence from this keyframe on; 1 if absent.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "narrow::optional_unit",
+            skip_serializing_if = "Option::is_none"
+        )]
         confidence: Option<f32>,
     },
     /// The hand disappears until its next `hand_pose` (simulated tracking loss).
@@ -103,16 +112,32 @@ pub enum ScriptStep {
         /// Time, milliseconds.
         t_ms: u32,
         /// Clutch pedal held down.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional",
+            skip_serializing_if = "Option::is_none"
+        )]
         clutch: Option<bool>,
         /// Stop asserted.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional",
+            skip_serializing_if = "Option::is_none"
+        )]
         stop: Option<bool>,
         /// Auxiliary button held down.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional",
+            skip_serializing_if = "Option::is_none"
+        )]
         aux: Option<bool>,
         /// Link with the node.
-        #[serde(default, deserialize_with = "optional", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "optional",
+            skip_serializing_if = "Option::is_none"
+        )]
         connected: Option<bool>,
     },
     /// A runtime command issued at that time, with origin `script`.
@@ -162,7 +187,12 @@ impl Validate for ScriptStep {
     fn validate(&self) -> Result<(), ContractError> {
         check::int_range("t_ms", u64::from(self.t_ms()), 0, u64::from(MAX_SCRIPT_MS))?;
         match self {
-            ScriptStep::HandPose { position, orientation, confidence, .. } => {
+            ScriptStep::HandPose {
+                position,
+                orientation,
+                confidence,
+                ..
+            } => {
                 check::vec3("position", position)?;
                 if let Some(q) = orientation {
                     check::quat("orientation", q)?;
@@ -176,7 +206,13 @@ impl Validate for ScriptStep {
                 }
             }
             ScriptStep::HandRemove { .. } => Ok(()),
-            ScriptStep::Peripheral { clutch, stop, aux, connected, .. } => check::ensure(
+            ScriptStep::Peripheral {
+                clutch,
+                stop,
+                aux,
+                connected,
+                ..
+            } => check::ensure(
                 clutch.is_some() || stop.is_some() || aux.is_some() || connected.is_some(),
                 "",
                 "a peripheral step must change at least one of clutch, stop, aux, connected",
@@ -217,8 +253,18 @@ impl Validate for InputScript {
     /// later than `duration_ms`. A script that breaks any of them is rejected as a whole.
     fn validate(&self) -> Result<(), ContractError> {
         check::str_len("description", &self.description, 0, 500)?;
-        check::int_range("hand_frame_rate_hz", u64::from(self.hand_frame_rate_hz), 10, 240)?;
-        check::int_range("duration_ms", u64::from(self.duration_ms), 1, u64::from(MAX_SCRIPT_MS))?;
+        check::int_range(
+            "hand_frame_rate_hz",
+            u64::from(self.hand_frame_rate_hz),
+            10,
+            240,
+        )?;
+        check::int_range(
+            "duration_ms",
+            u64::from(self.duration_ms),
+            1,
+            u64::from(MAX_SCRIPT_MS),
+        )?;
         check::min_items("steps", self.steps.len(), 1)?;
         check::max_items("steps", self.steps.len(), MAX_STEPS)?;
         let mut previous = 0u32;
@@ -310,11 +356,16 @@ pub fn open_session_commands(
     operator_index: u8,
 ) -> Result<[RuntimeCommand; 3], OpenSessionError> {
     let operator = authorized_users.get(usize::from(operator_index)).ok_or(
-        OpenSessionError::NoSuchOperator { index: operator_index, available: authorized_users.len() },
+        OpenSessionError::NoSuchOperator {
+            index: operator_index,
+            available: authorized_users.len(),
+        },
     )?;
     Ok([
         RuntimeCommand::ConfirmCaseIdentity(case),
-        RuntimeCommand::SetOperator { user_id: operator.user_id.clone() },
+        RuntimeCommand::SetOperator {
+            user_id: operator.user_id.clone(),
+        },
         RuntimeCommand::StartSession {},
     ])
 }
@@ -432,8 +483,8 @@ impl CompiledScript {
             return Err(ScriptError::TickRate(tick_rate_hz));
         }
         script.validate()?;
-        let source = Slug::new(SCRIPT_SOURCE)
-            .map_err(|e| ContractError::new("source", e.to_string()))?;
+        let source =
+            Slug::new(SCRIPT_SOURCE).map_err(|e| ContractError::new("source", e.to_string()))?;
 
         let mut tracks: [Vec<TrackItem>; 2] = [Vec::new(), Vec::new()];
         let mut steps = Vec::new();
@@ -441,7 +492,15 @@ impl CompiledScript {
         let mut commanded = PeripheralInputs::INITIAL;
         for (i, step) in script.steps.iter().enumerate() {
             match step {
-                ScriptStep::HandPose { t_ms, hand, pose, position, orientation, interpolation, confidence } => {
+                ScriptStep::HandPose {
+                    t_ms,
+                    hand,
+                    pose,
+                    position,
+                    orientation,
+                    interpolation,
+                    confidence,
+                } => {
                     let orientation = match orientation {
                         // Validated above; the error path is kept instead of a panic.
                         Some(q) => quat_from_contract(*q).map_err(|e| {
@@ -469,7 +528,13 @@ impl CompiledScript {
                 ScriptStep::HandRemove { t_ms, hand } => {
                     tracks[track_index(*hand)].push(TrackItem::Remove { t_ms: *t_ms });
                 }
-                ScriptStep::Peripheral { t_ms, clutch, stop, aux, connected } => {
+                ScriptStep::Peripheral {
+                    t_ms,
+                    clutch,
+                    stop,
+                    aux,
+                    connected,
+                } => {
                     commanded = PeripheralInputs {
                         connected: connected.unwrap_or(commanded.connected),
                         clutch_pressed: clutch.unwrap_or(commanded.clutch_pressed),
@@ -482,11 +547,19 @@ impl CompiledScript {
                     });
                 }
                 ScriptStep::Command { t_ms, command } => {
-                    steps.push(TimedStep { t_ms: *t_ms, event: ScriptEvent::Command(command.clone()) });
+                    steps.push(TimedStep {
+                        t_ms: *t_ms,
+                        event: ScriptEvent::Command(command.clone()),
+                    });
                 }
-                ScriptStep::OpenSession { t_ms, operator_index } => steps.push(TimedStep {
+                ScriptStep::OpenSession {
+                    t_ms,
+                    operator_index,
+                } => steps.push(TimedStep {
                     t_ms: *t_ms,
-                    event: ScriptEvent::OpenSession { operator_index: *operator_index },
+                    event: ScriptEvent::OpenSession {
+                        operator_index: *operator_index,
+                    },
                 }),
             }
         }
@@ -563,7 +636,14 @@ impl CompiledScript {
         let TrackItem::Key(a) = track[..passed].last()? else {
             return None;
         };
-        let hold = || self.hand.pose_joints(a.placement.kind, handedness, a.placement.position, a.placement.orientation);
+        let hold = || {
+            self.hand.pose_joints(
+                a.placement.kind,
+                handedness,
+                a.placement.position,
+                a.placement.orientation,
+            )
+        };
         let joints = match track.get(passed) {
             Some(TrackItem::Key(b)) if b.interpolation != Interpolation::Step => {
                 let elapsed = now - u64::from(a.t_ms) * rate;
@@ -626,7 +706,12 @@ impl CompiledScript {
     /// order.
     #[must_use]
     pub fn events(&self, t0_ns: u64) -> ScriptEvents<'_> {
-        ScriptEvents { script: self, t0_ns, next_step: 0, next_frame: 0 }
+        ScriptEvents {
+            script: self,
+            t0_ns,
+            next_step: 0,
+            next_frame: 0,
+        }
     }
 }
 
@@ -687,7 +772,13 @@ mod tests {
         })
     }
 
-    fn pose(t_ms: u32, hand: &str, pose: &str, position: [f32; 3], interpolation: &str) -> serde_json::Value {
+    fn pose(
+        t_ms: u32,
+        hand: &str,
+        pose: &str,
+        position: [f32; 3],
+        interpolation: &str,
+    ) -> serde_json::Value {
         json!({"t_ms": t_ms, "action": "hand_pose", "hand": hand, "pose": pose,
                "position": position, "interpolation": interpolation})
     }
@@ -737,7 +828,11 @@ mod tests {
         for k in 0..1000u64 {
             assert_eq!(frame_tick_offset(k, 120, 30), k * 4);
             let exact = (k as f64) * 120.0 / 90.0;
-            assert_eq!(frame_tick_offset(k, 120, 90), exact.ceil() as u64, "k = {k}");
+            assert_eq!(
+                frame_tick_offset(k, 120, 90),
+                exact.ceil() as u64,
+                "k = {k}"
+            );
         }
     }
 
@@ -799,13 +894,28 @@ mod tests {
         assert!(check(&|d| d["steps"][0]["orientation"] = json!([0.0, 0.0, 0.0, 0.999])).is_ok());
         assert!(check(&|d| d["steps"][0]["stop"] = json!(true)).is_err());
         assert!(check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "peripheral"}])).is_err());
-        assert!(check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "peripheral", "aux": true}])).is_ok());
-        assert!(check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "open_session", "operator_index": 16}])).is_err());
-        assert!(check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "open_session", "operator_index": 15}])).is_ok());
-        assert!(check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "command",
-            "command": {"name": "set_tool", "params": {"tool": "laser"}}}])).is_err());
-        assert!(check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "command",
-            "command": {"name": "end_session", "params": {}}}])).is_ok());
+        assert!(
+            check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "peripheral", "aux": true}]))
+                .is_ok()
+        );
+        assert!(check(
+            &|d| d["steps"] = json!([{"t_ms": 0, "action": "open_session", "operator_index": 16}])
+        )
+        .is_err());
+        assert!(check(
+            &|d| d["steps"] = json!([{"t_ms": 0, "action": "open_session", "operator_index": 15}])
+        )
+        .is_ok());
+        assert!(
+            check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "command",
+            "command": {"name": "set_tool", "params": {"tool": "laser"}}}]))
+            .is_err()
+        );
+        assert!(
+            check(&|d| d["steps"] = json!([{"t_ms": 0, "action": "command",
+            "command": {"name": "end_session", "params": {}}}]))
+            .is_ok()
+        );
     }
 
     #[test]
@@ -820,7 +930,13 @@ mod tests {
             CompiledScript::new(&script(unordered), 120),
             Err(ScriptError::Contract(e)) if e.path == "steps[1].t_ms"
         ));
-        let late = base(json!([pose(1001, "right", "open", [0.0, 0.2, 0.0], "step")]));
+        let late = base(json!([pose(
+            1001,
+            "right",
+            "open",
+            [0.0, 0.2, 0.0],
+            "step"
+        )]));
         assert_eq!(script(late).validate().unwrap_err().path, "steps[0].t_ms");
         // Equal times and a step exactly at the end are fine.
         let edge = base(json!([
@@ -828,9 +944,21 @@ mod tests {
             {"t_ms": 1000, "action": "peripheral", "clutch": false},
         ]));
         script(edge).validate().unwrap();
-        let good = script(base(json!([pose(0, "right", "open", [0.0, 0.2, 0.0], "step")])));
-        assert_eq!(CompiledScript::new(&good, 0).unwrap_err(), ScriptError::TickRate(0));
-        assert_eq!(CompiledScript::new(&good, 1001).unwrap_err(), ScriptError::TickRate(1001));
+        let good = script(base(json!([pose(
+            0,
+            "right",
+            "open",
+            [0.0, 0.2, 0.0],
+            "step"
+        )])));
+        assert_eq!(
+            CompiledScript::new(&good, 0).unwrap_err(),
+            ScriptError::TickRate(0)
+        );
+        assert_eq!(
+            CompiledScript::new(&good, 1001).unwrap_err(),
+            ScriptError::TickRate(1001)
+        );
         assert!(CompiledScript::new(&good, 1000).is_ok());
     }
 
@@ -844,9 +972,19 @@ mod tests {
         ])));
         assert_eq!(compiled.frame_count(), 61);
         // Frame k is at k x 16.67 ms. 100 ms is exactly frame 6; 500 ms is frame 30.
-        assert!(compiled.hands_at_frame(5).is_empty(), "absent before the first keyframe");
-        assert_eq!(compiled.hands_at_frame(6).len(), 1, "present at its keyframe time");
-        assert_eq!(palm(&compiled, Handedness::Right, 6), Some(glam::Vec3::new(0.1, 0.2, 0.0)));
+        assert!(
+            compiled.hands_at_frame(5).is_empty(),
+            "absent before the first keyframe"
+        );
+        assert_eq!(
+            compiled.hands_at_frame(6).len(),
+            1,
+            "present at its keyframe time"
+        );
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 6),
+            Some(glam::Vec3::new(0.1, 0.2, 0.0))
+        );
         // Left appears at 300 ms = frame 18; both listed left first.
         assert_eq!(compiled.hands_at_frame(17).len(), 1);
         let both = compiled.hands_at_frame(18);
@@ -854,15 +992,27 @@ mod tests {
         assert_eq!(both[0].handedness, Handedness::Left);
         assert_eq!(both[1].handedness, Handedness::Right);
         // Right holds its only keyframe until it is removed at frame 30.
-        assert_eq!(palm(&compiled, Handedness::Right, 29), Some(glam::Vec3::new(0.1, 0.2, 0.0)));
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 29),
+            Some(glam::Vec3::new(0.1, 0.2, 0.0))
+        );
         assert_eq!(palm(&compiled, Handedness::Right, 30), None);
         assert_eq!(palm(&compiled, Handedness::Right, 41), None);
         // The first keyframe after a removal appears at its time; its interpolation is unused,
         // so there is no blend from the pose before the removal.
-        assert_eq!(palm(&compiled, Handedness::Right, 42), Some(glam::Vec3::new(0.2, 0.2, 0.0)));
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 42),
+            Some(glam::Vec3::new(0.2, 0.2, 0.0))
+        );
         // After the last keyframe a hand holds until the end.
-        assert_eq!(palm(&compiled, Handedness::Left, 60), Some(glam::Vec3::new(-0.1, 0.2, 0.0)));
-        assert_eq!(palm(&compiled, Handedness::Right, 60), Some(glam::Vec3::new(0.2, 0.2, 0.0)));
+        assert_eq!(
+            palm(&compiled, Handedness::Left, 60),
+            Some(glam::Vec3::new(-0.1, 0.2, 0.0))
+        );
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 60),
+            Some(glam::Vec3::new(0.2, 0.2, 0.0))
+        );
         assert!(compiled.hand_frame(61, 0).is_none());
         assert!(compiled.hands_at_frame(61).is_empty());
         // The frames conform to the hand-frame contract.
@@ -926,13 +1076,25 @@ mod tests {
         ])));
         // `step`: the first keyframe is held until the second one.
         for k in 0..30 {
-            assert_eq!(palm(&compiled, Handedness::Right, k), Some(glam::Vec3::new(0.0, 0.2, 0.0)));
+            assert_eq!(
+                palm(&compiled, Handedness::Right, k),
+                Some(glam::Vec3::new(0.0, 0.2, 0.0))
+            );
         }
-        assert_eq!(palm(&compiled, Handedness::Right, 30), Some(glam::Vec3::new(0.3, 0.2, 0.0)));
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 30),
+            Some(glam::Vec3::new(0.3, 0.2, 0.0))
+        );
         // `linear`: at 750 ms (frame 45) the palm is half way back.
         let mid = palm(&compiled, Handedness::Right, 45).unwrap();
-        assert!((mid - glam::Vec3::new(0.15, 0.2, 0.0)).length() < 1e-7, "{mid}");
-        assert_eq!(palm(&compiled, Handedness::Right, 60), Some(glam::Vec3::new(0.0, 0.2, 0.0)));
+        assert!(
+            (mid - glam::Vec3::new(0.15, 0.2, 0.0)).length() < 1e-7,
+            "{mid}"
+        );
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 60),
+            Some(glam::Vec3::new(0.0, 0.2, 0.0))
+        );
     }
 
     #[test]
@@ -944,8 +1106,14 @@ mod tests {
             pose(500, "right", "open", [0.1, 0.2, 0.0], "linear"),
         ])));
         let mid = palm(&compiled, Handedness::Right, 15).unwrap();
-        assert!((mid.x - 0.05).abs() < 1e-7, "blends towards the last keyframe: {mid}");
-        assert_eq!(palm(&compiled, Handedness::Right, 30), Some(glam::Vec3::new(0.1, 0.2, 0.0)));
+        assert!(
+            (mid.x - 0.05).abs() < 1e-7,
+            "blends towards the last keyframe: {mid}"
+        );
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 30),
+            Some(glam::Vec3::new(0.1, 0.2, 0.0))
+        );
 
         // Pose then removal at the same time: absent from that time on.
         let compiled = compile(base(json!([
@@ -961,10 +1129,18 @@ mod tests {
             {"t_ms": 500, "action": "hand_remove", "hand": "right"},
             pose(500, "right", "fist", [0.1, 0.2, 0.0], "linear"),
         ])));
-        assert_eq!(palm(&compiled, Handedness::Right, 29), Some(glam::Vec3::new(0.0, 0.2, 0.0)));
-        assert_eq!(palm(&compiled, Handedness::Right, 30), Some(glam::Vec3::new(0.1, 0.2, 0.0)));
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 29),
+            Some(glam::Vec3::new(0.0, 0.2, 0.0))
+        );
+        assert_eq!(
+            palm(&compiled, Handedness::Right, 30),
+            Some(glam::Vec3::new(0.1, 0.2, 0.0))
+        );
         // Removing a hand that is not there is harmless.
-        let compiled = compile(base(json!([{"t_ms": 0, "action": "hand_remove", "hand": "left"}])));
+        let compiled = compile(base(
+            json!([{"t_ms": 0, "action": "hand_remove", "hand": "left"}]),
+        ));
         assert!(compiled.hands_at_frame(0).is_empty());
     }
 
@@ -1007,7 +1183,13 @@ mod tests {
         }
         assert_eq!(compiled.final_peripheral(), state(true, false, true, false));
         // Without peripheral steps the peripheral stays in its initial state.
-        let quiet = compile(base(json!([pose(0, "right", "open", [0.0, 0.2, 0.0], "step")])));
+        let quiet = compile(base(json!([pose(
+            0,
+            "right",
+            "open",
+            [0.0, 0.2, 0.0],
+            "step"
+        )])));
         assert_eq!(quiet.final_peripheral(), PeripheralInputs::INITIAL);
     }
 
@@ -1036,28 +1218,39 @@ mod tests {
                     ScriptEvent::OpenSession { operator_index } => format!("open {operator_index}"),
                     ScriptEvent::Peripheral(p) => format!("clutch {}", p.clutch_pressed),
                     ScriptEvent::Command(c) => format!("command {}", c.name()),
-                    ScriptEvent::HandFrame(f) => format!("frame {} @{}", f.frame_id, f.t_capture_ns),
+                    ScriptEvent::HandFrame(f) => {
+                        format!("frame {} @{}", f.frame_id, f.t_capture_ns)
+                    }
                 };
                 (e.tick_offset, what)
             })
             .collect();
         let expected = [
-            (0, "open 2"),                // a step at the time of a frame goes first
+            (0, "open 2"), // a step at the time of a frame goes first
             (0, "frame 0 @1000"),
-            (1, "frame 1 @4167666"),      // 4.17 ms is before the steps at 5 ms, same tick
+            (1, "frame 1 @4167666"), // 4.17 ms is before the steps at 5 ms, same tick
             (1, "clutch true"),
-            (1, "command undo"),          // same time: list order
+            (1, "command undo"), // same time: list order
             (1, "frame 2 @8334333"),
             (2, "frame 3 @12501000"),
             (2, "frame 4 @16667666"),
             (3, "clutch false"),
         ];
-        let expected: Vec<(u64, String)> =
-            expected.iter().map(|(tick, what)| (*tick, (*what).to_owned())).collect();
+        let expected: Vec<(u64, String)> = expected
+            .iter()
+            .map(|(tick, what)| (*tick, (*what).to_owned()))
+            .collect();
         assert_eq!(summary, expected);
         assert_eq!(compiled.end_tick_offset(), 3);
         assert_eq!(compiled.name().as_str(), "order");
-        assert_eq!((compiled.tick_rate_hz(), compiled.hand_frame_rate_hz(), compiled.duration_ms()), (120, 240, 20));
+        assert_eq!(
+            (
+                compiled.tick_rate_hz(),
+                compiled.hand_frame_rate_hz(),
+                compiled.duration_ms()
+            ),
+            (120, 240, 20)
+        );
     }
 
     #[test]
@@ -1070,14 +1263,22 @@ mod tests {
             manifest_sha256: crate::crypto::Sha256Hex::ZERO,
         };
         let users = [
-            SessionUser { user_id: UserId::new("user-a").unwrap(), role: SessionRole::ALL[0] },
-            SessionUser { user_id: UserId::new("user-b").unwrap(), role: SessionRole::ALL[0] },
+            SessionUser {
+                user_id: UserId::new("user-a").unwrap(),
+                role: SessionRole::ALL[0],
+            },
+            SessionUser {
+                user_id: UserId::new("user-b").unwrap(),
+                role: SessionRole::ALL[0],
+            },
         ];
         let commands = open_session_commands(case, &users, 1).unwrap();
         assert_eq!(commands[0], RuntimeCommand::ConfirmCaseIdentity(case));
         assert_eq!(
             commands[1],
-            RuntimeCommand::SetOperator { user_id: UserId::new("user-b").unwrap() }
+            RuntimeCommand::SetOperator {
+                user_id: UserId::new("user-b").unwrap()
+            }
         );
         assert_eq!(commands[2], RuntimeCommand::StartSession {});
         for command in &commands {
@@ -1085,7 +1286,10 @@ mod tests {
         }
         assert_eq!(
             open_session_commands(case, &users, 2),
-            Err(OpenSessionError::NoSuchOperator { index: 2, available: 2 })
+            Err(OpenSessionError::NoSuchOperator {
+                index: 2,
+                available: 2
+            })
         );
         assert!(open_session_commands(case, &[], 0).is_err());
     }

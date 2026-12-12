@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::common::{Quaternion, Vec3};
 use crate::error::{check, ContractError, Validate};
-use crate::serde_util::optional;
+use crate::serde_util::{narrow, optional};
 
 str_enum! {
     /// The recognised gestures.
@@ -73,6 +73,7 @@ pub struct GrabParams {
 #[serde(deny_unknown_fields)]
 pub struct OpenPalmParams {
     /// Unit vector out of the palm, table frame.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub normal: Vec3,
 }
 
@@ -81,6 +82,7 @@ pub struct OpenPalmParams {
 #[serde(deny_unknown_fields)]
 pub struct PointParams {
     /// Unit direction of the index finger, table frame.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub direction: Vec3,
 }
 
@@ -89,8 +91,10 @@ pub struct PointParams {
 #[serde(deny_unknown_fields)]
 pub struct FlatHandParams {
     /// Unit vector out of the palm, table frame.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub normal: Vec3,
     /// Unit direction of the fingers, table frame.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub direction: Vec3,
 }
 
@@ -99,16 +103,20 @@ pub struct FlatHandParams {
 #[serde(deny_unknown_fields)]
 pub struct TwoHandPinchParams {
     /// Pinch point of the left hand, table frame.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub left: Vec3,
     /// Pinch point of the right hand, table frame.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub right: Vec3,
     /// Distance between the two pinch points, metres.
     pub separation_m: f64,
     /// Scale factor accumulated since the start of the gesture.
     pub scale: f64,
     /// Rotation accumulated since the start of the gesture.
+    #[serde(deserialize_with = "narrow::quaternion")]
     pub rotation: Quaternion,
     /// Translation accumulated since the start of the gesture, metres.
+    #[serde(deserialize_with = "narrow::vec3")]
     pub translation: Vec3,
 }
 
@@ -278,6 +286,7 @@ struct EventIn {
     t_capture_ns: u64,
     confidence: f64,
     acting: bool,
+    #[serde(deserialize_with = "narrow::vec3")]
     position: Vec3,
     params: serde_json::Value,
     #[serde(default, deserialize_with = "optional")]
@@ -352,7 +361,10 @@ mod tests {
                 "params": {"aperture_m": 0.01, "strength": 0.8}
             })
         );
-        assert_eq!(serde_json::from_value::<GestureEvent>(value).unwrap(), event);
+        assert_eq!(
+            serde_json::from_value::<GestureEvent>(value).unwrap(),
+            event
+        );
         assert!(event.validate().is_ok());
     }
 
@@ -385,7 +397,10 @@ mod tests {
         assert!(event.validate().is_ok());
         let value = serde_json::to_value(event).unwrap();
         assert_eq!(value["end_reason"], json!("released"));
-        assert_eq!(serde_json::from_value::<GestureEvent>(value).unwrap(), event);
+        assert_eq!(
+            serde_json::from_value::<GestureEvent>(value).unwrap(),
+            event
+        );
 
         event.phase = GesturePhase::Update;
         assert_eq!(event.validate().unwrap_err().path, "end_reason");

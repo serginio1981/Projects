@@ -191,13 +191,13 @@ static void test_millisecond_counter_wraps_at_2_pow_32(void)
         if (k == 4900u) {
             ts_link_clear(&g_link); /* keep the frames around the wrap */
         }
-        /* Clutch pressed from the sample at 2^32 - 3: the 6th sample is at
-         * time 2 after the wrap. */
+        /* Clutch pressed from the sample at 2^32 - 3: the fifth sample is
+         * at time 1, after the wrap. */
         if (k == 4996u) {
             pn_hal_sim_set_clutch(true);
         }
         /* Stop loop open for the single sample at 2^32 - 1, closed from the
-         * sample at time 0: released at time 50. */
+         * sample at time 0: released on the 50th closed sample, at time 49. */
         if (k == 4998u) {
             pn_hal_sim_set_stop_loop_closed(false);
         }
@@ -226,12 +226,12 @@ static void test_millisecond_counter_wraps_at_2_pow_32(void)
             f = ts_find_event(&g_link, (uint8_t)PN_EVENT_CLUTCH_DOWN);
             PN_CHECK(f != NULL);
             if (f != NULL) {
-                PN_CHECK_EQ(f->payload.event.uptime_ms, 2u);
+                PN_CHECK_EQ(f->payload.event.uptime_ms, 1u);
             }
             f = ts_find_event(&g_link, (uint8_t)PN_EVENT_STOP_RELEASED);
             PN_CHECK(f != NULL);
             if (f != NULL) {
-                PN_CHECK_EQ(f->payload.event.uptime_ms, 50u);
+                PN_CHECK_EQ(f->payload.event.uptime_ms, 49u);
             }
         }
     }
@@ -370,10 +370,10 @@ static void test_debounce_counts_samples_not_milliseconds(void)
     }
     ts_link_clear(&g_link);
 
-    /* Ticks 3 ms apart: the clutch still needs 6 samples (it is the caller
+    /* Ticks 3 ms apart: the clutch still needs 5 samples (it is the caller
      * who must tick every 1 ms for a sample to mean 1 ms). */
     pn_hal_sim_set_clutch(true);
-    for (i = 0u; i < 5u; i++) {
+    for (i = 0u; i < 4u; i++) {
         pn_hal_sim_advance(3u);
         pn_node_tick(&g_node);
         ts_link_drain(&g_link);
@@ -385,7 +385,7 @@ static void test_debounce_counts_samples_not_milliseconds(void)
     f = ts_find_event(&g_link, (uint8_t)PN_EVENT_CLUTCH_DOWN);
     PN_CHECK(f != NULL);
     if (f != NULL) {
-        PN_CHECK_EQ(f->payload.event.uptime_ms, 118u);
+        PN_CHECK_EQ(f->payload.event.uptime_ms, 115u);
     }
 }
 
@@ -409,15 +409,24 @@ static void test_stall_is_followed_by_one_status_not_a_burst(void)
     step(); /* t = 1101 */
 
     /* One STATUS, stamped with the current time; the 50 missed ones are not
-     * sent. The host has been silent for more than 500 ms: host_timeout. */
-    PN_CHECK_EQ(g_link.log_count, 1u);
+     * sent. The host has been silent for more than 500 ms: host_timeout.
+     * The loop was blind for more than PN_MAX_SAMPLE_GAP_MS, so the stop is
+     * reported asserted again (EVENT first) until the loop is seen closed
+     * for 50 samples; one sample of the clutch is not a press. */
+    PN_CHECK_EQ(g_link.log_count, 2u);
+    f = &g_link.log[0];
+    PN_CHECK_EQ(f->type, PN_FRAME_EVENT);
+    PN_CHECK_EQ(f->payload.event.event_code, PN_EVENT_STOP_ASSERTED);
+    PN_CHECK_EQ(f->payload.event.uptime_ms, 1101u);
+    PN_CHECK_EQ(f->payload.event.flags, PN_FLAG_HOST_TIMEOUT);
     f = ts_last(&g_link, (uint8_t)PN_FRAME_STATUS);
     PN_CHECK(f != NULL);
     if (f != NULL) {
         PN_CHECK_EQ(f->payload.status.uptime_ms, 1101u);
         PN_CHECK_EQ(f->payload.status.flags, PN_FLAG_HOST_TIMEOUT);
-        PN_CHECK_EQ(f->payload.status.inputs, 0u); /* one sample is not a press */
+        PN_CHECK_EQ(f->payload.status.inputs, PN_INPUT_STOP_ASSERTED);
     }
+    PN_CHECK_EQ(pn_node_stats(&g_node)->sample_gaps, 1u);
 
     /* From there on: one STATUS every 20 ms, in the new phase. */
     for (i = 0u; i < 40u; i++) {
@@ -428,20 +437,25 @@ static void test_stall_is_followed_by_one_status_not_a_burst(void)
     PN_CHECK((f != NULL) && (f->payload.status.uptime_ms == 1121u));
     f = ts_nth(&g_link, (uint8_t)PN_FRAME_STATUS, 2u);
     PN_CHECK((f != NULL) && (f->payload.status.uptime_ms == 1141u));
-    /* The clutch needed its 6 samples after the stall. */
+    /* The clutch needed its 5 samples after the stall (t = 1101 .. 1105). */
     f = ts_find_event(&g_link, (uint8_t)PN_EVENT_CLUTCH_DOWN);
     PN_CHECK(f != NULL);
     if (f != NULL) {
-        PN_CHECK_EQ(f->payload.event.uptime_ms, 1106u);
+        PN_CHECK_EQ(f->payload.event.uptime_ms, 1105u);
     }
 
     /* A delay shorter than one period keeps the phase: the STATUS due at
-     * t = 1161 leaves late, at t = 1165, and the next one at t = 1181. */
+     * t = 1161 leaves late, at t = 1165, and the next one at t = 1181.
+     * (24 ms without a tick is also a blind interval: the clutch, pressed
+     * since t = 1105, is reported released and has to be seen again.) */
     ts_link_clear(&g_link);
     pn_hal_sim_advance(23u);
     step(); /* t = 1165 */
     f = ts_last(&g_link, (uint8_t)PN_FRAME_STATUS);
     PN_CHECK((f != NULL) && (f->payload.status.uptime_ms == 1165u));
+    PN_CHECK((f != NULL) && (f->payload.status.inputs == PN_INPUT_STOP_ASSERTED));
+    f = ts_find_event(&g_link, (uint8_t)PN_EVENT_CLUTCH_UP);
+    PN_CHECK((f != NULL) && (f->payload.event.uptime_ms == 1165u));
     for (i = 0u; i < 16u; i++) {
         step(); /* up to t = 1181 */
     }
@@ -464,6 +478,107 @@ static void test_stall_is_followed_by_one_status_not_a_burst(void)
     PN_CHECK_EQ(g_link.errors, 0u);
 }
 
+/* Longest run of consecutive 1 ms ticks without a STATUS, over `ticks`. */
+static uint32_t longest_status_silence(uint32_t ticks)
+{
+    uint32_t silence = 0u;
+    uint32_t longest = 0u;
+    uint32_t i;
+
+    for (i = 0u; i < ticks; i++) {
+        const unsigned long before = g_watch.status_frames;
+
+        step();
+        if (g_watch.status_frames != before) {
+            silence = 0u;
+        } else {
+            silence++;
+            if (silence > longest) {
+                longest = silence;
+            }
+        }
+    }
+    return longest;
+}
+
+/*
+ * The millisecond counter of a port can misbehave: one wrong reading (a
+ * 32-bit load that is not atomic), a step back, a jump. STATUS must keep
+ * going, "always" (contract, section 8.3), instead of waiting for a deadline
+ * that such a reading left far away; the inputs go through the blind
+ * interval rule, which is the safe side.
+ */
+static void test_status_survives_clock_discontinuities(void)
+{
+    static const uint32_t forward_jumps[] = {65536u,      0x01000000u, 0x7FFFFFF0u,
+                                             0x80000000u, 0x80000019u, 0xFFFF0000u};
+    static const uint32_t starts[] = {0u, 4000000u, 0xFFFFFC00u};
+    size_t s;
+    size_t k;
+    unsigned i;
+
+    for (s = 0u; s < (sizeof starts / sizeof starts[0]); s++) {
+        /* (a) One wrong reading, ahead of the real time, then the real time
+         * again. */
+        for (k = 0u; k < (sizeof forward_jumps / sizeof forward_jumps[0]); k++) {
+            uint32_t t;
+            uint32_t feeds;
+
+            power_on_at(starts[s]);
+            for (i = 0u; i < 1000u; i++) {
+                step();
+            }
+            PN_CHECK_EQ(pn_node_inputs(&g_node), 0u);
+            t = pn_hal_sim_time();
+            pn_hal_sim_set_time(t + 1u + forward_jumps[k]);
+            pn_node_tick(&g_node);
+            pn_hal_sim_set_time(t + 1u);
+            feeds = pn_hal_sim_wdt_feed_count();
+            PN_CHECK(longest_status_silence(2000u) < PN_STATUS_PERIOD_MS);
+            /* The loop is healthy: the watchdog is fed on every tick. */
+            PN_CHECK_EQ(pn_hal_sim_wdt_feed_count() - feeds, 2000u);
+            /* The node did not trust what it knew about the inputs. */
+            PN_CHECK(pn_node_stats(&g_node)->sample_gaps >= 1u);
+            PN_CHECK(g_watch.events >= 4u); /* boot, release, assert, release */
+            PN_CHECK_EQ(pn_node_inputs(&g_node), 0u);
+            PN_CHECK_EQ(g_link.errors, 0u);
+        }
+
+        /* (b) The counter steps back and goes on from there. */
+        for (k = 0u; k < 4u; k++) {
+            static const uint32_t back[] = {1u, 21u, 3600000u, 0x80000000u};
+            uint32_t feeds;
+
+            power_on_at(starts[s]);
+            for (i = 0u; i < 1000u; i++) {
+                step();
+            }
+            pn_hal_sim_set_time(pn_hal_sim_time() - back[k]);
+            feeds = pn_hal_sim_wdt_feed_count();
+            PN_CHECK(longest_status_silence(2000u) < PN_STATUS_PERIOD_MS + 1u);
+            PN_CHECK(pn_hal_sim_wdt_feed_count() - feeds >= 1999u);
+            PN_CHECK_EQ(pn_node_inputs(&g_node), 0u);
+            PN_CHECK_EQ(g_link.errors, 0u);
+        }
+
+        /* (c) The counter jumps ahead and goes on from there. */
+        for (k = 0u; k < (sizeof forward_jumps / sizeof forward_jumps[0]); k++) {
+            uint32_t feeds;
+
+            power_on_at(starts[s]);
+            for (i = 0u; i < 1000u; i++) {
+                step();
+            }
+            pn_hal_sim_advance(forward_jumps[k]);
+            feeds = pn_hal_sim_wdt_feed_count();
+            PN_CHECK(longest_status_silence(2000u) < PN_STATUS_PERIOD_MS);
+            PN_CHECK_EQ(pn_hal_sim_wdt_feed_count() - feeds, 2000u);
+            PN_CHECK_EQ(pn_node_inputs(&g_node), 0u);
+            PN_CHECK_EQ(g_link.errors, 0u);
+        }
+    }
+}
+
 int main(void)
 {
     PN_RUN(test_status_every_20_ms_across_seq_wraps);
@@ -473,5 +588,6 @@ int main(void)
     PN_RUN(test_irregular_ticks_keep_the_status_phase);
     PN_RUN(test_debounce_counts_samples_not_milliseconds);
     PN_RUN(test_stall_is_followed_by_one_status_not_a_burst);
+    PN_RUN(test_status_survives_clock_discontinuities);
     return pn_test_finish();
 }
