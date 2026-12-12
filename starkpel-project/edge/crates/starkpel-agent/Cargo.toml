@@ -1,6 +1,6 @@
 [package]
 name = "starkpel-agent"
-description = "IoT device agent: MQTT, device shadow, telemetry, commands, store-and-forward"
+description = "IoT device agent: MQTT, device shadow, telemetry, commands, store-and-forward, case sync, OTA, rehearsal tickets"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -10,6 +10,31 @@ workspace = true
 
 [dependencies]
 starkpel-core.workspace = true
+starkpel-scene.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+rumqttc.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+# HTTP(S) client for case bundles, session logs, diagnostics and enrollment. rustls with the
+# `ring` provider (already used by rumqttc); roots are configured explicitly, never the
+# operating system's or a built-in list.
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls-manual-roots", "stream", "json"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+tokio-util = { version = "0.7", features = ["io"] }
+# Device key pair and certificate signing request for enrollment (ECDSA P-256 via `ring`).
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring"] }
+
+[dev-dependencies]
+rumqttd.workspace = true
+jsonschema.workspace = true
+starkpel-scene = { workspace = true, features = ["test-support"] }
+ed25519-dalek = { workspace = true, features = ["rand_core"] }
+rand.workspace = true
+# Test-only certificate authority: signs the CSR of the enrollment tests.
+rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }

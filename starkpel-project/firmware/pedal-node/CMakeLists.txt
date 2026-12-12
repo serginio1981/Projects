@@ -137,6 +137,40 @@ if(CMAKE_NM)
 else()
   pn_add_skipped_test(core_external_symbols "nm not found (CMAKE_NM is empty)")
 endif()
+# No recursion and no indirect call in the core. The call graph comes from
+# gcc (-fcallgraph-info), also in the clang configurations when gcc is there.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+  set(PN_CALLGRAPH_GCC "${CMAKE_C_COMPILER}")
+else()
+  find_program(PN_CALLGRAPH_GCC NAMES gcc)
+endif()
+if(PN_CALLGRAPH_GCC)
+  add_test(NAME core_no_recursion
+    COMMAND ${CMAKE_COMMAND}
+            -DPN_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -DPN_GCC=${PN_CALLGRAPH_GCC}
+            -DPN_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/callgraph_check
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_core_recursion.cmake)
+  set_tests_properties(core_no_recursion PROPERTIES SKIP_REGULAR_EXPRESSION "PN_SKIPPED")
+else()
+  pn_add_skipped_test(core_no_recursion "gcc not found (its -fcallgraph-info gives the call graph)")
+endif()
+
+# The verification script must stop with a non-zero status when a
+# configuration fails (it is run here with fake compilers and a fake ctest).
+if(UNIX)
+  find_program(PN_SH NAMES sh)
+endif()
+if(PN_SH)
+  add_test(NAME run_all_checks_reports_failures
+    COMMAND ${CMAKE_COMMAND}
+            -DPN_SH=${PN_SH}
+            -DPN_SCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tools/run_all_checks.sh
+            -DPN_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/run_all_checks_check
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_run_all_checks.cmake)
+else()
+  pn_add_skipped_test(run_all_checks_reports_failures "no POSIX sh found")
+endif()
 
 # The template port must refuse to compile until somebody implements it...
 add_test(NAME template_port_is_guarded
@@ -202,4 +236,21 @@ else()
   target_include_directories(test_shared_vectors PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
   target_link_libraries(test_shared_vectors PRIVATE pn_test_support pn_core pn_hal_sim)
   add_test(NAME test_shared_vectors COMMAND test_shared_vectors)
+endif()
+
+# Contract conformance of pedal-node-sim seen from outside: the script has its
+# own COBS, CRC and receiver written from the contract, checks them against the
+# shared vectors and then talks to the simulator by TCP. It measures real time,
+# so it runs alone (RUN_SERIAL) to keep the simulator from being held up.
+if(NOT UNIX)
+  pn_add_skipped_test(sim_contract_conformance "pedal-node-sim is not built on this platform")
+elseif(PN_VECTORS_SKIP_REASON)
+  pn_add_skipped_test(sim_contract_conformance "${PN_VECTORS_SKIP_REASON}")
+else()
+  add_test(NAME sim_contract_conformance
+    COMMAND ${Python3_EXECUTABLE} -I
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_sim_conformance.py
+            $<TARGET_FILE:pedal-node-sim> ${PN_CONTRACT_VECTORS_DIR})
+  set_tests_properties(sim_contract_conformance PROPERTIES
+    TIMEOUT 120 RUN_SERIAL TRUE SKIP_REGULAR_EXPRESSION "PN_SKIPPED")
 endif()

@@ -45,7 +45,8 @@ include/  src/     núcleo portable
 ports/host/        HAL simulada para pruebas y ejecutable pedal-node-sim
 ports/template/    esqueleto de port a placa; no implementado
 tests/             arnés propio, pruebas y comprobaciones estáticas (CTest)
-tools/             conversor de vectores, referencia de tramas, guion de verificación
+tools/             conversor de vectores, referencia de tramas, guion de verificación,
+                   comprobación de conformidad del simulador por TCP
 ```
 
 El núcleo no usa memoria dinámica, recursión ni coma flotante, no tiene estado
@@ -55,9 +56,16 @@ comprueban de forma automática: `core_source_constraints` (encabezados
 permitidos, palabras prohibidas, literales de coma flotante) y
 `core_external_symbols` (los únicos símbolos externos de la biblioteca son las
 8 funciones de la HAL y `memcpy`/`memset`/`memmove`/`memcmp`, además de los que
-añade el propio compilador para los sanitizadores o la protección de pila). La
-ausencia de recursión se comprobó leyendo el código; no hay prueba automática
-de eso.
+añade el propio compilador para los sanitizadores o la protección de pila). Una
+tercera, `core_no_recursion`, compila cada archivo de `src/` con gcc y
+`-fcallgraph-info`, reconstruye el grafo de llamadas y falla si hay un ciclo
+(recursión directa o a través de varias funciones) o una llamada indirecta;
+antes comprueba que detecta un ciclo de control escrito a propósito. Las
+llamadas entre archivos se unen por el nombre de la función, y como la prueba
+también rechaza las llamadas indirectas, el grafo así obtenido es completo.
+Necesita gcc (clang no tiene esa
+opción); en las configuraciones con clang usa el gcc del sistema si lo hay y,
+si no, aparece como *Skipped*.
 
 Interfaz pública del nodo (`include/pn_node.h`):
 
@@ -81,17 +89,19 @@ bloqueantes), `pn_hal_watchdog_feed`, `pn_hal_reset_cause`,
 ## Compilar y probar
 
 Requisitos: CMake 3.16 o posterior, gcc o clang, un sistema POSIX (por el
-simulador y su prueba TCP), Python 3 solo para la prueba de vectores
-compartidos y `nm` (binutils) para dos comprobaciones estáticas. Las pruebas
+simulador, sus pruebas TCP y `sh`), Python 3 para la prueba de vectores
+compartidos y la de conformidad del simulador, `nm` (binutils) para dos
+comprobaciones estáticas y gcc para la comprobación de recursión. Las pruebas
 no usan Internet ni puertos fijos (el simulador pide al sistema un puerto
 libre en 127.0.0.1).
 
 Lo que no se puede ejecutar no se da por superado: si falta Python 3 o algún
-archivo de vectores, `test_shared_vectors` aparece en CTest como *Skipped* con
-el motivo; si falta `nm`, lo mismo ocurre con `core_external_symbols` y
-`template_port_matches_hal`. En un sistema que no sea POSIX, `pedal-node-sim`
-y `test_sim_tcp` no se compilan ni se registran, y CMake lo avisa al
-configurar.
+archivo de vectores, `test_shared_vectors` y `sim_contract_conformance`
+aparecen en CTest como *Skipped* con el motivo; si falta `nm`, lo mismo ocurre
+con `core_external_symbols` y `template_port_matches_hal`; sin gcc, con
+`core_no_recursion`; sin `sh`, con `run_all_checks_reports_failures`. En un
+sistema que no sea POSIX, `pedal-node-sim` y `test_sim_tcp` no se compilan ni
+se registran, y CMake lo avisa al configurar.
 
 Desde la raíz del repositorio:
 
@@ -111,6 +121,16 @@ Las cuatro configuraciones (gcc y clang, con y sin sanitizadores) de una vez:
 ```sh
 firmware/pedal-node/tools/run_all_checks.sh [directorio-de-compilación]
 ```
+
+El guion muestra el final del informe de CTest de cada configuración y guarda
+el informe completo en `<directorio>/<configuración>/ctest.log`. Se detiene con
+estado distinto de cero en la primera configuración que falle (al configurar,
+compilar o probar) y solo imprime `==== all four configurations passed` si
+pasan las cuatro. Una versión anterior pasaba la salida de CTest por una
+tubería hacia `tail`, y `/bin/sh` no tiene `pipefail`: el fallo de CTest
+quedaba oculto y el guion terminaba con éxito. `run_all_checks_reports_failures`
+lo ejecuta ahora con compiladores y un `ctest` falsos para fijar ese
+comportamiento.
 
 Todo se compila con `-std=c99 -Wall -Wextra -Werror -pedantic -Wconversion
 -Wshadow`. Con `-DPN_SANITIZE=ON` se añade `-fsanitize=address,undefined
@@ -132,12 +152,14 @@ falta.
 | `test_cobs` | Vectores pequeños, fronteras de bloque (253, 254 y 255 bytes), ida y vuelta en todas las longitudes de 0 a 600, salida insuficiente, entrada mal formada. |
 | `test_protocol` | Codificación byte a byte de cada tipo de trama contra bytes producidos por `tools/ref_frames.py` (CRC de la biblioteca estándar de Python y COBS propio). Rechazos por tamaño, CRC, versión, tipo, sentido y campos; orden de las comprobaciones; contadores; receptor de flujo: tramas vacías, resincronización, límite de 32 bytes, tramas partidas en cualquier punto. |
 | `test_debounce` | Cambio en la muestra N, trenes de rebote, asimetría 1/50 de la parada, cuentas límite, y una propiedad contra un oráculo que guarda el historial. |
-| `test_node` | Secuencia y bytes de arranque (delimitador inicial incluido), reinicio que corta una trama en cada uno de sus puntos, EVENT por cada cambio y su orden, parada (primera muestra abierta, 50 muestras cerradas), ticks dentro del mismo milisegundo, entradas que el port deja sin escribir, LED, `host_timeout` y su recuperación, una HELLO por petición y su cota, orden STATUS/HELLO dentro de un tick, tramas inválidas y sus contadores, resincronización, límite de trabajo por tick, cola de transmisión (transmisor lento, detenido, cola llena, cola llena exacta, trama cortada, frescura a través del desborde del reloj), parada retenida hasta que una trama que la lleva sale entera (también con la cola llena, tras un intervalo ciego y en el arranque con un port lento; barrido de 2 100 combinaciones de pulsación y atasco del transmisor), port que informa de más bytes de los ofrecidos o pedidos, intervalo ciego, política del watchdog, recuperación de la cadencia de STATUS tras un salto del reloj. |
+| `test_node` | Secuencia y bytes de arranque (delimitador inicial incluido), pérdida de HELLO y del EVENT `boot` cuando el port no acepta nada durante 60 ms y recuperación con HELLO_REQ, reinicio que corta una trama en cada uno de sus puntos, EVENT por cada cambio y su orden, parada (primera muestra abierta, 50 muestras cerradas), ticks dentro del mismo milisegundo, entradas que el port deja sin escribir, LED, `host_timeout` y su recuperación, una HELLO por petición y su cota, orden STATUS/HELLO dentro de un tick, tramas inválidas y sus contadores, resincronización, límite de trabajo por tick, cola de transmisión (transmisor lento, detenido, cola llena, cola llena exacta, trama cortada, frescura a través del desborde del reloj), parada retenida hasta que una trama que la lleva sale entera (también con la cola llena, tras un intervalo ciego y en el arranque con un port lento; barrido de 2 100 combinaciones de pulsación y atasco del transmisor), port que informa de más bytes de los ofrecidos o pedidos, intervalo ciego, política del watchdog, recuperación de la cadencia de STATUS tras un salto del reloj. |
 | `test_node_timing` | Cadencia de STATUS en 3 000 s de tiempo simulado (150 000 STATUS, más de dos vueltas de `seq`), contador de milisegundos cruzando 2^32, `host_timeout` a través del desborde y tras un silencio muy largo, ticks irregulares, lazo detenido. |
 | `test_fuzz` | Semillas fijas. COBS, análisis de tramas y receptor de flujo con bytes aleatorios (2 000 000 de bytes por sentido) contra modelos de referencia escritos aparte; búferes de tamaño exacto en el montículo para que ASan vea cualquier acceso fuera de límites. Nodo completo durante 400 000 ticks con ruido en la línea, tramas dañadas y válidas, entradas con rebote y ticks irregulares, arrancando cerca del desborde de 2^32. |
 | `test_sim_tcp` | Integración: lanza `pedal-node-sim`, se conecta por TCP, recibe el delimitador inicial, HELLO, el EVENT de arranque y STATUS, envía HOST_HEARTBEAT, inyecta entradas por stdin y comprueba los EVENT; basura en la línea y HELLO_REQ (tres peticiones, tres HELLO); `host_timeout`; reinicio por watchdog; reconexión; proceso del simulador detenido 300 ms con SIGSTOP (intervalo ciego); continuidad de `seq`. Decodifica con el receptor del propio componente. |
 | `test_shared_vectors` | Vectores de `contracts/vectors/` (ver abajo). |
-| `core_source_constraints`, `core_external_symbols` | Restricciones del núcleo (ver «Estructura»). |
+| `sim_contract_conformance` | Conformidad vista desde fuera: `tools/check_sim_conformance.py` (Python 3, solo biblioteca estándar) trae su propio COBS, un CRC bit a bit y un receptor escritos desde el contrato, sin código de este componente; primero los comprueba contra los vectores compartidos y después habla con `pedal-node-sim` por TCP. Compara byte a byte los bytes de arranque con `hello_fw_0_1_0` y `event_boot`; comprueba cadencia y `uptime_ms` de STATUS, `stop_released` a los 50 ms, la regla del LED para cada `host_state` con el embrague suelto y pisado, `host_timeout`, una HELLO por HELLO_REQ (1, 3 y 8), el orden y las entradas de los EVENT, `seq` sin huecos, bits reservados a cero, orden de bytes con un número de serie y un `uptime_ms` de cuatro bytes distintos y el paso por 2^32; y envía al nodo cada trama inválida y cada flujo de los vectores, comparando los contadores por causa del nodo (orden `stats`) con los que predice su propio receptor en el papel del nodo. Usa el reloj real; se ejecuta sola (`RUN_SERIAL`). |
+| `core_source_constraints`, `core_external_symbols`, `core_no_recursion` | Restricciones del núcleo (ver «Estructura»). |
+| `run_all_checks_reports_failures` | `tools/run_all_checks.sh` con `gcc`, `clang`, `cmake` y `ctest` falsos: termina con éxito y la línea final cuando todo pasa; termina con error, sin la línea final y sin seguir con la configuración siguiente cuando CTest falla en `gcc` o en `clang-san`. |
 | `template_port_is_guarded`, `template_main_is_guarded` | El esqueleto del port no compila y el mensaje lo dice. |
 | `template_port_matches_hal` | Sin sus `#error`, el esqueleto es C válido y define las 8 funciones de la HAL con los prototipos de `pn_hal.h`. |
 
@@ -214,7 +236,12 @@ silencio hasta un instante lejano.
 **Arranque.** Estado inicial del lado seguro: parada activa, pedales sueltos,
 `host_timeout` activo, LED en «parada o falla». Se envían, en este orden, un
 delimitador `0x00`, HELLO (`seq` 0) y el EVENT `boot` (`seq` 1, `inputs` =
-`0x02`): 33 bytes. El delimitador es decisión propia: cierra lo que un
+`0x02`): 33 bytes. Estas dos tramas no están exentas de la regla de frescura
+(ver «Frescura de la cola»): si el port no acepta nada durante 60 ms desde
+`pn_node_init` (por ejemplo, un USB que el equipo de borde aún no ha abierto),
+se descartan con el resto de la cola; el borde obtiene la identidad con
+HELLO_REQ (sección 9.1 del contrato) y el EVENT `boot` no se repite. El
+delimitador es decisión propia: cierra lo que un
 reinicio pudo dejar a medias en la línea para que HELLO no llegue pegado a
 ello; el contrato (sección 3.3) manda al receptor ignorar un delimitador
 inicial, así que para él la primera trama sigue siendo HELLO. Tiene un coste
@@ -300,7 +327,14 @@ faltaba el delimitador, se envía antes un `0xFF`, que como código COBS anuncia
 en `seq`. Consecuencia: ninguna trama se entrega al port más de 60 ms después
 de generarse. La regla es conservadora: con un transmisor cuyo caudal apenas
 alcanza y que nunca vacía la cola, también descarta tramas que por sí solas
-serían recientes.
+serían recientes. No tiene excepciones: HELLO y el EVENT `boot` del arranque
+también se descartan si el port no los acepta a tiempo. La regla acota la
+antigüedad, pero no la anula: una trama puede salir con hasta 59 ms, y el borde
+mantiene la última entrada conocida hasta dar por perdido el periférico a los
+100 ms de silencio (sección 9.2). Con el transmisor atascado, un embrague ya
+soltado puede seguir figurando pisado en el borde más de 100 ms, y una parada
+pulsada puede tardar lo mismo en verse: el borde la ve cuando sale una trama
+que la lleva o cuando da el periférico por perdido (ver «Límites»).
 
 **HELLO no compite con el estado.** Cada HELLO_REQ válido se contesta con su
 propia HELLO. Las respuestas salen de una en una: como mucho una por tick,
@@ -336,6 +370,10 @@ a disposición del port y, en el simulador, de la orden `stats`.
 - «Primera trama: HELLO»: el nodo envía antes un delimitador. Es una trama
   vacía, que el receptor ignora sin contarla (sección 3.3), pero es un byte
   que el texto de la sección 8.2 no menciona.
+- «La primera trama es HELLO» y «EVENT `boot` al arrancar» (secciones 8.2 y
+  8.3): se cumplen si el port acepta bytes en los primeros 60 ms. Si no, las
+  dos tramas se descartan por viejas y la primera trama que recibe el borde es
+  un STATUS con `seq` mayor que 1.
 - «A los 50 ms se emite `stop_released`»: se cumple si el port acepta las
   tramas de arranque de una vez; si no, se retrasa (medido con la HAL
   simulada en «Cifras»). El retraso va siempre hacia el lado seguro.
@@ -362,11 +400,11 @@ sanitizadores:
 
 | Qué | Valor | Comando |
 |---|---|---|
-| CTest, 4 configuraciones | 14 de 14 pruebas superadas en cada una, en dos ejecuciones seguidas; entre 3,8 y 3,9 s por configuración (casi todo es `test_sim_tcp`, que usa el reloj real) | `PN_CLANG_CFLAGS="-resource-dir <dir>" tools/run_all_checks.sh` |
-| Comprobaciones por ejecutable (gcc, sin sanitizadores) | `test_crc16` 937, `test_cobs` 29 022, `test_protocol` 7 629, `test_debounce` 1 600 466, `test_node` 30 533 (52 pruebas), `test_node_timing` 69 320, `test_fuzz` 21 105 278, `test_shared_vectors` 1 983, `test_sim_tcp` 158 | penúltima línea de cada ejecutable de prueba |
+| CTest, 4 configuraciones | 17 de 17 pruebas superadas en cada una, en dos ejecuciones seguidas; entre 6,5 y 6,7 s de CTest por configuración (casi todo es `test_sim_tcp` y `sim_contract_conformance`, que usan el reloj real); 36,0 y 34,6 s el guion completo, compilación incluida | `PN_CLANG_CFLAGS="-resource-dir <dir>" tools/run_all_checks.sh` |
+| Comprobaciones por ejecutable (gcc, sin sanitizadores) | `test_crc16` 937, `test_cobs` 29 022, `test_protocol` 7 629, `test_debounce` 1 600 466, `test_node` 30 542 (52 pruebas), `test_node_timing` 69 320, `test_fuzz` 21 105 278, `test_shared_vectors` 1 983, `test_sim_tcp` 158, `sim_contract_conformance` 323 (228 de ellas, de su propio COBS, CRC y receptor contra los vectores) | penúltima línea de cada ejecutable de prueba; para la última, `python3 -I tools/check_sim_conformance.py <compilación>/pedal-node-sim ../../contracts/vectors` |
 | 3 000 000 de ticks simulados y el resto de `test_node_timing` (gcc sin sanitizadores) | entre 0,11 y 0,12 s en tres ejecuciones | `time ./test_node_timing` |
 | STATUS recibidos por TCP en 1 000 ms de reloj real | 50 | `./test_sim_tcp ./pedal-node-sim` |
-| `host_timeout` visto por TCP tras el último latido | 515 ms (nominal 500 más la espera hasta el STATUS siguiente) | `./test_sim_tcp ./pedal-node-sim` |
+| `host_timeout` visto por TCP tras el último latido | 515 y 516 ms en dos ejecuciones (nominal 500 más la espera hasta el STATUS siguiente) | `./test_sim_tcp ./pedal-node-sim` |
 | Silencio antes del reinicio por watchdog simulado de 1 000 ms | 999 ms | `./test_sim_tcp ./pedal-node-sim` |
 | Salto del contador de milisegundos del nodo tras detener 300 ms el proceso del simulador | 311 ms desde el último STATUS | `./test_sim_tcp ./pedal-node-sim` |
 | `stop_released` de arranque según los bytes que el port acepta por llamada (HAL simulada, lazo cerrado) | 50 ms con 32 bytes o más; 51 ms con 16; 53 ms con 8; 57 ms con 4 | `./test_node` (`test_boot_stop_release_follows_the_start_up_frames`) |
@@ -386,6 +424,26 @@ repitió en la segunda con otro texto. Los guiones de mutación son de trabajo
 y no forman parte del repositorio, de modo que estas cuentas no se pueden
 reproducir con un comando de este directorio.
 
+Tercera revisión, con los mismos límites (guiones de trabajo fuera del
+repositorio, mismo contenedor):
+
+- Mutación: 32 defectos más, uno cada vez sobre una copia, gcc, toda la
+  batería de CTest de entonces (14 pruebas): los 32 hacen fallar alguna prueba.
+  Con los mismos 32 defectos y solo `sim_contract_conformance`, fallan 13: los
+  que se ven en la línea (bytes de arranque, LED, cota de HELLO, receptor,
+  orden de bytes, antirrebote de la parada); los demás son reglas internas de
+  tiempo y de cola que cubren las pruebas unitarias.
+- Arnés adversarial (`pn_node_tick` con la HAL simulada, `-O2`, y un borde que
+  sigue la sección 9.2 del contrato): límites del port de 0 a sin límite por
+  llamada, atascos de hasta 250 ms, ticks en el mismo milisegundo, saltos del
+  reloj de 2 a 40 ms, reinicios por watchdog en mitad de una trama, latidos y
+  basura en la línea, arrancando cerca de 2^32. Tres semillas de 5 000 000 de
+  ticks: ninguna muestra con la parada abierta quedó sin verse en el borde
+  (como parada o como periférico perdido) en 200 ms, la mayor latencia fue de
+  122, 139 y 123 ms; el mayor tiempo con un embrague soltado figurando pisado,
+  122, 127 y 128 ms; ninguna trama salió con más de 59 ms. Con ASan y UBSan,
+  seis semillas de 1 500 000 ticks sin violaciones ni avisos.
+
 ## Límites / no implementado
 
 - **No hay port a ninguna placa.** `ports/template/` es un esqueleto con cada
@@ -397,7 +455,24 @@ reproducir con un comando de este directorio.
 - Ningún tiempo de ejecución, consumo de pila o tamaño se ha medido en un
   microcontrolador. El tiempo de un tick está acotado por construcción (todos
   los lazos tienen cota fija) pero no medido en el peor caso.
-- La ausencia de recursión se comprobó por lectura, no con una herramienta.
+- La ausencia de recursión la comprueba `core_no_recursion` con el grafo de
+  llamadas de gcc. Es el grafo que gcc ve con `-O0`; no comprueba el código que
+  genere otro compilador ni el de una placa.
+- **Latencia con el transmisor atascado.** Si el port deja de aceptar bytes,
+  el borde conserva la última entrada recibida hasta dar por perdido el
+  periférico (100 ms sin STATUS, sección 9.2 del contrato), y la última trama
+  que salió puede tener hasta 59 ms. Cota analítica: un embrague soltado puede
+  figurar pisado en el borde unos 165 ms (5 de antirrebote, 59 de antigüedad,
+  100 hasta la pérdida), y una parada pulsada puede tardar unos 160 ms en verse
+  como parada activa o como periférico perdido. Medido con el arnés adversarial
+  de la revisión (ver «Cifras»): como mucho 128 ms y 139 ms. El contrato no fija
+  ninguna de las dos latencias.
+- **Tramas de arranque.** Si el port no acepta nada en los 60 ms que siguen a
+  `pn_node_init`, HELLO y el EVENT `boot` se descartan por viejos (ver
+  «Arranque»). Un port USB que devuelve 0 mientras el equipo de borde no ha
+  abierto el dispositivo, como pide `pn_hal.h`, lo hace en casi todos los
+  arranques; el borde debe pedir la identidad con HELLO_REQ y no recibe el
+  aviso de reinicio (`boot`), que solo se deduce del salto de `seq`.
 - El firmware supone un único contexto de ejecución: `pn_node_tick` y
   `pn_node_rx_byte` no son reentrantes y no deben llamarse desde una
   interrupción.
@@ -446,8 +521,9 @@ reproducir con un comando de este directorio.
   entre pulsación corta y larga pertenece al borde.
 - El LED tiene cuatro estados lógicos; cómo se muestran (color, parpadeo) es
   cosa del port.
-- `pedal-node-sim` y `test_sim_tcp` necesitan POSIX (sockets, `poll`, `fork`).
-  No se probó en Windows ni en macOS.
+- `pedal-node-sim`, `test_sim_tcp` y `sim_contract_conformance` necesitan POSIX
+  (sockets, `poll`, `fork`, `select` sobre tuberías). No se probó en Windows ni
+  en macOS.
 - `test_shared_vectors` no comprueba los casos `seq_tracking` ni
   `uptime_elapsed` de `pedal-frames.json` (comportamiento del receptor).
 - No hay actualización de firmware, almacenamiento persistente ni

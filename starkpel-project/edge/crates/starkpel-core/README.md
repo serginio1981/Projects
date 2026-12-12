@@ -197,6 +197,7 @@ puede inyectar su validador con `ChainVerifier::with_record_check`. Los 22 casos
 | `tests/numbers_by_value.rs` | Enteros escritos `12.0` en cada decodificador con mapa de errores propio; cotas comprobadas antes de redondear a binary32; límites de tamaño inclusivos (262 144 bytes en WebSocket, 65 536 en MQTT); cero negativo leído bit a bit, también dentro de un registro de sesión |
 | `tests/identifiers.rs` | Identificadores, versiones, resúmenes, fechas y tripleta de destino frente a los patrones de `contracts/jsonschema/`, con cadenas generadas con semilla fija alrededor de valores válidos y de las longitudes límite |
 | `tests/decoders_keep_json_types.rs` | El paso 4 en cada decodificador con mapa de errores propio (WebSocket, MQTT, registro de sesión, manifiesto) |
+| `tests/spec_tables.rs` | Tablas y casos de las especificaciones: ejemplos de comodines de MQTT 3.1.1, tabla completa de estados OTA, clasificación de las reglas del receptor MQTT (descarte, respuesta `rejected`, `desired_error` con su versión, incluida una versión fuera de 0..2^53 − 1, que se informa como 0), límite de 32 miembros del estado deseado, límite de carga inclusivo y fotogramas clave de un guion con el mismo `t_ms` |
 | `tests/vectors.rs` | `ws-binary-frames.json`, `session-log-chain.*` (22 casos, en una pasada y por trozos de 1, 7, 64 y 4096 bytes), `state-hash.json`, `signed-envelope.json`, `ed25519-small-order-keys.json`, `hand-poses.json` |
 | `tests/signed_documents.rs` | Firma (carga alterada, firma alterada, `key_id` desconocido o sin uso, base64url mal formado), orden de los pasos, boleto (válido, aún no vigente, vencido, otro dispositivo, otro *tenant*, otro caso), elección del permiso de sesión, manifiesto OTA |
 | `tests/properties.rs` | Con semilla fija: expansión determinista de guiones, tiempos monótonos, cota de continuidad de la interpolación; alteración, borrado, reordenación y truncado de registros; ida y vuelta de *topics* e identificadores hostiles |
@@ -213,18 +214,20 @@ que la cota se alcanza en una traslación pura y que un paso `step` la supera.
 ## Cifras
 
 Medido en este contenedor: 4 CPU virtuales (`nproc` = 4), «Intel(R) Xeon(R) Processor» según
-`/proc/cpuinfo`, @@MEM@@ de memoria, `rustc` @@RUSTC@@. No son objetivos ni garantías.
+`/proc/cpuinfo`, 15,7 GiB de memoria (`MemTotal` de `/proc/meminfo`), Linux, `rustc` 1.97.0.
+Medidas del 12 de diciembre de 2026, sin otra prueba de este *crate* en marcha; el contenedor es
+compartido y otros procesos pueden haber influido. No son objetivos ni garantías.
 
 | Cifra | Valor | Orden |
 |---|---|---|
-| Pruebas | @@TESTS@@ | `cargo test -p starkpel-core` |
-| Mutantes de un nodo de los ejemplos, juzgados contra el esquema | @@MUT_EXAMPLES@@ | `cargo test -p starkpel-core --test contract_conformance -- --nocapture` |
-| Mutantes con valores de los esquemas, versión rápida | @@MUT_QUICK@@ | la misma |
-| Mutantes con valores de los esquemas, versión completa | @@MUT_FULL@@ | `cargo test -p starkpel-core --release --test contract_conformance schema_values_full -- --ignored --nocapture` |
-| Cadenas comparadas con los patrones del contrato | @@IDS@@ | `cargo test -p starkpel-core --test identifiers -- --nocapture` |
-| Verificación de un registro de 20 002 registros (8,2 MiB) | @@VERIFY@@ | `cargo test -p starkpel-core --release --test properties measurements -- --ignored --nocapture` |
-| `decode_client_frame` del ejemplo `hand-frame.json` (2495 bytes) | @@DECODE@@ | la misma |
-| Expansión de un guion | @@EXPAND@@ | la misma |
+| Pruebas | 216 superadas y 2 ignoradas (152 unitarias y 64 de integración), en dos ejecuciones seguidas con el mismo resultado; 28 s de pared, 21 s de ellos en `contract_conformance` | `cargo test -p starkpel-core` |
+| Mutantes de un nodo de los ejemplos, juzgados contra el esquema | 82 422 (en 626 de ellos un objeto se reescribe como la lista de sus miembros) | `cargo test -p starkpel-core --test contract_conformance -- --nocapture` |
+| Mutantes con valores de los esquemas, versión rápida | 327 142 (102 036 números, 84 303 cadenas, 136 522 miembros añadidos, 4281 listas) | la misma |
+| Mutantes con valores de los esquemas, versión completa | 4 340 105 (806 050 números, 489 317 cadenas, 3 026 355 miembros añadidos, 18 383 listas) en 161 s, sin diferencias fuera de las listas | `cargo test -p starkpel-core --release --test contract_conformance schema_values_full -- --ignored --nocapture` |
+| Cadenas comparadas con los patrones del contrato | 24 742, de ellas 6216 válidas | `cargo test -p starkpel-core --test identifiers -- --nocapture` |
+| Verificación de un registro de 20 002 registros (8,2 MiB) | 0,26 s en dos ejecuciones (0,261 y 0,257 s: unos 77 000 registros/s, 31 MiB/s) | `cargo test -p starkpel-core --release --test properties measurements -- --ignored --nocapture` |
+| `decode_client_frame` del ejemplo `hand-frame.json` (2495 bytes) | 23 µs por llamada (23,6 y 22,8 µs; media de 20 000 llamadas) | la misma |
+| Expansión de un guion de 3 s a 240 Hz con fotogramas clave aleatorios (`linear` y `smoothstep`) | 0,3 µs por cuadro de manos (0,28 y 0,30 µs; 36 050 cuadros) | la misma |
 
 Las tres últimas usan un solo hilo; la versión completa de los valores de esquema reparte los
 esquemas entre los 4 hilos. El registro medido se construye con los registros del vector del
@@ -260,7 +263,9 @@ de tipos de registro y no se ha medido.
   tolerancia que pide la especificación no está comprobada.
 - **Sin *fuzzing* guiado por cobertura.** Las mutaciones y las propiedades usan semillas fijas.
   Las pruebas de mutación del código (introducir un defecto y ver qué prueba lo detecta) se
-  hicieron a mano durante la revisión; no hay una herramienta que las repita.
+  hicieron a mano durante la revisión: 77 defectos plausibles, uno cada vez; los que ninguna
+  prueba detectaba recibieron una prueba nueva y al final todos los detecta alguna. No hay una
+  herramienta en el repositorio que las repita.
 - **Coste de decodificar.** Cada documento se recorre cuatro veces (análisis estricto,
   conversión de números, decodificación tipada, comparación de tipos). Solo se ha medido lo de
   la tabla.

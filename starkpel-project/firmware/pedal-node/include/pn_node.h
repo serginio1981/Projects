@@ -81,6 +81,10 @@
  * silence lasts, a lost peripheral, which is its safe state; the next
  * periodic STATUS carries the current levels. Three STATUS periods, below
  * the 100 ms after which the host declares the peripheral lost.
+ *
+ * The rule has no exceptions: the HELLO and the boot EVENT queued by
+ * pn_node_init are discarded as well when the port takes nothing in time
+ * (pn_hal.h), and the frames discarded are counted in tx_frames_stale.
  */
 #define PN_TX_MAX_BACKLOG_MS 60u
 

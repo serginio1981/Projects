@@ -83,6 +83,13 @@ void pn_hal_set_led(uint8_t led_state);
  * to its delimiter. A port must therefore not accept bytes that it is going
  * to throw away (for instance while a USB device is not configured: return 0
  * instead).
+ *
+ * The start-up frames get no exemption from the freshness rule: if the port
+ * takes nothing for PN_TX_MAX_BACKLOG_MS after pn_node_init (a USB device
+ * that the host has not configured or opened yet), the HELLO and the boot
+ * EVENT are discarded with the rest of the queue. The host then learns the
+ * identity with HELLO_REQ (contract, section 9.1); the boot EVENT is not
+ * sent again, and the restart only shows as `seq` starting from a low value.
  */
 size_t pn_hal_serial_write(const uint8_t *data, size_t len);
 

@@ -10,5 +10,16 @@ workspace = true
 
 [dependencies]
 starkpel-core.workspace = true
-serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+hex.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+
+# Talks to the C firmware built for the host. Custom harness: when the simulator cannot be
+# found or built, the test must be reported as ignored at run time, which libtest cannot do.
+[[test]]
+name = "firmware_sim"
+harness = false

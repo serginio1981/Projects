@@ -2051,9 +2051,14 @@ static void test_stop_report_needs_a_whole_frame(void)
 }
 
 /* At start-up the stop is asserted and nothing has been reported: with a
- * port that takes nothing, the 50 ms of the release start when it does. */
+ * port that takes nothing, the 50 ms of the release start when it does.
+ * The start-up HELLO and boot EVENT are not exempt from the freshness rule:
+ * a port that takes nothing for PN_TX_MAX_BACKLOG_MS after start-up (a
+ * USB-CDC device that the host has not opened yet) loses them, and the host
+ * gets the identity by asking with HELLO_REQ (contract, section 9.1). */
 static void test_boot_stop_is_held_until_the_port_takes_frames(void)
 {
+    const pn_node_stats_t *st = pn_node_stats(&g_node);
     const pn_frame_t *f;
 
     pn_hal_sim_reset();
@@ -2066,10 +2071,21 @@ static void test_boot_stop_is_held_until_the_port_takes_frames(void)
     PN_CHECK_EQ(pn_node_inputs(&g_node), PN_INPUT_STOP_ASSERTED);
     PN_CHECK(g_node.stop_unreported);
 
+    /* HELLO, the boot EVENT and the STATUS of t = 20 .. 160 were discarded
+     * at t = 60, 120 and 180. */
+    PN_CHECK_EQ(st->tx_frames_stale, 10u);
+
     pn_hal_sim_set_tx_limit(PN_HAL_SIM_NO_LIMIT);
     run_silent(1u); /* t = 201: the STATUS of t = 180 and t = 200 leave */
     PN_CHECK(!g_node.stop_unreported);
     PN_CHECK_EQ(ts_count(&g_link, (uint8_t)PN_FRAME_STATUS), 2u);
+    PN_CHECK_EQ(g_link.log_count, 2u); /* no HELLO, no boot EVENT */
+    PN_CHECK_EQ(ts_count(&g_link, (uint8_t)PN_FRAME_HELLO), 0u);
+    PN_CHECK_EQ(ts_count_events(&g_link, (uint8_t)PN_EVENT_BOOT), 0u);
+    if (g_link.log_count >= 1u) {
+        PN_CHECK_EQ(g_link.log[0].seq, 10u); /* seq 0 .. 9 were discarded */
+        PN_CHECK_EQ(g_link.log[0].payload.status.inputs, PN_INPUT_STOP_ASSERTED);
+    }
     run_silent(49u); /* t = 250 */
     PN_CHECK_EQ(pn_node_inputs(&g_node), PN_INPUT_STOP_ASSERTED);
     run_silent(1u); /* t = 251: 50th closed sample after the report */
@@ -2078,6 +2094,10 @@ static void test_boot_stop_is_held_until_the_port_takes_frames(void)
     if (f != NULL) {
         PN_CHECK_EQ(f->payload.event.uptime_ms, 251u);
     }
+    /* The host asks for the identity that it did not get. */
+    ts_host_hello_req(0u);
+    run_silent(1u); /* t = 252 */
+    PN_CHECK_EQ(ts_count(&g_link, (uint8_t)PN_FRAME_HELLO), 1u);
     PN_CHECK_EQ(g_link.errors, 0u);
 }
 
