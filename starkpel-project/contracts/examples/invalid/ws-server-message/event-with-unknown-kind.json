@@ -1,0 +1,10 @@
+{
+  "type": "event",
+  "seq": 5,
+  "t_ns": 17005000000,
+  "data": {
+    "kind": "tool_changed",
+    "tick": 1,
+    "tool": "clip"
+  }
+}

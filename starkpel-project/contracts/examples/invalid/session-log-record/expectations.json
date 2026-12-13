@@ -1,0 +1,34 @@
+{
+  "prev-too-short.json": {
+    "pointer": "/prev",
+    "keyword": "pattern"
+  },
+  "unknown-kind.json": {
+    "pointer": "/kind",
+    "keyword": "const"
+  },
+  "applied-command-with-reason.json": {
+    "pointer": "/data/reason",
+    "keyword": "type"
+  },
+  "session-end-count-one.json": {
+    "pointer": "/data/record_count",
+    "keyword": "minimum"
+  },
+  "session-start-identity-not-confirmed.json": {
+    "pointer": "/data/case_identity_confirmed",
+    "keyword": "const"
+  },
+  "numeric-sample-with-reserved-name.json": {
+    "pointer": "/data/name",
+    "keyword": "not"
+  },
+  "baseline-plan-with-changed.json": {
+    "pointer": "/data/plan/changed",
+    "keyword": "type"
+  },
+  "missing-prev.json": {
+    "pointer": "",
+    "keyword": "required"
+  }
+}

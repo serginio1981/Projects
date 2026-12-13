@@ -1,0 +1,61 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "starkpel-pipeline"
+version = "0.1.0"
+description = "STARKPEL case-preparation pipeline: synthetic 4D phantom, DICOM de-identification (declared subset), case bundle signing and verification. Research prototype, not a medical device."
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.1",
+    "pydicom>=3.0,<4",
+    "cryptography>=43",
+    "jsonschema>=4.23,<5",
+    "referencing>=0.35",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[project.scripts]
+starkpel-pipeline = "starkpel_pipeline.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/starkpel_pipeline"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "RUF", "PT", "S"]
+allowed-confusables = ["–", "×"]  # en dash and multiplication sign in Spanish help text
+ignore = [
+    "S101",  # assert is the pytest idiom in tests
+    "S603",  # subprocess calls with fixed argument lists (tests and CLI smoke tests)
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["starkpel_pipeline", "support"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["src/starkpel_pipeline"]
+
+[[tool.mypy.overrides]]
+module = ["jsonschema", "jsonschema.*"]
+ignore_missing_imports = true  # no type stubs installed; the validator is used through a typed wrapper

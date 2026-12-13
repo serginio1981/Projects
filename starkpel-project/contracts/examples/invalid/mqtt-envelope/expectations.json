@@ -1,0 +1,26 @@
+{
+  "unknown-schema-version.json": {
+    "pointer": "/schema",
+    "keyword": "enum"
+  },
+  "data-does-not-match-schema.json": {
+    "pointer": "/data",
+    "keyword": "required"
+  },
+  "tenant-with-slash.json": {
+    "pointer": "/tenant_id",
+    "keyword": "pattern"
+  },
+  "missing-boot-id.json": {
+    "pointer": "",
+    "keyword": "required"
+  },
+  "timestamp-with-offset.json": {
+    "pointer": "/ts",
+    "keyword": "pattern"
+  },
+  "extra-member.json": {
+    "pointer": "",
+    "keyword": "additionalProperties"
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "format_version": 1,
+  "clip_depth": "negative_one_to_one",
+  "params": {
+    "view_count": 1,
+    "view_cone_rad": 0.17453292,
+    "focal_distance_m": 0.5,
+    "vertical_fov_rad": 0.5235988,
+    "aspect_ratio": 1.0,
+    "near_m": 0.1,
+    "far_m": 1.0,
+    "center_pose": {
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "orientation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    "spacing": "equal_angle",
+    "placement": "edge_aligned"
+  },
+  "focal_plane_center": [
+    0.0,
+    0.0,
+    -0.5
+  ],
+  "focal_plane_half_size_m": [
+    0.1339746,
+    0.1339746
+  ],
+  "observer_zone_edges_rad": [
+    -0.08726646,
+    0.08726646
+  ],
+  "views": [
+    {
+      "index": 0,
+      "offset_m": 0.0,
+      "angle_rad": 0.0,
+      "view": [
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "projection": [
+        3.7320507,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        3.7320507,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -1.2222222,
+        -1.0,
+        0.0,
+        0.0,
+        -0.22222222,
+        0.0
+      ]
+    }
+  ],
+  "quilt": null
+}

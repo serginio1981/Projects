@@ -1,0 +1,6 @@
+{
+  "name": "start_session",
+  "params": {
+    "force": true
+  }
+}

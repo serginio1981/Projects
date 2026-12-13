@@ -1,0 +1,10 @@
+{
+  "seq": 5,
+  "t_ns": 1,
+  "kind": "tool_changed",
+  "data": {
+    "tick": 1,
+    "tool": "clip"
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

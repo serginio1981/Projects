@@ -1,0 +1,22 @@
+{
+  "failed-case-without-error.json": {
+    "pointer": "/cases/0/error",
+    "keyword": "type"
+  },
+  "accepted-ticket-with-error.json": {
+    "pointer": "/tickets/0/error",
+    "keyword": "type"
+  },
+  "peripheral-lost-without-stop.json": {
+    "pointer": "/peripheral/stop_asserted",
+    "keyword": "const"
+  },
+  "missing-ignored-fields.json": {
+    "pointer": "",
+    "keyword": "required"
+  },
+  "unknown-ota-state.json": {
+    "pointer": "/software/ota_state",
+    "keyword": "enum"
+  }
+}

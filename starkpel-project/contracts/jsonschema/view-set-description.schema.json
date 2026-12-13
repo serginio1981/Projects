@@ -1,0 +1,379 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:view-set-description",
+  "title": "View set description",
+  "description": "Everything a renderer needs to draw the views of one multi-view (horizontal parallax) camera rig, and how to tile them into one quilt image. It is the JSON form of ViewSetDescription of the starkpel-lightfield crate. Numbers are IEEE-754 binary32 values. It is geometry only: it does not describe the optics, calibration or subpixel layout of any display. Constraints that JSON Schema cannot express (array lengths equal to view_count, near < focal distance < far, tiles that partition the quilt) are listed in specs/ws-protocol.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format_version",
+    "clip_depth",
+    "params",
+    "focal_plane_center",
+    "focal_plane_half_size_m",
+    "observer_zone_edges_rad",
+    "views",
+    "quilt"
+  ],
+  "properties": {
+    "format_version": {
+      "const": 1,
+      "description": "Version of this structure."
+    },
+    "clip_depth": {
+      "type": "string",
+      "description": "Depth range of normalised device coordinates produced by the projection matrices. negative_one_to_one: near plane at -1, far plane at +1. zero_to_one: near plane at 0, far plane at 1. In both, +X is right and +Y is up in normalised device coordinates.",
+      "enum": [
+        "negative_one_to_one",
+        "zero_to_one"
+      ]
+    },
+    "params": {
+      "$ref": "#/$defs/rig_params"
+    },
+    "focal_plane_center": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+      "description": "Centre of the focal-plane window in the table frame, metres."
+    },
+    "focal_plane_half_size_m": {
+      "type": "array",
+      "description": "Half width and half height of the focal-plane window, metres: the rectangle of the focal plane that every view maps exactly onto the full [-1, 1] x [-1, 1] range of normalised device coordinates.",
+      "items": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "maximum": 3.4028235e+38
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "observer_zone_edges_rad": {
+      "type": "array",
+      "description": "Boundaries of the observer zones, radians: view_count + 1 non-decreasing angles from -view_cone_rad / 2 to +view_cone_rad / 2. An observer seen from the centre of the focal plane at a horizontal angle strictly between entries i and i + 1 gets view i.",
+      "items": {
+        "type": "number",
+        "minimum": -1.5707964,
+        "maximum": 1.5707964
+      },
+      "minItems": 2,
+      "maxItems": 1025
+    },
+    "views": {
+      "type": "array",
+      "description": "One camera per view, ordered by index; exactly params.view_count entries.",
+      "items": {
+        "$ref": "#/$defs/view_camera"
+      },
+      "minItems": 1,
+      "maxItems": 1024
+    },
+    "quilt": {
+      "description": "Quilt layout, or null when the consumer does not tile the views into one image.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/quilt"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "rig_pose": {
+      "type": "object",
+      "description": "Pose of the rig centre (the central eye). Rig space is right-handed: +X right, +Y up, viewing direction -Z.",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "orientation"
+      ],
+      "properties": {
+        "position": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Position of the rig centre in the table frame, metres. All eyes lie on the line through this point along the rig's right axis."
+        },
+        "orientation": {
+          "type": "array",
+          "description": "Rotation from rig space to the table frame as a quaternion [x, y, z, w]. It need not be normalised (consumers normalise it) but it is never the zero quaternion.",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028235e+38,
+            "maximum": 3.4028235e+38
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      }
+    },
+    "rig_params": {
+      "type": "object",
+      "description": "Parameters the rig was built from. Angles in radians, lengths in metres.",
+      "additionalProperties": false,
+      "required": [
+        "view_count",
+        "view_cone_rad",
+        "focal_distance_m",
+        "vertical_fov_rad",
+        "aspect_ratio",
+        "near_m",
+        "far_m",
+        "center_pose",
+        "spacing",
+        "placement"
+      ],
+      "properties": {
+        "view_count": {
+          "type": "integer",
+          "description": "Number of views.",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "view_cone_rad": {
+          "type": "number",
+          "description": "Total horizontal angular aperture of the view cone, measured at the centre of the focal plane. In the open interval (0, pi).",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 3.1415927
+        },
+        "focal_distance_m": {
+          "type": "number",
+          "description": "Distance from the rig centre to the focal (convergence) plane along the viewing direction. Within [near_m, far_m].",
+          "maximum": 3.4028235e+38,
+          "exclusiveMinimum": 0
+        },
+        "vertical_fov_rad": {
+          "type": "number",
+          "description": "Vertical field of view of every view. In the open interval (0, pi).",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 3.1415927
+        },
+        "aspect_ratio": {
+          "type": "number",
+          "description": "Width divided by height of the focal-plane window.",
+          "maximum": 3.4028235e+38,
+          "exclusiveMinimum": 0
+        },
+        "near_m": {
+          "type": "number",
+          "description": "Distance to the near clipping plane.",
+          "maximum": 3.4028235e+38,
+          "exclusiveMinimum": 0
+        },
+        "far_m": {
+          "type": "number",
+          "description": "Distance to the far clipping plane. Greater than near_m.",
+          "maximum": 3.4028235e+38,
+          "exclusiveMinimum": 0
+        },
+        "center_pose": {
+          "$ref": "#/$defs/rig_pose"
+        },
+        "spacing": {
+          "type": "string",
+          "description": "equal_angle: consecutive views are separated by equal angles as seen from the centre of the focal plane. equal_offset: by equal lateral offsets along the camera baseline.",
+          "enum": [
+            "equal_angle",
+            "equal_offset"
+          ]
+        },
+        "placement": {
+          "type": "string",
+          "description": "edge_aligned: the first and the last view sit exactly on the two edges of the cone (a single view sits at the centre). zone_centered: the cone is split into view_count equal zones and each view sits at the centre of its zone.",
+          "enum": [
+            "edge_aligned",
+            "zone_centered"
+          ]
+        }
+      }
+    },
+    "view_camera": {
+      "type": "object",
+      "description": "One camera of the rig. All cameras share one orientation (no toe-in); each one is displaced along the rig's right axis and its frustum is sheared so that the focal-plane window stays fixed on screen (off-axis projection).",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "offset_m",
+        "angle_rad",
+        "view",
+        "projection"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "description": "Index of the view, 0..view_count-1. Index 0 is the view with the most negative offset (leftmost eye when facing the focal plane). Equals the position of the entry in 'views'.",
+          "minimum": 0,
+          "maximum": 1023
+        },
+        "offset_m": {
+          "type": "number",
+          "description": "Signed lateral offset of the eye along the rig's right axis, metres.",
+          "minimum": -3.4028235e+38,
+          "maximum": 3.4028235e+38
+        },
+        "angle_rad": {
+          "type": "number",
+          "description": "Horizontal angle of the eye as seen from the centre of the focal plane, atan(offset / focal_distance), radians.",
+          "minimum": -1.5707964,
+          "maximum": 1.5707964
+        },
+        "view": {
+          "type": "array",
+          "description": "World-to-eye matrix (world is the table frame). Right-handed eye space looking along -Z. Flat array of 16 numbers in column-major order: element [4 * column + row]. Column vectors: clip = projection * view * world.",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028235e+38,
+            "maximum": 3.4028235e+38
+          },
+          "minItems": 16,
+          "maxItems": 16
+        },
+        "projection": {
+          "type": "array",
+          "description": "Eye-to-clip matrix (asymmetric frustum). Flat array of 16 numbers in column-major order: element [4 * column + row]. Column vectors: clip = projection * view * world.",
+          "items": {
+            "type": "number",
+            "minimum": -3.4028235e+38,
+            "maximum": 3.4028235e+38
+          },
+          "minItems": 16,
+          "maxItems": 16
+        }
+      }
+    },
+    "quilt_params": {
+      "type": "object",
+      "description": "Parameters of the quilt: one image that tiles all views on a regular grid, row-major.",
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "rows",
+        "width_px",
+        "height_px",
+        "view_count",
+        "order"
+      ],
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "description": "Number of cells per row.",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "rows": {
+          "type": "integer",
+          "description": "Number of rows.",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "width_px": {
+          "type": "integer",
+          "description": "Width of the whole quilt in pixels; a multiple of 'columns'.",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "height_px": {
+          "type": "integer",
+          "description": "Height of the whole quilt in pixels; a multiple of 'rows'.",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "view_count": {
+          "type": "integer",
+          "description": "Number of views stored in the quilt, at most columns * rows; equals params.view_count of the rig. Views occupy the first cells in fill order.",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "order": {
+          "type": "string",
+          "description": "Fill order. bottom_left: view 0 is the bottom-left cell and rows fill upwards. top_left: view 0 is the top-left cell and rows fill downwards. In both, cells fill left to right inside a row.",
+          "enum": [
+            "bottom_left",
+            "top_left"
+          ]
+        }
+      }
+    },
+    "tile_rect": {
+      "type": "object",
+      "description": "Axis-aligned pixel rectangle [x, x + width) x [y, y + height). (x, y) is the corner closest to the pixel origin.",
+      "additionalProperties": false,
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "properties": {
+        "x": {
+          "type": "integer",
+          "description": "Distance from the left edge of the quilt, pixels.",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "y": {
+          "type": "integer",
+          "description": "Distance from the origin edge (top or bottom, see pixel_origin) of the quilt, pixels.",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "width": {
+          "type": "integer",
+          "description": "Width, pixels.",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "height": {
+          "type": "integer",
+          "description": "Height, pixels.",
+          "minimum": 1,
+          "maximum": 4294967295
+        }
+      }
+    },
+    "quilt": {
+      "type": "object",
+      "description": "Quilt layout resolved to one rectangle per view.",
+      "additionalProperties": false,
+      "required": [
+        "params",
+        "pixel_origin",
+        "tile_width_px",
+        "tile_height_px",
+        "view_rects"
+      ],
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/quilt_params"
+        },
+        "pixel_origin": {
+          "type": "string",
+          "description": "Corner of the quilt image where pixel (0, 0) is, for 'view_rects'. top_left: y grows downwards (image convention). bottom_left: y grows upwards (viewport convention of APIs whose window coordinates start at the bottom). x always grows to the right.",
+          "enum": [
+            "top_left",
+            "bottom_left"
+          ]
+        },
+        "tile_width_px": {
+          "type": "integer",
+          "description": "Width of every tile: width_px / columns.",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "tile_height_px": {
+          "type": "integer",
+          "description": "Height of every tile: height_px / rows.",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "view_rects": {
+          "type": "array",
+          "description": "Rectangle of each view, indexed by view index; exactly params.view_count entries.",
+          "items": {
+            "$ref": "#/$defs/tile_rect"
+          },
+          "minItems": 1,
+          "maxItems": 1024
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,117 @@
+{
+  "script_format": 1,
+  "name": "pinch-and-retract",
+  "description": "Opens a session, enters rehearsal mode, pinches the septal wall and pulls it 2 cm.",
+  "hand_frame_rate_hz": 60,
+  "duration_ms": 6000,
+  "steps": [
+    {
+      "t_ms": 0,
+      "action": "open_session",
+      "operator_index": 0
+    },
+    {
+      "t_ms": 100,
+      "action": "command",
+      "command": {
+        "name": "set_mode",
+        "params": {
+          "mode": "rehearsal"
+        }
+      }
+    },
+    {
+      "t_ms": 150,
+      "action": "command",
+      "command": {
+        "name": "set_tool",
+        "params": {
+          "tool": "retract"
+        }
+      }
+    },
+    {
+      "t_ms": 200,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "open",
+      "position": [
+        0.08,
+        0.25,
+        0.12
+      ],
+      "interpolation": "step"
+    },
+    {
+      "t_ms": 1500,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "open",
+      "position": [
+        0.03,
+        0.17,
+        0.0
+      ],
+      "interpolation": "smoothstep"
+    },
+    {
+      "t_ms": 1600,
+      "action": "peripheral",
+      "clutch": true
+    },
+    {
+      "t_ms": 2200,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.03,
+        0.17,
+        0.0
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 4200,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.05,
+        0.17,
+        0.0
+      ],
+      "interpolation": "smoothstep"
+    },
+    {
+      "t_ms": 4800,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "open",
+      "position": [
+        0.05,
+        0.17,
+        0.0
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 5000,
+      "action": "peripheral",
+      "clutch": false
+    },
+    {
+      "t_ms": 5500,
+      "action": "hand_remove",
+      "hand": "right"
+    },
+    {
+      "t_ms": 5800,
+      "action": "command",
+      "command": {
+        "name": "end_session",
+        "params": {}
+      }
+    }
+  ]
+}

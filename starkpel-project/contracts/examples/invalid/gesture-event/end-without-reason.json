@@ -1,0 +1,28 @@
+{
+  "gesture_id": 11,
+  "gesture": "flat_hand",
+  "phase": "end",
+  "hand": "right",
+  "tick": 1800,
+  "frame_id": 896,
+  "t_capture_ns": 15000000000,
+  "confidence": 0.93,
+  "acting": false,
+  "position": [
+    0.02,
+    0.22,
+    0.05
+  ],
+  "params": {
+    "normal": [
+      0.0,
+      -1.0,
+      0.0
+    ],
+    "direction": [
+      0.0,
+      0.0,
+      -1.0
+    ]
+  }
+}

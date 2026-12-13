@@ -1,0 +1,22 @@
+# Build outputs and local environments
+target/
+node_modules/
+dist/
+build/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+coverage/
+playwright-report/
+test-results/
+# Generated at test/demo time: never commit keys, certificates or case bundles
+*.pem
+*.key
+*.crt
+*.csr
+.local/
+out/

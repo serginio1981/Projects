@@ -1,0 +1,25 @@
+{
+  "version": 13,
+  "sim": {
+    "quality": "medium"
+  },
+  "telemetry": {
+    "period_s": 30
+  },
+  "cases": [],
+  "software": {
+    "channel": "beta",
+    "target_version": "0.2.0"
+  },
+  "tickets": [],
+  "revoked_ticket_ids": [
+    "7a1b5c1e-58b1-4a39-8c53-0e6f2f0a9d11"
+  ],
+  "withdrawn_cases": [
+    {
+      "case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f",
+      "case_version": 1,
+      "withdrawn_at": "2026-01-15T18:05:00Z"
+    }
+  ]
+}

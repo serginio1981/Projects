@@ -1,0 +1,12 @@
+{
+  "type": "event",
+  "seq": 40,
+  "t_ns": 17040000000,
+  "data": {
+    "kind": "session",
+    "action": "started",
+    "tick": 600,
+    "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10",
+    "reason": null
+  }
+}

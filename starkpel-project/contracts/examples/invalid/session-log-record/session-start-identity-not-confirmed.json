@@ -1,0 +1,50 @@
+{
+  "seq": 0,
+  "t_ns": 5000000000,
+  "kind": "session_start",
+  "data": {
+    "log_format": 1,
+    "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10",
+    "started_at": "2026-01-15T14:30:00Z",
+    "runtime": {
+      "name": "starkpel-edge",
+      "version": "0.1.0",
+      "target": "x86_64-unknown-linux-gnu"
+    },
+    "device": {
+      "tenant_id": "demo-tenant",
+      "device_id": "table-0001"
+    },
+    "tick_rate_hz": 120,
+    "start_tick": 600,
+    "sim": {
+      "quality": "high",
+      "substeps": 8
+    },
+    "mode": "function",
+    "tool": "navigate",
+    "case": {
+      "case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f",
+      "case_version": 1,
+      "manifest_sha256": "3230366ae65ae7d4acecba1a5296cc5aaeaca68d84d6499887097b5d7b0b25f5"
+    },
+    "case_signature_verified": true,
+    "case_identity_confirmed": false,
+    "hands_source": "sim.script",
+    "peripheral_source": "sim_script",
+    "operator": "user-0001",
+    "authorized_users": [
+      {
+        "user_id": "user-0001",
+        "role": "surgeon"
+      },
+      {
+        "user_id": "user-0002",
+        "role": "case_engineer"
+      }
+    ],
+    "ticket_id": "7a1b5c1e-58b1-4a39-8c53-0e6f2f0a9d11",
+    "scope_note": "Modelo válido para ensayar la resección septal; no usar para medir el anillo."
+  },
+  "prev": "0000000000000000000000000000000000000000000000000000000000000000"
+}

@@ -1,0 +1,1038 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:common",
+  "title": "STARKPEL common definitions",
+  "description": "Shared definitions referenced by the other STARKPEL v1 contracts. This document has no root constraints; reference its $defs.",
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "description": "UUID in canonical lowercase hyphenated form (8-4-4-4-12). Uppercase is not accepted so that identifiers compare byte for byte.",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?!\\n)$"
+    },
+    "rfc3339_utc": {
+      "type": "string",
+      "description": "RFC 3339 timestamp in UTC with the literal 'T' separator and the literal 'Z' suffix, with 0 to 9 fractional digits. Offsets such as +00:00 and leap seconds (:60) are not accepted. The pattern cannot exclude dates that do not exist in the calendar (30 February): a receiver must reject them when it converts the value. Emitters write at most 6 fractional digits; timestamps are compared as instants, never as strings.",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z(?!\\n)$",
+      "minLength": 20,
+      "maxLength": 30
+    },
+    "sha256_hex": {
+      "type": "string",
+      "description": "SHA-256 digest as 64 lowercase hexadecimal characters.",
+      "pattern": "^[0-9a-f]{64}(?!\\n)$"
+    },
+    "vec3": {
+      "type": "array",
+      "description": "Three finite numbers [x, y, z]. Unit and frame are given by the property that uses this definition (metres unless stated otherwise). Components are bounded so that they stay finite as IEEE-754 binary32.",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number",
+        "minimum": -1000000,
+        "maximum": 1000000
+      }
+    },
+    "quaternion": {
+      "type": "array",
+      "description": "Rotation quaternion in the order [x, y, z, w] (scalar last). Must be unit length within 1e-3; receivers renormalise before use and reject a quaternion whose norm is below 0.5. q and -q denote the same rotation. Rotation of a vector v is q * v * conj(q) (active rotation, right-handed).",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "number",
+        "minimum": -1,
+        "maximum": 1
+      }
+    },
+    "uint8": {
+      "type": "integer",
+      "description": "Unsigned 8-bit integer.",
+      "minimum": 0,
+      "maximum": 255
+    },
+    "uint16": {
+      "type": "integer",
+      "description": "Unsigned 16-bit integer.",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "uint32": {
+      "type": "integer",
+      "description": "Unsigned 32-bit integer.",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "uint53": {
+      "type": "integer",
+      "description": "Non-negative integer below 2^53 (maximum 9007199254740991), exactly representable as an IEEE-754 double. Every field that is a u64 in memory is restricted to this range on the wire.",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "time_ns": {
+      "type": "integer",
+      "description": "Monotonic time in nanoseconds since the start of the clock domain stated by the property (the edge runtime clock unless stated otherwise). Below 2^53.",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "duration_us": {
+      "type": "integer",
+      "description": "Duration in integer microseconds (at most one hour).",
+      "minimum": 0,
+      "maximum": 3600000000
+    },
+    "unit_interval": {
+      "type": "number",
+      "description": "Number in the closed interval [0, 1].",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "slug": {
+      "type": "string",
+      "description": "Lowercase identifier: starts with a letter or digit, then letters, digits, '_', '.' or '-'. At most 64 characters.",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}(?!\\n)$"
+    },
+    "topic_id": {
+      "type": "string",
+      "description": "Tenant or device identifier. Safe as a single MQTT topic level and as a path segment: letters, digits, '_' and '-', 1 to 64 characters, starting with a letter or digit. A canonical UUID is a valid topic_id.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?!\\n)$"
+    },
+    "user_id": {
+      "type": "string",
+      "description": "Opaque user identifier (for instance the subject claim of the identity provider). Never a personal name or an e-mail address.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:|-]{0,127}(?!\\n)$"
+    },
+    "key_id": {
+      "type": "string",
+      "description": "Identifier of a signing key in the verifier's trust store.",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}(?!\\n)$"
+    },
+    "semver": {
+      "type": "string",
+      "description": "Semantic version MAJOR.MINOR.PATCH with optional pre-release and build metadata.",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(?!\\n)$",
+      "maxLength": 64
+    },
+    "base64url": {
+      "type": "string",
+      "description": "Base64 with the URL-safe alphabet (A-Z a-z 0-9 - _), without padding, in canonical form (unused trailing bits are zero). Not empty.",
+      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{4}|[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])(?!\\n)$",
+      "minLength": 2
+    },
+    "role": {
+      "type": "string",
+      "description": "Role of a principal in the control plane. surgeon: approves models clinically, operates rehearsals. imaging_specialist: prepares and quality-checks models. case_engineer: prepares cases and bundles. tenant_admin: administers one tenant. device: a table. platform_admin: administers tenants, never reads clinical data.",
+      "enum": [
+        "surgeon",
+        "imaging_specialist",
+        "case_engineer",
+        "tenant_admin",
+        "device",
+        "platform_admin"
+      ]
+    },
+    "session_user": {
+      "type": "object",
+      "description": "A person authorised to take part in a rehearsal session, identified by an opaque id and the role under which the authorisation was issued.",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "role"
+      ],
+      "properties": {
+        "user_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/user_id"
+        },
+        "role": {
+          "type": "string",
+          "description": "Role of the user in the tenant. Only human roles of a tenant can be authorised for a session.",
+          "enum": [
+            "surgeon",
+            "imaging_specialist",
+            "case_engineer",
+            "tenant_admin"
+          ]
+        }
+      }
+    },
+    "handedness": {
+      "type": "string",
+      "description": "Which hand of the operator.",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
+    "tool": {
+      "type": "string",
+      "description": "Active tool mode. navigate, clip, measure and annotate are available in both modes; retract, resect and incise only in rehearsal mode. resect and incise are the destructive tools: they act only while armed.",
+      "enum": [
+        "navigate",
+        "clip",
+        "measure",
+        "annotate",
+        "retract",
+        "resect",
+        "incise"
+      ]
+    },
+    "destructive_tool": {
+      "type": "string",
+      "description": "A tool that removes tissue and therefore needs explicit arming.",
+      "enum": [
+        "resect",
+        "incise"
+      ]
+    },
+    "mode": {
+      "type": "string",
+      "description": "function: recorded motion is played back (4D), tissue is not deformable. rehearsal: playback is stopped at the rest phase and the simulation region is deformable.",
+      "enum": [
+        "function",
+        "rehearsal"
+      ]
+    },
+    "quality": {
+      "type": "string",
+      "description": "Simulation quality level.",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "phase_position": {
+      "type": "number",
+      "description": "Continuous position in the recorded cycle, in phases: floor(value) is the index of the phase shown and the fractional part is the linear blend towards the next phase (cyclic). Always in [0, phase_count).",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "plane": {
+      "type": "object",
+      "description": "An oriented plane given by a point and a unit normal (unit length within 1e-3).",
+      "additionalProperties": false,
+      "required": [
+        "point",
+        "normal"
+      ],
+      "properties": {
+        "point": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "A point on the plane, metres."
+        },
+        "normal": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Unit normal of the plane."
+        }
+      }
+    },
+    "transform": {
+      "type": "object",
+      "description": "Similarity transform from the case frame to the table frame: p_table = translation + rotate(rotation, scale * p_case).",
+      "additionalProperties": false,
+      "required": [
+        "translation",
+        "rotation",
+        "scale"
+      ],
+      "properties": {
+        "translation": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Translation in metres, table frame."
+        },
+        "rotation": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/quaternion"
+        },
+        "scale": {
+          "type": "number",
+          "description": "Uniform scale factor. 1 means real size.",
+          "maximum": 1000,
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "hand_joints": {
+      "type": "array",
+      "description": "Positions of the 26 hand joints, metres, in the order fixed by specs/coordinate-frames.md (0 palm, 1 wrist, 2..5 thumb, 6..10 index, 11..15 middle, 16..20 ring, 21..25 little).",
+      "items": {
+        "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3"
+      },
+      "minItems": 26,
+      "maxItems": 26
+    },
+    "case_ref": {
+      "type": "object",
+      "description": "Reference to one exact version of a case bundle.",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "case_version",
+        "manifest_sha256"
+      ],
+      "properties": {
+        "case_id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+        },
+        "case_version": {
+          "type": "integer",
+          "description": "Case version.",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "manifest_sha256": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+          "description": "SHA-256 of the exact bytes of manifest.json."
+        }
+      }
+    },
+    "session_state": {
+      "type": "string",
+      "description": "none: no session permit is in force for the loaded case (or no case is loaded). authorized: a permit is in force and no session is running. active: a session is running and its session log is being written.",
+      "enum": [
+        "none",
+        "authorized",
+        "active"
+      ]
+    },
+    "supervisor_state": {
+      "type": "string",
+      "description": "State of the safety supervisor. idle: no case loaded or no session permit. ready: case loaded and session authorised, no session running. active: session running, interaction possible. degraded: as active, with the simulation quality lowered because the latency budget was exceeded in a sustained way. paused: session running, gestures do not act and grabs are released; simulation and playback keep running. stopped: stop asserted (or peripheral lost); simulation, playback and interaction are frozen. fault: simulation divergence or internal error; frozen until a reset. Precedence when several conditions hold: fault, stopped, paused, degraded, active.",
+      "enum": [
+        "idle",
+        "ready",
+        "active",
+        "degraded",
+        "paused",
+        "stopped",
+        "fault"
+      ]
+    },
+    "supervisor_reason": {
+      "type": "string",
+      "description": "Condition that contributes to the supervisor state.",
+      "enum": [
+        "no_case_loaded",
+        "no_session_permit",
+        "tracking_lost",
+        "stop_asserted",
+        "peripheral_lost",
+        "user_request",
+        "operator_handover",
+        "latency_budget_exceeded",
+        "sim_unstable",
+        "integrity_incident",
+        "internal_error"
+      ]
+    },
+    "runtime_state": {
+      "type": "string",
+      "description": "Coarse runtime state. The same four values, in this order, are the host_state codes 0..3 of the peripheral serial protocol. Mapping from the supervisor state: idle and ready -> idle; active and degraded -> session_active; paused and stopped -> paused; fault -> fault.",
+      "enum": [
+        "idle",
+        "session_active",
+        "paused",
+        "fault"
+      ]
+    },
+    "arming_cause": {
+      "type": "string",
+      "description": "Why a destructive tool became armed or disarmed. Arming: aux_long_press, command. Disarming: every other value, and command (disarm_tool).",
+      "enum": [
+        "aux_long_press",
+        "command",
+        "tool_changed",
+        "mode_changed",
+        "stop_asserted",
+        "peripheral_lost",
+        "tracking_lost",
+        "clutch_released_timeout",
+        "operator_change",
+        "reset",
+        "session_end"
+      ]
+    },
+    "command_reject_reason": {
+      "type": "string",
+      "description": "Why a runtime command was rejected; see the command table in specs/ws-protocol.md.",
+      "enum": [
+        "no_case_loaded",
+        "no_session",
+        "session_active",
+        "not_authorized",
+        "identity_not_confirmed",
+        "no_operator",
+        "case_mismatch",
+        "unauthorized_user",
+        "invalid_in_mode",
+        "tool_not_enabled",
+        "no_sim_region",
+        "rehearsal_not_allowed",
+        "out_of_range",
+        "nothing_to_undo",
+        "unknown_snapshot",
+        "already_recording",
+        "not_recording",
+        "tool_not_destructive",
+        "tool_mismatch",
+        "supervisor_blocked",
+        "unknown_risk",
+        "already_submitted",
+        "internal_error"
+      ]
+    },
+    "latency_stage": {
+      "type": "string",
+      "description": "Pipeline interval measured by the latency probes; see specs/ws-protocol.md, section on latency probes.",
+      "enum": [
+        "capture_to_ingress",
+        "ingress_to_gesture",
+        "gesture_to_sim_step_end",
+        "sim_step_end_to_frame_emit",
+        "ingress_to_frame_emit",
+        "capture_to_frame_emit",
+        "sim_step"
+      ]
+    },
+    "latency_stage_summary": {
+      "type": "object",
+      "description": "Latency summary of one pipeline stage over a reporting window. All durations are integer microseconds. A stage with zero samples in the window is omitted from the list.",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "count",
+        "min_us",
+        "mean_us",
+        "p50_us",
+        "p95_us",
+        "p99_us",
+        "max_us"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/latency_stage"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Number of samples in the window.",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "min_us": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/duration_us"
+        },
+        "mean_us": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/duration_us"
+        },
+        "p50_us": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/duration_us"
+        },
+        "p95_us": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/duration_us"
+        },
+        "p99_us": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/duration_us"
+        },
+        "max_us": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/duration_us"
+        }
+      }
+    },
+    "latency_targets": {
+      "type": "object",
+      "description": "Provisional design targets (not measured values) against which the report is evaluated.",
+      "additionalProperties": false,
+      "required": [
+        "runtime_p95_us",
+        "end_to_end_p95_us"
+      ],
+      "properties": {
+        "runtime_p95_us": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/duration_us",
+          "description": "Target for ingress_to_frame_emit p95."
+        },
+        "end_to_end_p95_us": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/duration_us",
+          "description": "Target for motion-to-photon p95. The runtime cannot measure the display part; it is reported for reference only."
+        }
+      }
+    },
+    "measurement": {
+      "type": "object",
+      "description": "A geometric measurement taken on the model. All points are in the case frame, in metres; the value is reported in millimetres (lengths) or cubic millimetres (volumes).",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "definition_id",
+        "landmark_id",
+        "points",
+        "value",
+        "unit",
+        "mode",
+        "phase",
+        "topology_version",
+        "tick",
+        "stale"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Identifier assigned by the runtime, unique within the session, never reused. Starts at 1."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Kind of measurement. distance: straight segment between two picked points. wall_thickness: segment across a wall from the picked surface point along the inward local normal to the opposite surface. distance_to_landmark: from a picked point to the closest point of a landmark geometry. volume: volume of a marked region.",
+          "enum": [
+            "distance",
+            "wall_thickness",
+            "distance_to_landmark",
+            "volume"
+          ]
+        },
+        "label": {
+          "description": "Label shown next to the value; null for an unnamed measurement.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Short label.",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          ]
+        },
+        "definition_id": {
+          "description": "Id of the procedure-template measurement definition this measurement fulfils, or null for a free measurement.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+            }
+          ]
+        },
+        "landmark_id": {
+          "description": "Landmark id for kind distance_to_landmark; null otherwise.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+            }
+          ]
+        },
+        "points": {
+          "type": "array",
+          "description": "Defining points in the case frame (metres). Exactly two for distance, wall_thickness and distance_to_landmark (start, end); empty for volume.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3"
+          },
+          "minItems": 0,
+          "maxItems": 2
+        },
+        "value": {
+          "type": "number",
+          "description": "Measured value, in the unit given by 'unit'.",
+          "minimum": 0,
+          "maximum": 1000000000000.0
+        },
+        "unit": {
+          "type": "string",
+          "description": "Unit of 'value': mm for lengths, mm3 for volumes.",
+          "enum": [
+            "mm",
+            "mm3"
+          ]
+        },
+        "mode": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode",
+          "description": "Mode in which the measurement was taken."
+        },
+        "phase": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/phase_position",
+          "description": "Phase position at which the measurement was taken."
+        },
+        "topology_version": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32",
+          "description": "Simulation surface topology version at the time of measurement (0 when no simulation region is active)."
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Simulation tick at which the measurement was created or last updated."
+        },
+        "stale": {
+          "type": "boolean",
+          "description": "True when the model state the measurement was taken on is no longer the current one (for instance after undo, reset, a snapshot restore or a topology change). A stale measurement must not be presented as current."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "volume"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "unit": {
+                "const": "mm3"
+              },
+              "points": {
+                "maxItems": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "unit": {
+                "const": "mm"
+              },
+              "points": {
+                "minItems": 2
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "distance_to_landmark"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "landmark_id": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "landmark_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "annotation": {
+      "type": "object",
+      "description": "An annotation placed by the operator during a session. It is session opinion, not part of the approved case bundle. Free text must never contain patient identifiers.",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "text",
+        "position",
+        "points",
+        "mode",
+        "phase",
+        "topology_version",
+        "tick",
+        "visible"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Identifier assigned by the runtime, unique within the session, never reused. Starts at 1."
+        },
+        "kind": {
+          "type": "string",
+          "description": "marker: a point reference. finding: a point with a finding category in 'label'. region: an outlined area given by 'points'.",
+          "enum": [
+            "marker",
+            "finding",
+            "region"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "Vocabulary id from the procedure template, or a short free label.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "text": {
+          "description": "Optional free text; null when absent.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Free text.",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          ]
+        },
+        "position": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+          "description": "Anchor point in the case frame, metres."
+        },
+        "points": {
+          "type": "array",
+          "description": "Outline of a region in the case frame, metres. At least three points for kind region; empty otherwise.",
+          "items": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "mode": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/mode",
+          "description": "Mode in which the annotation was created."
+        },
+        "phase": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/phase_position",
+          "description": "Phase position at which the annotation was created."
+        },
+        "topology_version": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint32",
+          "description": "Simulation surface topology version at creation (0 when no simulation region is active)."
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Simulation tick at which the annotation was created or last updated."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "Whether the annotation is currently shown."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "region"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "points": {
+                "minItems": 3
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "points": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "warning": {
+      "type": "object",
+      "description": "An active advisory condition. Messages describe geometry or system state only; they never qualify a manoeuvre as safe or adequate. Risk events that need an acknowledgement are not warnings: see $defs/risk_event.",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "severity",
+        "message",
+        "subject",
+        "since_tick"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Machine-readable condition.",
+          "enum": [
+            "tracking_lost",
+            "peripheral_lost",
+            "stop_asserted",
+            "latency_budget_exceeded",
+            "quality_degraded",
+            "sim_unstable",
+            "landmark_margin_violated",
+            "residual_thickness_below_threshold",
+            "tool_disarmed",
+            "storage_low",
+            "integrity_incident"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "description": "Severity.",
+          "enum": [
+            "info",
+            "warning",
+            "critical"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "description": "Short English text for logs and HUD.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "subject": {
+          "description": "Id of the object the warning refers to (for instance a landmark id); null when not applicable.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+            }
+          ]
+        },
+        "since_tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Simulation tick at which the condition became active."
+        }
+      }
+    },
+    "risk_event": {
+      "type": "object",
+      "description": "A risk event raised by a destructive manoeuvre (resect or incise). The manoeuvre is not blocked, but no further tissue is removed until every pending risk event has been acknowledged with the acknowledge_risk command.",
+      "additionalProperties": false,
+      "required": [
+        "risk_id",
+        "kind",
+        "severity",
+        "tick",
+        "tool",
+        "region",
+        "landmark_id"
+      ],
+      "properties": {
+        "risk_id": {
+          "type": "integer",
+          "description": "Identifier assigned by the runtime, unique within the session, assigned in increasing order starting at 1, never reused.",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string",
+          "description": "perforation: the removal left zero residual wall thickness (it went through the wall to the opposite face). hard_limit_violated: the removal entered the geometry of a landmark of kind hard_limit.",
+          "enum": [
+            "perforation",
+            "hard_limit_violated"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "description": "Severity. Both kinds defined in v1 are raised with severity high.",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "tick": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Simulation tick at which the event was raised."
+        },
+        "tool": {
+          "type": "string",
+          "description": "Tool that removed the tissue.",
+          "enum": [
+            "resect",
+            "incise"
+          ]
+        },
+        "region": {
+          "type": "object",
+          "description": "Zone to highlight: a sphere that encloses the affected surface, in the case frame.",
+          "additionalProperties": false,
+          "required": [
+            "center",
+            "radius_m"
+          ],
+          "properties": {
+            "center": {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/vec3",
+              "description": "Centre, case frame, metres."
+            },
+            "radius_m": {
+              "type": "number",
+              "description": "Radius in metres.",
+              "maximum": 10,
+              "exclusiveMinimum": 0
+            }
+          }
+        },
+        "landmark_id": {
+          "description": "Landmark involved, for kind hard_limit_violated; null for perforation.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/slug"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "hard_limit_violated"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "landmark_id": {
+                "type": "string"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "landmark_id": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "plan": {
+      "type": "object",
+      "description": "Minimal plan form (provisional content, to be validated with a surgeon). Collected once before the rehearsal (stage baseline) and once at closing (stage final). It may be skipped. Values are the surgeon's intent, not measurements; they must not contain patient identifiers.",
+      "additionalProperties": false,
+      "required": [
+        "skipped",
+        "approach",
+        "depth_mm",
+        "length_mm",
+        "width_mm",
+        "changed"
+      ],
+      "properties": {
+        "skipped": {
+          "type": "boolean",
+          "description": "True when the form was explicitly skipped; every other member is then null."
+        },
+        "approach": {
+          "description": "Null when skipped or not stated.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "description": "Planned surgical approach: a short label or a vocabulary id.",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          ]
+        },
+        "depth_mm": {
+          "description": "Planned depth of the resection; null when skipped or not stated.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "description": "Millimetres.",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          ]
+        },
+        "length_mm": {
+          "description": "Planned length of the resection; null when skipped or not stated.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "description": "Millimetres.",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          ]
+        },
+        "width_mm": {
+          "description": "Planned width of the resection; null when skipped or not stated.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number",
+              "description": "Millimetres.",
+              "minimum": 0,
+              "maximum": 1000
+            }
+          ]
+        },
+        "changed": {
+          "description": "Stage final only: whether the plan changed with respect to the baseline, as declared by the surgeon. Always null in stage baseline and when skipped.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "skipped": {
+                "const": true
+              }
+            },
+            "required": [
+              "skipped"
+            ]
+          },
+          "then": {
+            "properties": {
+              "approach": {
+                "type": "null"
+              },
+              "depth_mm": {
+                "type": "null"
+              },
+              "length_mm": {
+                "type": "null"
+              },
+              "width_mm": {
+                "type": "null"
+              },
+              "changed": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

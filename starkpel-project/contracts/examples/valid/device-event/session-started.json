@@ -1,0 +1,13 @@
+{
+  "event": "session_started",
+  "event_id": "e1a2b3c4-d5e6-4f70-8192-a3b4c5d6e7f8",
+  "occurred_at": "2026-01-15T14:30:00Z",
+  "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10",
+  "case": {
+    "case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f",
+    "case_version": 1,
+    "manifest_sha256": "3230366ae65ae7d4acecba1a5296cc5aaeaca68d84d6499887097b5d7b0b25f5"
+  },
+  "ticket_id": "7a1b5c1e-58b1-4a39-8c53-0e6f2f0a9d11",
+  "operator": "user-0001"
+}

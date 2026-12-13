@@ -1,0 +1,31 @@
+# starkpel-edge: configuration for scripted runs on a simulated clock.
+#
+#   starkpel-edge run --headless --config edge/config/headless.toml \
+#       --script <input-script.json> --bundle <bundle dir> --pubkey <key> \
+#       --session-out <new file.jsonl>
+#   starkpel-edge replay --config edge/config/headless.toml \
+#       --session <file.jsonl> --bundle <bundle dir> --pubkey <key>
+#
+# Only the [runtime] section is used by --headless, replay and bench; replay must use the
+# same [runtime] section as the recording. No network, no wall clock: the run goes as fast as
+# the machine allows and its result does not depend on it.
+# Every number is a provisional design target, not a measured value.
+
+[runtime.rates]
+tick_rate_hz = 120
+frame_rate_hz = 60
+
+[runtime.sim]
+quality = "medium"
+
+[runtime.recording]
+state_hash_every_ticks = 1
+
+[runtime.session]
+# The script's start_session is authorized by the local permit of the users below (the
+# headless run has no IoT agent and therefore no tickets).
+ticket_required = false
+
+[[runtime.session.dev_authorized_users]]
+user_id = "operator-1"
+role = "surgeon"

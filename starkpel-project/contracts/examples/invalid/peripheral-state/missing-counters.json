@@ -1,0 +1,22 @@
+{
+  "t_ns": 3046800000000,
+  "source": "serial",
+  "connected": true,
+  "clutch_pressed": true,
+  "stop_asserted": false,
+  "aux_pressed": false,
+  "flags": {
+    "watchdog_reset": false,
+    "host_timeout": false
+  },
+  "led_state": "engaged",
+  "last_seq": 21268,
+  "last_uptime_ms": 3046790,
+  "firmware": {
+    "fw_major": 0,
+    "fw_minor": 1,
+    "fw_patch": 0,
+    "hw_rev": 1,
+    "device_serial": 1
+  }
+}

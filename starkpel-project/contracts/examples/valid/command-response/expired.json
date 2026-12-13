@@ -1,0 +1,9 @@
+{
+  "cmd_id": "e7daf504-3182-4d9e-bf20-4b5c6d7e8f90",
+  "status": "expired",
+  "detail": {
+    "code": "expired",
+    "message": "received after expires_at"
+  },
+  "finished_at": "2026-01-15T09:06:30Z"
+}

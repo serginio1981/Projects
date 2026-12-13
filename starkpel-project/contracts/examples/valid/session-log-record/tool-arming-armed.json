@@ -1,0 +1,12 @@
+{
+  "seq": 660,
+  "t_ns": 16500000000,
+  "kind": "tool_arming",
+  "data": {
+    "tick": 1980,
+    "tool": "resect",
+    "armed": true,
+    "cause": "aux_long_press"
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

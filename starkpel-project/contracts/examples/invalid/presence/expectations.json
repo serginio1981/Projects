@@ -1,0 +1,14 @@
+{
+  "online-with-loss-reason.json": {
+    "pointer": "/reason",
+    "keyword": "const"
+  },
+  "unknown-status.json": {
+    "pointer": "/status",
+    "keyword": "enum"
+  },
+  "missing-agent-version.json": {
+    "pointer": "",
+    "keyword": "required"
+  }
+}

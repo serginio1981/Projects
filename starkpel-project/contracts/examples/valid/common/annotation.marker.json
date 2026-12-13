@@ -1,0 +1,17 @@
+{
+  "id": 1,
+  "kind": "marker",
+  "label": "planned_entry",
+  "text": null,
+  "position": [
+    0.015,
+    0.004,
+    -0.02
+  ],
+  "points": [],
+  "mode": "function",
+  "phase": 3.25,
+  "topology_version": 0,
+  "tick": 900,
+  "visible": true
+}

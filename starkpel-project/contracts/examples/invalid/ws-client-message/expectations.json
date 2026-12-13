@@ -1,0 +1,26 @@
+{
+  "ping-with-payload.json": {
+    "pointer": "/data",
+    "keyword": "additionalProperties"
+  },
+  "hello-without-versions.json": {
+    "pointer": "/data/protocol_versions",
+    "keyword": "minItems"
+  },
+  "unknown-type.json": {
+    "pointer": "/type",
+    "keyword": "const"
+  },
+  "peripheral-lost-with-clutch.json": {
+    "pointer": "/data/clutch_pressed",
+    "keyword": "const"
+  },
+  "command-with-unknown-name.json": {
+    "pointer": "/data/name",
+    "keyword": "const"
+  },
+  "missing-seq.json": {
+    "pointer": "",
+    "keyword": "required"
+  }
+}

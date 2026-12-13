@@ -1,0 +1,22 @@
+{
+  "25-joints.json": {
+    "pointer": "/hands/0/joints",
+    "keyword": "minItems"
+  },
+  "two-right-hands.json": {
+    "pointer": "/hands",
+    "keyword": "maxContains"
+  },
+  "confidence-above-one.json": {
+    "pointer": "/hands/0/confidence",
+    "keyword": "maximum"
+  },
+  "missing-t-capture.json": {
+    "pointer": "",
+    "keyword": "required"
+  },
+  "joint-with-two-coordinates.json": {
+    "pointer": "/hands/0/joints/3",
+    "keyword": "minItems"
+  }
+}

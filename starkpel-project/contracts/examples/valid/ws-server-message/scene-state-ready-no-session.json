@@ -1,0 +1,94 @@
+{
+  "type": "scene_state",
+  "seq": 1,
+  "t_ns": 4226666667,
+  "data": {
+    "tick": 507,
+    "frame": 253,
+    "mode": "function",
+    "tool": "navigate",
+    "tool_armed": false,
+    "playback": {
+      "playing": true,
+      "phase": 4.5,
+      "speed": 1.0,
+      "phase_count": 20
+    },
+    "supervisor": {
+      "state": "ready",
+      "reasons": [],
+      "quality": "high",
+      "configured_quality": "high",
+      "interaction_enabled": false
+    },
+    "session": {
+      "state": "authorized",
+      "session_id": null,
+      "ticket_id": "7a1b5c1e-58b1-4a39-8c53-0e6f2f0a9d11",
+      "authorized_users": [
+        {
+          "user_id": "user-0001",
+          "role": "surgeon"
+        },
+        {
+          "user_id": "user-0002",
+          "role": "case_engineer"
+        }
+      ],
+      "scope_note": "Modelo válido para ensayar la resección septal; no usar para medir el anillo.",
+      "case_identity_confirmed": false,
+      "operator": null,
+      "plan_baseline_submitted": false,
+      "plan_final_submitted": false
+    },
+    "peripheral": {
+      "connected": true,
+      "clutch_pressed": false,
+      "stop_asserted": false,
+      "aux_pressed": false
+    },
+    "hands": [],
+    "gestures": [],
+    "model_transform": {
+      "translation": [
+        0.0,
+        0.15,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": 1.0
+    },
+    "clip_plane": null,
+    "measurements": [],
+    "annotations": [],
+    "sim": {
+      "active": false,
+      "particle_count": 1800,
+      "tet_count": 7200,
+      "removed_tet_count": 0,
+      "topology_version": 0,
+      "removed_volume_mm3": 0.0,
+      "dt_ms": 8.333333,
+      "step_time_ms": 0.0,
+      "substeps": 8,
+      "grab_count": 0
+    },
+    "warnings": [],
+    "pending_risks": [],
+    "recording": {
+      "active": false,
+      "take_id": null,
+      "label": null
+    },
+    "history": {
+      "can_undo": false,
+      "snapshots": []
+    },
+    "input_ref": null
+  }
+}

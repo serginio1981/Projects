@@ -1,0 +1,12 @@
+{
+  "seq": 410,
+  "t_ns": 9100000000,
+  "kind": "sim_config",
+  "data": {
+    "tick": 1092,
+    "quality": "medium",
+    "substeps": 4,
+    "cause": "latency_degrade"
+  },
+  "prev": "ad479cb0657143aa7383e0fde2a3647b8f133eead5b674692b430888b2fb65e6"
+}

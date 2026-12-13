@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "starkpel-control-plane"
+version = "0.1.0"
+description = "STARKPEL cloud control plane (modular monolith): tenants, authentication, audit, storage, signing keys, cases and case bundles; devices, shadow, commands, rehearsal tickets, sessions, telemetry, OTA and the MQTT bridge. Research prototype, not a medical device."
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "sqlalchemy>=2.0.30,<3",
+    "alembic>=1.13",
+    "pydantic>=2.9,<3",
+    "pydantic-settings>=2.5",
+    "pyjwt[crypto]>=2.9",
+    "cryptography>=43",
+    "jsonschema>=4.23,<5",
+    "referencing>=0.35",
+    "numpy>=2.1",
+    "boto3>=1.35",
+    "paho-mqtt>=2.1,<3",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+server = ["uvicorn>=0.30"]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "moto[s3]>=5",
+    "ruff>=0.6",
+    "amqtt>=0.11",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/starkpel_cp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+# Starlette 1.x announces a successor of httpx for its test client; the tests keep httpx.
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "RUF", "S"]
+ignore = [
+    "S101",  # assert is the pytest idiom in tests
+    "B008",  # FastAPI dependency injection uses calls in argument defaults
+    "RUF012",  # SQLAlchemy declarative idiom: __mapper_args__ is a class-level dict
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["starkpel_cp"]

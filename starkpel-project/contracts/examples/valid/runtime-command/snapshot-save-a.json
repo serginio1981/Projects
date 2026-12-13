@@ -1,0 +1,7 @@
+{
+  "name": "snapshot",
+  "params": {
+    "action": "save",
+    "slot": "a"
+  }
+}

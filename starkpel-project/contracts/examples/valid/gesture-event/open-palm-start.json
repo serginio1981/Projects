@@ -1,0 +1,23 @@
+{
+  "gesture_id": 13,
+  "gesture": "open_palm",
+  "phase": "start",
+  "hand": "right",
+  "tick": 2000,
+  "frame_id": 996,
+  "t_capture_ns": 16666666667,
+  "confidence": 0.97,
+  "acting": true,
+  "position": [
+    0.05,
+    0.2,
+    0.1
+  ],
+  "params": {
+    "normal": [
+      0.0,
+      0.0,
+      1.0
+    ]
+  }
+}

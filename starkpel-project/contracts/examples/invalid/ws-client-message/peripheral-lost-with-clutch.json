@@ -1,0 +1,11 @@
+{
+  "type": "peripheral_state",
+  "seq": 413,
+  "t_ns": 8130000000,
+  "data": {
+    "connected": false,
+    "clutch_pressed": true,
+    "stop_asserted": true,
+    "aux_pressed": false
+  }
+}

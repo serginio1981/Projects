@@ -1,0 +1,10 @@
+{
+  "event": "alarm",
+  "event_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+  "occurred_at": "2026-01-15T14:31:10Z",
+  "code": "peripheral_lost",
+  "severity": "critical",
+  "state": "raised",
+  "message": "No valid STATUS frame for more than 100 ms.",
+  "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10"
+}

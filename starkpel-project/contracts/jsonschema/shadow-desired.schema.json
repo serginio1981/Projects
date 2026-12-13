@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:shadow-desired",
+  "title": "Device shadow: desired state",
+  "description": "Data of the retained state/desired message (schema 'shadow-desired/1'), published by the cloud. It is always the complete desired state, never a partial update. The top level of this object is a declared extension point: a device ignores top-level members it does not know and lists their names in the reported state (desired_ignored_fields). Every nested object is closed.",
+  "type": "object",
+  "$comment": "extension-point: unknown top-level members are allowed, ignored by the device and reported in shadow-reported desired_ignored_fields.",
+  "additionalProperties": true,
+  "propertyNames": {
+    "pattern": "^[a-z][a-z0-9_]{0,47}(?!\\n)$"
+  },
+  "maxProperties": 32,
+  "required": [
+    "version",
+    "sim",
+    "telemetry",
+    "cases",
+    "software",
+    "tickets",
+    "revoked_ticket_ids",
+    "withdrawn_cases"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "description": "Version of the desired state of this device; the cloud increases it by at least 1 on every change and never reuses a value.",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "sim": {
+      "type": "object",
+      "description": "Simulation settings.",
+      "additionalProperties": false,
+      "required": [
+        "quality"
+      ],
+      "properties": {
+        "quality": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/quality"
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "description": "Telemetry settings.",
+      "additionalProperties": false,
+      "required": [
+        "period_s"
+      ],
+      "properties": {
+        "period_s": {
+          "type": "integer",
+          "description": "Period of telemetry/metrics and telemetry/latency messages, seconds. Default 10.",
+          "minimum": 1,
+          "maximum": 3600
+        }
+      }
+    },
+    "cases": {
+      "type": "array",
+      "description": "Cases that must be available on the device, at most one entry per case_id. A case that is not listed must be removed from the device (after the session that uses it, if any, has ended) and cannot be rehearsed.",
+      "items": {
+        "$ref": "urn:starkpel:contracts:v1:common#/$defs/case_ref"
+      },
+      "maxItems": 64
+    },
+    "software": {
+      "type": "object",
+      "description": "Software assignment.",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "target_version"
+      ],
+      "properties": {
+        "channel": {
+          "type": "string",
+          "description": "Release channel.",
+          "enum": [
+            "stable",
+            "beta",
+            "dev"
+          ]
+        },
+        "target_version": {
+          "description": "Version the device should run, or null to leave the installed version alone. A change of this value alone does not start an update; the cloud sends start_ota.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver"
+            }
+          ]
+        }
+      }
+    },
+    "tickets": {
+      "type": "array",
+      "description": "Rehearsal tickets issued for this device: signed envelopes whose payload is a rehearsal-ticket document. This list is the complete ticket store of the device: a ticket that is no longer listed is deleted from the device.",
+      "items": {
+        "$ref": "urn:starkpel:contracts:v1:signed-envelope"
+      },
+      "maxItems": 32
+    },
+    "revoked_ticket_ids": {
+      "type": "array",
+      "description": "Ids of tickets issued for this device that were revoked. A revoked ticket never authorises a session, whether or not it is still listed in 'tickets'. The cloud may drop an id once the not_after of that ticket has passed.",
+      "items": {
+        "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+      },
+      "maxItems": 1024,
+      "uniqueItems": true
+    },
+    "withdrawn_cases": {
+      "type": "array",
+      "description": "Case versions that were withdrawn after their clinical approval. The device must not start a session on a withdrawn case version, even with a ticket that is otherwise valid, and deletes its local copy. A withdrawn case version is never listed in 'cases'.",
+      "items": {
+        "type": "object",
+        "description": "One withdrawn case version.",
+        "additionalProperties": false,
+        "required": [
+          "case_id",
+          "case_version",
+          "withdrawn_at"
+        ],
+        "properties": {
+          "case_id": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+          },
+          "case_version": {
+            "type": "integer",
+            "description": "Case version.",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "withdrawn_at": {
+            "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+            "description": "When the case was withdrawn in the control plane."
+          }
+        }
+      },
+      "maxItems": 256
+    }
+  }
+}

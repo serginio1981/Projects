@@ -1,0 +1,12 @@
+{
+  "cmd_id": "f8eb0615-4293-4eaf-8031-5c6d7e8f9001",
+  "name": "start_ota",
+  "params": {
+    "manifest": {
+      "payload": "eyJvdGFfZm9ybWF0IjoxLCJyZWxlYXNlX2lkIjoiYzJkMWI3YTAtOWYzZS00YjdjLThhNTUtM2UxZjBkOWM4YjdhIiwiY29tcG9uZW50Ijoic3RhcmtwZWwtZWRnZSIsImNoYW5uZWwiOiJiZXRhIiwidmVyc2lvbiI6IjAuMi4wIiwidGFyZ2V0IjoieDg2XzY0LXVua25vd24tbGludXgtZ251IiwiYXJ0aWZhY3RzIjpbeyJuYW1lIjoic3RhcmtwZWwtZWRnZS0wLjIuMC5iaW4iLCJ1cmwiOiJodHRwczovL3VwZGF0ZXMuZXhhbXBsZS5pbnZhbGlkL3N0YXJrcGVsLWVkZ2UvMC4yLjAvc3RhcmtwZWwtZWRnZS0wLjIuMC5iaW4iLCJzaXplX2J5dGVzIjoxMDQ4NTc2LCJzaGEyNTYiOiJjY2JmYjRkY2JmN2YwNGI5OTNiN2ZmMmFiZDhkZWEzNDFjYjg5YzI5MDlhMTE0NzNjMDkyMDFjMGIxZmU1OGI3In1dLCJtaW5fY3VycmVudF92ZXJzaW9uIjoiMC4xLjAiLCJhbGxvd19kb3duZ3JhZGUiOmZhbHNlLCJpc3N1ZWRfYXQiOiIyMDI2LTAxLTEwVDEyOjAwOjAwWiIsIm5vdF9hZnRlciI6IjIwMjYtMDQtMTBUMTI6MDA6MDBaIn0",
+      "key_id": "test-vector-key-not-for-production"
+    }
+  },
+  "issued_at": "2026-01-15T09:00:00Z",
+  "expires_at": "2026-01-15T09:05:00Z"
+}

@@ -1,0 +1,26 @@
+{
+  "id": 1,
+  "kind": "wall_thickness",
+  "label": "Basal septum",
+  "definition_id": "septal_thickness_basal",
+  "landmark_id": null,
+  "points": [
+    [
+      0.012,
+      0.004,
+      -0.021
+    ],
+    [
+      0.027,
+      0.006,
+      -0.02
+    ]
+  ],
+  "value": 15.166,
+  "unit": "mm",
+  "mode": "rehearsal",
+  "phase": 0.0,
+  "topology_version": 0,
+  "tick": 1500,
+  "stale": false
+}

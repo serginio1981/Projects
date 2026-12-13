@@ -1,0 +1,49 @@
+# starkpel-edge: development configuration for the web simulator.
+#
+#   starkpel-edge run --config edge/config/dev-web-simulator.toml \
+#       --bundle /tmp/starkpel-ref/bundle --pubkey /tmp/starkpel-ref/public_key.json
+#
+# Relative paths in this file are resolved against this file's directory; --bundle and
+# --pubkey on the command line replace [case] and are resolved against the working directory.
+# Every number is a provisional design target, not a measured value.
+#
+# Development only: no rehearsal ticket is required and the operators below get a local
+# permit. The WebSocket protocol has no authentication, so the server listens on loopback.
+
+[server]
+bind = "127.0.0.1:8765"
+max_connections = 16
+
+[rt]
+max_catchup_steps = 2
+
+[io]
+# Hands come from the `controller` connection (`hand_frame`).
+hands = "websocket"
+# The `peripheral_state` messages of the controller drive the switches of a node simulated
+# in Rust, read through the serial protocol of starkpel-hid (the same path as the pedal).
+peripheral = "sim_node"
+
+[case]
+# Replace with --bundle / --pubkey, or write the paths here.
+# bundle_dir = "/tmp/starkpel-ref/bundle"
+# pubkey = "/tmp/starkpel-ref/public_key.json"
+
+[runtime.rates]
+tick_rate_hz = 120
+frame_rate_hz = 60
+
+[runtime.session]
+ticket_required = false
+
+[[runtime.session.dev_authorized_users]]
+user_id = "operator-1"
+role = "surgeon"
+
+[[runtime.session.dev_authorized_users]]
+user_id = "operator-2"
+role = "surgeon"
+
+[runtime.paths]
+sessions_dir = "/tmp/starkpel-edge-dev/sessions"
+cases_dir = "/tmp/starkpel-edge-dev/cases"

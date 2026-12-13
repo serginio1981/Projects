@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:deid-attestation",
+  "title": "De-identification attestation",
+  "description": "Statement, produced inside the source institution by the case-preparation pipeline, that the imaging study a case was built from went through the pipeline's de-identification step before anything left the institution. The step implements a declared subset of the DICOM basic application level confidentiality profile; it is not a complete or validated implementation, and this attestation is not a guarantee of anonymity. It contains no patient data and no personal names.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "attestation_format",
+    "attestation_id",
+    "performed_at",
+    "performed_on_premises",
+    "tool",
+    "profile",
+    "input",
+    "actions",
+    "burned_in_annotations",
+    "report_sha256",
+    "limitations"
+  ],
+  "properties": {
+    "attestation_format": {
+      "const": 1,
+      "description": "Format version of this document."
+    },
+    "attestation_id": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/uuid"
+    },
+    "performed_at": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "When the de-identification finished."
+    },
+    "performed_on_premises": {
+      "const": true,
+      "description": "The de-identification ran inside the source institution before any upload. A document with any other value is not an attestation."
+    },
+    "tool": {
+      "type": "object",
+      "description": "Software that performed the step.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Tool name.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "version": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver"
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "description": "Rule set that was applied.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "validated"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the rule set.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "version": {
+          "type": "string",
+          "description": "Version of the rule set.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "validated": {
+          "const": false,
+          "description": "The rule set has not been validated against the full confidentiality profile."
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "description": "What was processed. Counts only; no identifiers of the study.",
+      "additionalProperties": false,
+      "required": [
+        "series_count",
+        "instance_count"
+      ],
+      "properties": {
+        "series_count": {
+          "type": "integer",
+          "description": "Number of series processed.",
+          "minimum": 1,
+          "maximum": 100000
+        },
+        "instance_count": {
+          "type": "integer",
+          "description": "Number of instances processed.",
+          "minimum": 1,
+          "maximum": 10000000
+        }
+      }
+    },
+    "actions": {
+      "type": "object",
+      "description": "Summary of the actions applied.",
+      "additionalProperties": false,
+      "required": [
+        "attributes_removed",
+        "attributes_replaced",
+        "uids_remapped",
+        "private_attributes_removed",
+        "dates_shifted"
+      ],
+      "properties": {
+        "attributes_removed": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Total number of attributes removed."
+        },
+        "attributes_replaced": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Total number of attributes replaced by dummy values."
+        },
+        "uids_remapped": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Total number of unique identifiers replaced."
+        },
+        "private_attributes_removed": {
+          "type": "boolean",
+          "description": "All private attributes were removed."
+        },
+        "dates_shifted": {
+          "type": "boolean",
+          "description": "Dates were shifted by a per-study offset."
+        }
+      }
+    },
+    "burned_in_annotations": {
+      "type": "object",
+      "description": "Handling of pixel data that may contain burned-in text. Only the declared attribute is checked; pixels are not analysed.",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "instances_rejected"
+      ],
+      "properties": {
+        "check": {
+          "const": "declared_attribute_only",
+          "description": "Method used."
+        },
+        "instances_rejected": {
+          "$ref": "urn:starkpel:contracts:v1:common#/$defs/uint53",
+          "description": "Instances rejected because they declare burned-in annotations. They are not part of the output."
+        }
+      }
+    },
+    "report_sha256": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/sha256_hex",
+      "description": "SHA-256 of the detailed de-identification report kept inside the institution."
+    },
+    "limitations": {
+      "type": "array",
+      "description": "Known limitations of the step, in plain English.",
+      "items": {
+        "type": "string",
+        "description": "One limitation.",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "minItems": 1,
+      "maxItems": 32
+    }
+  }
+}

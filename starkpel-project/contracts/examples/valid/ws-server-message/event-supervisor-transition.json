@@ -1,0 +1,14 @@
+{
+  "type": "event",
+  "seq": 2471,
+  "t_ns": 19471000000,
+  "data": {
+    "kind": "supervisor_transition",
+    "tick": 2100,
+    "from": "active",
+    "to": "stopped",
+    "reasons": [
+      "stop_asserted"
+    ]
+  }
+}

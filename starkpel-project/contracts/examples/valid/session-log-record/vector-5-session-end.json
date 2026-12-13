@@ -1,0 +1,13 @@
+{
+  "seq": 5,
+  "t_ns": 7000000000,
+  "kind": "session_end",
+  "data": {
+    "tick": 840,
+    "reason": "shutdown",
+    "ended_at": "2026-01-15T14:30:02Z",
+    "record_count": 6,
+    "final_state_sha256": "8a736ebec7bb6cb202a5335d9d77f8ae1333300ae065bf17502e59b3163831fe"
+  },
+  "prev": "184b5cd530c0cecc7bdff7fb8129f882f3d98a1328bc2ad7446f89f22e865cab"
+}

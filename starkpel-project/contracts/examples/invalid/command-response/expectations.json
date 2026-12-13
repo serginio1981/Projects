@@ -1,0 +1,18 @@
+{
+  "accepted-with-finish-time.json": {
+    "pointer": "/finished_at",
+    "keyword": "type"
+  },
+  "succeeded-without-finish-time.json": {
+    "pointer": "/finished_at",
+    "keyword": "type"
+  },
+  "unknown-status.json": {
+    "pointer": "/status",
+    "keyword": "enum"
+  },
+  "code-with-spaces.json": {
+    "pointer": "/detail/code",
+    "keyword": "pattern"
+  }
+}

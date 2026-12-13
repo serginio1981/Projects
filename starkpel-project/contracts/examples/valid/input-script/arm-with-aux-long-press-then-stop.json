@@ -1,0 +1,84 @@
+{
+  "script_format": 1,
+  "name": "arm-and-stop",
+  "description": "Selects the resect tool, arms it with a long press of the auxiliary pedal, then asserts the stop (which disarms it).",
+  "hand_frame_rate_hz": 120,
+  "duration_ms": 4000,
+  "steps": [
+    {
+      "t_ms": 0,
+      "action": "open_session",
+      "operator_index": 0
+    },
+    {
+      "t_ms": 50,
+      "action": "command",
+      "command": {
+        "name": "set_mode",
+        "params": {
+          "mode": "rehearsal"
+        }
+      }
+    },
+    {
+      "t_ms": 100,
+      "action": "command",
+      "command": {
+        "name": "set_tool",
+        "params": {
+          "tool": "resect"
+        }
+      }
+    },
+    {
+      "t_ms": 200,
+      "action": "hand_pose",
+      "hand": "left",
+      "pose": "flat",
+      "position": [
+        -0.04,
+        0.2,
+        0.02
+      ],
+      "orientation": [
+        0.0,
+        0.0,
+        0.7071068,
+        0.7071068
+      ],
+      "interpolation": "step",
+      "confidence": 0.9
+    },
+    {
+      "t_ms": 500,
+      "action": "peripheral",
+      "aux": true
+    },
+    {
+      "t_ms": 1300,
+      "action": "peripheral",
+      "aux": false
+    },
+    {
+      "t_ms": 1500,
+      "action": "peripheral",
+      "clutch": true
+    },
+    {
+      "t_ms": 2500,
+      "action": "peripheral",
+      "stop": true,
+      "clutch": false
+    },
+    {
+      "t_ms": 3200,
+      "action": "peripheral",
+      "stop": false
+    },
+    {
+      "t_ms": 3500,
+      "action": "peripheral",
+      "connected": false
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "matrix-with-15-elements.json": {
+    "pointer": "/views/0/view",
+    "keyword": "minItems"
+  },
+  "format-version-2.json": {
+    "pointer": "/format_version",
+    "keyword": "const"
+  },
+  "unknown-clip-depth.json": {
+    "pointer": "/clip_depth",
+    "keyword": "enum"
+  },
+  "zero-columns.json": {
+    "pointer": "/quilt/params/columns",
+    "keyword": "minimum"
+  },
+  "zero-view-cone.json": {
+    "pointer": "/params/view_cone_rad",
+    "keyword": "exclusiveMinimum"
+  },
+  "missing-quilt.json": {
+    "pointer": "",
+    "keyword": "required"
+  }
+}

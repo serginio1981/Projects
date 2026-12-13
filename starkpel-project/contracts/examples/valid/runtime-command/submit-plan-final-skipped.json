@@ -1,0 +1,14 @@
+{
+  "name": "submit_plan",
+  "params": {
+    "stage": "final",
+    "plan": {
+      "skipped": true,
+      "approach": null,
+      "depth_mm": null,
+      "length_mm": null,
+      "width_mm": null,
+      "changed": null
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": 3,
+  "kind": "distance_to_landmark",
+  "label": null,
+  "definition_id": null,
+  "landmark_id": "conduction_zone",
+  "points": [
+    [
+      0.02,
+      0.005,
+      -0.02
+    ],
+    [
+      0.02206,
+      0.00294,
+      -0.02309
+    ]
+  ],
+  "value": 4.247,
+  "unit": "mm",
+  "mode": "rehearsal",
+  "phase": 0.0,
+  "topology_version": 3,
+  "tick": 2100,
+  "stale": true
+}

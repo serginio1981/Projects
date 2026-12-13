@@ -1,0 +1,14 @@
+{
+  "seq": 4,
+  "t_ns": 6000000000,
+  "kind": "state_hash",
+  "data": {
+    "tick": 720,
+    "sha256": "8a736ebec7bb6cb202a5335d9d77f8ae1333300ae065bf17502e59b3163831fe",
+    "particle_count": 4,
+    "tet_count": 1,
+    "removed_tet_count": 0,
+    "topology_version": 0
+  },
+  "prev": "f7a63ec505df30e488d4c3bc4c7b6fbb208f8c085fdc273fee1737d56ed4cf9c"
+}

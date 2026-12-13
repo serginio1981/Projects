@@ -1,0 +1,359 @@
+{
+  "bundle_format": 1,
+  "case_id": "0f8b6a52-7c1d-4e0a-b1b4-0c5a8f1d2e3f",
+  "case_version": 1,
+  "title": "Synthetic left-ventricle phantom with septal hypertrophy",
+  "created_at": "2026-01-12T10:00:00Z",
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic_phantom",
+    "generator": "starkpel-pipeline phantom",
+    "generator_version": "0.1.0"
+  },
+  "deid_attestation": null,
+  "units": "m",
+  "anatomy": {
+    "cycle": {
+      "phase_count": 20,
+      "cycle_duration_ms": 1000,
+      "phase_labels": [
+        {
+          "phase_index": 0,
+          "label": "end_diastole"
+        },
+        {
+          "phase_index": 7,
+          "label": "end_systole"
+        }
+      ]
+    },
+    "surfaces": [
+      {
+        "id": "lv_endocardium",
+        "label": "Left ventricular endocardium",
+        "positions": "lv_endo_positions",
+        "indices": "lv_endo_indices",
+        "display": {
+          "color": [
+            0.8,
+            0.25,
+            0.25
+          ],
+          "opacity": 1.0
+        }
+      },
+      {
+        "id": "wall_outer",
+        "label": "Outer wall surface",
+        "positions": "wall_outer_positions",
+        "indices": "wall_outer_indices",
+        "display": {
+          "color": [
+            0.85,
+            0.6,
+            0.55
+          ],
+          "opacity": 0.35
+        }
+      }
+    ]
+  },
+  "sim_region": {
+    "nodes": "sim_nodes",
+    "tetrahedra": "sim_tets",
+    "fixed_nodes": "sim_fixed",
+    "rest_phase_index": 0,
+    "replaces_surfaces": [
+      "wall_outer"
+    ],
+    "material": {
+      "model": "xpbd_isotropic",
+      "density_kg_m3": 1060.0,
+      "distance_compliance": 1e-07,
+      "volume_compliance": 1e-09,
+      "validated": true,
+      "note": "Placeholder values chosen for a stable demonstration; not measured on tissue."
+    }
+  },
+  "landmarks": [
+    {
+      "id": "aortic_annulus_ref",
+      "label": "Aortic annulus (reference)",
+      "role": "reference",
+      "kind": "advisory",
+      "geometry": {
+        "type": "polyline",
+        "points": [
+          [
+            0.012,
+            0.03,
+            0.0
+          ],
+          [
+            0.0,
+            0.03,
+            0.012
+          ],
+          [
+            -0.012,
+            0.03,
+            0.0
+          ],
+          [
+            0.0,
+            0.03,
+            -0.012
+          ]
+        ],
+        "closed": true
+      },
+      "uncertainty_margin_m": 0.0,
+      "origin": "synthetic",
+      "demo_value": true
+    },
+    {
+      "id": "conduction_zone",
+      "label": "Conduction tissue risk zone",
+      "role": "risk_structure",
+      "kind": "hard_limit",
+      "geometry": {
+        "type": "sphere",
+        "center": [
+          0.024,
+          0.001,
+          -0.026
+        ],
+        "radius_m": 0.004
+      },
+      "uncertainty_margin_m": 0.003,
+      "origin": "synthetic",
+      "demo_value": true
+    },
+    {
+      "id": "mitral_apparatus",
+      "label": "Mitral apparatus region",
+      "role": "risk_structure",
+      "kind": "advisory",
+      "geometry": {
+        "type": "point",
+        "position": [
+          -0.01,
+          -0.005,
+          0.015
+        ]
+      },
+      "uncertainty_margin_m": 0.008,
+      "origin": "synthetic",
+      "demo_value": true
+    }
+  ],
+  "procedure_template": {
+    "template_format": 1,
+    "template_id": "septal_myectomy",
+    "template_version": 1,
+    "title": "Septal myectomy rehearsal (demonstration template)",
+    "clinically_validated": false,
+    "tools_enabled": [
+      "navigate",
+      "clip",
+      "measure",
+      "annotate",
+      "retract",
+      "resect",
+      "incise"
+    ],
+    "rehearsal": {
+      "allowed": true,
+      "recommended_phase_index": 0,
+      "motion_scale": 0.5
+    },
+    "views": [
+      {
+        "id": "default",
+        "label": "Default",
+        "model_transform": {
+          "translation": [
+            0.0,
+            0.15,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": 1.0
+        }
+      },
+      {
+        "id": "outflow_tract",
+        "label": "Outflow tract",
+        "model_transform": {
+          "translation": [
+            0.0,
+            0.18,
+            0.02
+          ],
+          "rotation": [
+            0.0,
+            0.7071068,
+            0.0,
+            0.7071068
+          ],
+          "scale": 1.5
+        }
+      }
+    ],
+    "default_view": "default",
+    "steps": [
+      {
+        "id": "review_motion",
+        "title": "Review the motion",
+        "mode": "function",
+        "tool": "navigate",
+        "instructions": "Play the cycle and look at the outflow tract narrowing."
+      },
+      {
+        "id": "measure_septum",
+        "title": "Measure the septum",
+        "mode": "rehearsal",
+        "tool": "measure",
+        "instructions": "Take the basal septal thickness."
+      },
+      {
+        "id": "resect",
+        "title": "Rehearse the resection",
+        "mode": "rehearsal",
+        "tool": "resect",
+        "instructions": "Arm the tool, then mark and remove the planned volume."
+      }
+    ],
+    "measurement_definitions": [
+      {
+        "id": "septal_thickness_basal",
+        "label": "Basal septal thickness",
+        "kind": "wall_thickness",
+        "landmark_id": null,
+        "required_for_plan": true
+      },
+      {
+        "id": "resected_volume",
+        "label": "Resected volume",
+        "kind": "volume",
+        "landmark_id": null,
+        "required_for_plan": true
+      },
+      {
+        "id": "distance_to_conduction_zone",
+        "label": "Distance to the conduction zone",
+        "kind": "distance_to_landmark",
+        "landmark_id": "conduction_zone",
+        "required_for_plan": false
+      }
+    ],
+    "annotation_vocabulary": [
+      {
+        "id": "planned_entry",
+        "label": "Planned entry point",
+        "kind": "marker"
+      },
+      {
+        "id": "resection_area",
+        "label": "Resection area",
+        "kind": "region"
+      }
+    ],
+    "plan_approaches": [
+      {
+        "id": "transaortic",
+        "label": "Transaortic"
+      },
+      {
+        "id": "other",
+        "label": "Other"
+      }
+    ],
+    "warning_thresholds": {
+      "min_residual_thickness_mm": 8.0,
+      "demo_values": true
+    }
+  },
+  "blobs": {
+    "lv_endo_positions": {
+      "path": "blobs/lv_endo_positions.bin",
+      "dtype": "f32",
+      "shape": [
+        20,
+        2562,
+        3
+      ],
+      "byte_length": 614880,
+      "sha256": "d9062d4bb775533ff38311c75c04504cee5935771dfb963dbea2c9f7b9b78b6b"
+    },
+    "lv_endo_indices": {
+      "path": "blobs/lv_endo_indices.bin",
+      "dtype": "u32",
+      "shape": [
+        5120,
+        3
+      ],
+      "byte_length": 61440,
+      "sha256": "978795cc4f9e5b2b90baf50805c30c373dc8d8eb9f6b79074a426b1b7449d2bb"
+    },
+    "wall_outer_positions": {
+      "path": "blobs/wall_outer_positions.bin",
+      "dtype": "f32",
+      "shape": [
+        20,
+        2562,
+        3
+      ],
+      "byte_length": 614880,
+      "sha256": "16aff0c1b7bbb5bc5d9d6190f211df05bb3f16f2c9eea19b828b1b428dea6f61"
+    },
+    "wall_outer_indices": {
+      "path": "blobs/wall_outer_indices.bin",
+      "dtype": "u32",
+      "shape": [
+        5120,
+        3
+      ],
+      "byte_length": 61440,
+      "sha256": "de0ea70b20a603693f1fe812200f14486924510c86074b7af50fc199bbe4f137"
+    },
+    "sim_nodes": {
+      "path": "blobs/sim_nodes.bin",
+      "dtype": "f32",
+      "shape": [
+        1800,
+        3
+      ],
+      "byte_length": 21600,
+      "sha256": "0e8d3ad53106c47e21ff912a048f84588f8a19bfbd3dd579ae50bcf66e89729f"
+    },
+    "sim_tets": {
+      "path": "blobs/sim_tets.bin",
+      "dtype": "u32",
+      "shape": [
+        7200,
+        4
+      ],
+      "byte_length": 115200,
+      "sha256": "c2adc8f2899abe713219c60c88465c0f905b813bfe4d8562cf1bb8a606e7e650"
+    },
+    "sim_fixed": {
+      "path": "blobs/sim_fixed.bin",
+      "dtype": "u32",
+      "shape": [
+        240
+      ],
+      "byte_length": 960,
+      "sha256": "5b748fad00515dd339f0649195c0215c152cd3f500de7305d4a068734de811d1"
+    }
+  },
+  "signing": {
+    "key_id": "test-vector-key-not-for-production",
+    "algorithm": "ed25519"
+  }
+}

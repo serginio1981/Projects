@@ -1,0 +1,15 @@
+{
+  "type": "event",
+  "seq": 2289,
+  "t_ns": 19289000000,
+  "data": {
+    "kind": "command_result",
+    "tick": 1980,
+    "origin": "pedal",
+    "ref_seq": null,
+    "name": "arm_tool",
+    "status": "applied",
+    "reason": null,
+    "result": null
+  }
+}

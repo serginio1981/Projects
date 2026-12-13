@@ -1,0 +1,132 @@
+{
+  "template_format": 1,
+  "template_id": "septal_myectomy",
+  "template_version": 1,
+  "title": "Septal myectomy rehearsal (demonstration template)",
+  "clinically_validated": true,
+  "tools_enabled": [
+    "navigate",
+    "clip",
+    "measure",
+    "annotate",
+    "retract",
+    "resect",
+    "incise"
+  ],
+  "rehearsal": {
+    "allowed": true,
+    "recommended_phase_index": 0,
+    "motion_scale": 0.5
+  },
+  "views": [
+    {
+      "id": "default",
+      "label": "Default",
+      "model_transform": {
+        "translation": [
+          0.0,
+          0.15,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": 1.0
+      }
+    },
+    {
+      "id": "outflow_tract",
+      "label": "Outflow tract",
+      "model_transform": {
+        "translation": [
+          0.0,
+          0.18,
+          0.02
+        ],
+        "rotation": [
+          0.0,
+          0.7071068,
+          0.0,
+          0.7071068
+        ],
+        "scale": 1.5
+      }
+    }
+  ],
+  "default_view": "default",
+  "steps": [
+    {
+      "id": "review_motion",
+      "title": "Review the motion",
+      "mode": "function",
+      "tool": "navigate",
+      "instructions": "Play the cycle and look at the outflow tract narrowing."
+    },
+    {
+      "id": "measure_septum",
+      "title": "Measure the septum",
+      "mode": "rehearsal",
+      "tool": "measure",
+      "instructions": "Take the basal septal thickness."
+    },
+    {
+      "id": "resect",
+      "title": "Rehearse the resection",
+      "mode": "rehearsal",
+      "tool": "resect",
+      "instructions": "Arm the tool, then mark and remove the planned volume."
+    }
+  ],
+  "measurement_definitions": [
+    {
+      "id": "septal_thickness_basal",
+      "label": "Basal septal thickness",
+      "kind": "wall_thickness",
+      "landmark_id": null,
+      "required_for_plan": true
+    },
+    {
+      "id": "resected_volume",
+      "label": "Resected volume",
+      "kind": "volume",
+      "landmark_id": null,
+      "required_for_plan": true
+    },
+    {
+      "id": "distance_to_conduction_zone",
+      "label": "Distance to the conduction zone",
+      "kind": "distance_to_landmark",
+      "landmark_id": "conduction_zone",
+      "required_for_plan": false
+    }
+  ],
+  "annotation_vocabulary": [
+    {
+      "id": "planned_entry",
+      "label": "Planned entry point",
+      "kind": "marker"
+    },
+    {
+      "id": "resection_area",
+      "label": "Resection area",
+      "kind": "region"
+    }
+  ],
+  "plan_approaches": [
+    {
+      "id": "transaortic",
+      "label": "Transaortic"
+    },
+    {
+      "id": "other",
+      "label": "Other"
+    }
+  ],
+  "warning_thresholds": {
+    "min_residual_thickness_mm": 8.0,
+    "demo_values": true
+  }
+}

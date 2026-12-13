@@ -1,0 +1,39 @@
+# starkpel-edge: development configuration with the IoT agent and a local MQTT broker.
+#
+#   starkpel-edge keys csr --tenant tenant-dev --device edge-dev-01 --out-dir /tmp/starkpel-agent-dev/keys
+#   starkpel-edge run --config edge/config/agent-dev.toml --bundle <bundle dir> --pubkey <key>
+#
+# The runtime does not depend on the broker: without one it starts, serves clients and runs
+# the loop; the agent keeps retrying in the background. Plain TCP without TLS is for a broker
+# on this machine only. With ticket_required = true a session starts only with a valid
+# rehearsal ticket received by the agent; tickets need a trusted wall clock (see
+# clock_rtc_backed) and the ticket signing key among trusted_keys.
+# Every number is a provisional design target, not a measured value.
+
+[server]
+bind = "127.0.0.1:8765"
+
+[io]
+hands = "websocket"
+peripheral = "sim_node"
+
+[runtime.session]
+ticket_required = true
+
+[runtime.paths]
+sessions_dir = "/tmp/starkpel-agent-dev/sessions"
+cases_dir = "/tmp/starkpel-agent-dev/cases"
+
+[agent]
+enabled = true
+tenant_id = "tenant-dev"
+device_id = "edge-dev-01"
+data_dir = "/tmp/starkpel-agent-dev/agent"
+mqtt_host = "127.0.0.1"
+mqtt_port = 1883
+permit_refresh_ms = 2000
+clock_rtc_backed = false
+# [[agent.trusted_keys]]
+# key_id = "tenant-dev-tickets"
+# public_key_hex = "<64 hexadecimal characters>"
+# usages = ["ticket"]

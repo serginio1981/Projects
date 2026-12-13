@@ -1,0 +1,18 @@
+{
+  "cpu-load-above-one.json": {
+    "pointer": "/system/cpu_load_ratio",
+    "keyword": "maximum"
+  },
+  "negative-counter.json": {
+    "pointer": "/runtime/ticks_total",
+    "keyword": "minimum"
+  },
+  "ws-clients-as-string.json": {
+    "pointer": "/runtime/ws_clients",
+    "keyword": "type"
+  },
+  "missing-mqtt.json": {
+    "pointer": "",
+    "keyword": "required"
+  }
+}

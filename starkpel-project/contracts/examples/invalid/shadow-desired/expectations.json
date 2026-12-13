@@ -1,0 +1,26 @@
+{
+  "version-zero.json": {
+    "pointer": "/version",
+    "keyword": "minimum"
+  },
+  "unknown-quality.json": {
+    "pointer": "/sim/quality",
+    "keyword": "enum"
+  },
+  "nested-unknown-member.json": {
+    "pointer": "/sim",
+    "keyword": "additionalProperties"
+  },
+  "ticket-with-padding.json": {
+    "pointer": "/tickets/0/sig",
+    "keyword": "pattern"
+  },
+  "uppercase-extension-member.json": {
+    "pointer": "",
+    "keyword": "pattern"
+  },
+  "missing-withdrawn-cases.json": {
+    "pointer": "",
+    "keyword": "required"
+  }
+}

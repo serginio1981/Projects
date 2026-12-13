@@ -1,0 +1,17 @@
+{
+  "type": "event",
+  "seq": 41,
+  "t_ns": 17041000000,
+  "data": {
+    "kind": "command_result",
+    "tick": 600,
+    "origin": "ws",
+    "ref_seq": 12,
+    "name": "start_session",
+    "status": "applied",
+    "reason": null,
+    "result": {
+      "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": 2,
+  "kind": "volume",
+  "label": "Resected volume",
+  "definition_id": "resected_volume",
+  "landmark_id": null,
+  "points": [
+    [
+      0.012,
+      0.004,
+      -0.021
+    ],
+    [
+      0.027,
+      0.006,
+      -0.02
+    ]
+  ],
+  "value": 2150.0,
+  "unit": "mm3",
+  "mode": "rehearsal",
+  "phase": 0.0,
+  "topology_version": 3,
+  "tick": 2040,
+  "stale": false
+}

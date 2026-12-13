@@ -1,0 +1,11 @@
+{
+  "window_start": "2026-01-15T08:01:00Z",
+  "window_s": 10,
+  "session_id": null,
+  "stages": [],
+  "targets": {
+    "runtime_p95_us": 10000,
+    "end_to_end_p95_us": 80000
+  },
+  "runtime_target_met": null
+}

@@ -1,0 +1,10 @@
+{
+  "event": "session_ended",
+  "event_id": "f2b3c4d5-e6f7-4081-92a3-b4c5d6e7f809",
+  "occurred_at": "2026-01-15T14:33:00Z",
+  "session_id": "5b0e0c1e-3f6a-4c58-9a51-7d7a1c2f9e10",
+  "reason": "completed",
+  "duration_s": 180.0,
+  "record_count": 1,
+  "last_record_sha256": "6ff55eb1c0a17c8f799385f3ab90adc9bb346441f26a322fb6acdcc818d063ca"
+}

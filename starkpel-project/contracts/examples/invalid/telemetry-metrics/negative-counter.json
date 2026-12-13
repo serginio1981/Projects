@@ -1,0 +1,36 @@
+{
+  "period_s": 10,
+  "uptime_s": 3050,
+  "system": {
+    "cpu_load_ratio": 0.41,
+    "mem_used_bytes": 6200000000,
+    "mem_total_bytes": 32000000000,
+    "temperature_c": 61.5
+  },
+  "runtime": {
+    "state": "session_active",
+    "ticks_total": -5,
+    "tick_overruns_total": 3,
+    "frames_emitted_total": 183000,
+    "ws_clients": 2
+  },
+  "tracking": {
+    "hand_frames_total": 182400,
+    "tracking_losses_total": 4
+  },
+  "peripheral": {
+    "connected": true,
+    "frames_ok_total": 152340,
+    "frames_rejected_total": 2,
+    "link_losses_total": 0
+  },
+  "queue": {
+    "pending_messages": 0,
+    "pending_bytes": 0,
+    "dropped_total": 0
+  },
+  "mqtt": {
+    "reconnects_total": 1,
+    "discarded_total": 0
+  }
+}

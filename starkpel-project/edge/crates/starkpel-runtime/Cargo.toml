@@ -1,0 +1,52 @@
+[package]
+name = "starkpel-runtime"
+description = "Fixed-step real-time loop, adapters, session recorder and WebSocket server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Part A of this library is the deterministic engine, the recorder, the replayer, the latency
+# probes and the single-threaded runner. Part B (`edge` module and the `starkpel-edge`
+# binary) adds the real-time thread, the WebSocket/HTTP server, the peripheral link and the
+# IoT agent.
+[dependencies]
+starkpel-core.workspace = true
+starkpel-gesture.workspace = true
+starkpel-sim.workspace = true
+starkpel-scene.workspace = true
+starkpel-lightfield.workspace = true
+starkpel-hid.workspace = true
+starkpel-agent.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+glam.workspace = true
+sha2.workspace = true
+hex.workspace = true
+toml.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+axum.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+# Splitting the WebSocket into a reader and a writer task (`StreamExt::split` needs `sink`).
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+
+[dev-dependencies]
+starkpel-scene = { workspace = true, features = ["test-support"] }
+jsonschema.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+rumqttd.workspace = true
+rumqttc.workspace = true
+# WebSocket client of the protocol tests; the same version axum's `ws` feature uses.
+tokio-tungstenite = "0.29"
+
+[[bin]]
+name = "starkpel-edge"
+path = "src/bin/starkpel-edge.rs"

@@ -1,0 +1,28 @@
+{
+  "template_format": 1,
+  "template_id": "anatomy_review",
+  "template_version": 2,
+  "title": "Anatomy review without rehearsal",
+  "clinically_validated": false,
+  "tools_enabled": [
+    "navigate",
+    "clip",
+    "measure",
+    "annotate"
+  ],
+  "rehearsal": {
+    "allowed": false,
+    "recommended_phase_index": 0,
+    "motion_scale": 1.0
+  },
+  "views": [],
+  "default_view": null,
+  "steps": [],
+  "measurement_definitions": [],
+  "annotation_vocabulary": [],
+  "plan_approaches": [],
+  "warning_thresholds": {
+    "min_residual_thickness_mm": null,
+    "demo_values": true
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:starkpel:contracts:v1:presence",
+  "title": "MQTT presence data",
+  "description": "Data of the retained presence message (schema 'presence/1'). The 'offline' message with reason connection_lost is registered as the MQTT Last Will when the device connects, so its envelope 'ts' is the connection time, not the time of the loss.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "reason",
+    "connected_at",
+    "agent_version"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "description": "Whether the device is connected to the broker.",
+      "enum": [
+        "online",
+        "offline"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "description": "connected: published after a successful connection. graceful_shutdown: published by the device just before it disconnects on purpose. connection_lost: published by the broker as Last Will.",
+      "enum": [
+        "connected",
+        "graceful_shutdown",
+        "connection_lost"
+      ]
+    },
+    "connected_at": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/rfc3339_utc",
+      "description": "Time at which the MQTT connection this message refers to was established. Together with the envelope boot_id it identifies the connection."
+    },
+    "agent_version": {
+      "$ref": "urn:starkpel:contracts:v1:common#/$defs/semver",
+      "description": "Version of the device agent."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "online"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "const": "connected"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "reason": {
+            "enum": [
+              "graceful_shutdown",
+              "connection_lost"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

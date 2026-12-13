@@ -1,0 +1,11 @@
+{
+  "type": "event",
+  "seq": 3000,
+  "t_ns": 20000000000,
+  "data": {
+    "kind": "operator_changed",
+    "tick": 3600,
+    "from": "user-0001",
+    "to": "user-0002"
+  }
+}

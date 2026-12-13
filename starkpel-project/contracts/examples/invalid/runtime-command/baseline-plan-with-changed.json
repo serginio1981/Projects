@@ -1,0 +1,14 @@
+{
+  "name": "submit_plan",
+  "params": {
+    "stage": "baseline",
+    "plan": {
+      "skipped": false,
+      "approach": "transaortic",
+      "depth_mm": 10.0,
+      "length_mm": 35.0,
+      "width_mm": 12.0,
+      "changed": true
+    }
+  }
+}

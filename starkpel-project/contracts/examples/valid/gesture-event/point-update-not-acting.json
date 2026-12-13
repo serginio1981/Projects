@@ -1,0 +1,23 @@
+{
+  "gesture_id": 12,
+  "gesture": "point",
+  "phase": "update",
+  "hand": "left",
+  "tick": 1900,
+  "frame_id": 946,
+  "t_capture_ns": 15833333333,
+  "confidence": 0.9,
+  "acting": false,
+  "position": [
+    -0.05,
+    0.21,
+    0.02
+  ],
+  "params": {
+    "direction": [
+      0.0,
+      -0.1736482,
+      -0.9848078
+    ]
+  }
+}

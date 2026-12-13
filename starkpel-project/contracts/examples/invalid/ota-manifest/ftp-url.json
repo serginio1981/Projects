@@ -1,0 +1,20 @@
+{
+  "ota_format": 1,
+  "release_id": "c2d1b7a0-9f3e-4b7c-8a55-3e1f0d9c8b7a",
+  "component": "starkpel-edge",
+  "channel": "beta",
+  "version": "0.2.0",
+  "target": "x86_64-unknown-linux-gnu",
+  "artifacts": [
+    {
+      "name": "starkpel-edge-0.2.0.bin",
+      "url": "ftp://updates.example.invalid/starkpel-edge.bin",
+      "size_bytes": 1048576,
+      "sha256": "ccbfb4dcbf7f04b993b7ff2abd8dea341cb89c2909a11473c09201c0b1fe58b7"
+    }
+  ],
+  "min_current_version": "0.1.0",
+  "allow_downgrade": false,
+  "issued_at": "2026-01-10T12:00:00Z",
+  "not_after": "2026-04-10T12:00:00Z"
+}

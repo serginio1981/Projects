@@ -1,0 +1,16 @@
+{
+  "cmd_id": "d6c9e4f3-2071-4c8d-ae1f-3a4b5c6d7e8f",
+  "status": "failed",
+  "detail": {
+    "code": "self_test_failed",
+    "message": "1 of 3 tests failed",
+    "result": {
+      "tests": {
+        "peripheral": "fail",
+        "storage": "pass",
+        "clock": "pass"
+      }
+    }
+  },
+  "finished_at": "2026-01-15T09:00:07Z"
+}

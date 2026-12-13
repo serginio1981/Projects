@@ -1,0 +1,18 @@
+{
+  "type": "hello",
+  "seq": 0,
+  "t_ns": 1200000000,
+  "data": {
+    "protocol": "starkpel-ws",
+    "protocol_versions": [],
+    "client": {
+      "name": "starkpel-simulator",
+      "version": "0.1.0"
+    },
+    "role": "controller",
+    "binary": {
+      "particle_positions": true,
+      "surface_topology": true
+    }
+  }
+}

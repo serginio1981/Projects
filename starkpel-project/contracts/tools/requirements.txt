@@ -1,0 +1,5 @@
+# Dependencies of contracts/tools (validate.py, gen_vectors.py, gen_examples.py).
+# Versions below are the ones the tools were run with in the build environment (Python 3.13).
+jsonschema>=4.23,<5
+referencing>=0.35
+cryptography>=42
