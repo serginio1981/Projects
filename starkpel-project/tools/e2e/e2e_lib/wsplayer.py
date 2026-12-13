@@ -52,7 +52,7 @@ class Controller:
         return time.monotonic_ns() - self._t0
 
     async def connect(self, url: str, timeout_s: float = 10.0) -> dict[str, Any]:
-        self.ws = await connect(url, max_size=32 * 1024 * 1024, open_timeout=timeout_s)
+        self.ws = await connect(url, max_size=32 * 1024 * 1024, open_timeout=timeout_s, proxy=None)
         await self._send("hello", {"protocol": "starkpel-ws", "protocol_versions": [1],
                                    "client": {"name": "starkpel-e2e", "version": "0.1.0"}, "role": "controller",
                                    "binary": {"particle_positions": False, "surface_topology": False}})

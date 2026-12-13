@@ -33,11 +33,16 @@ fn an_observer_at_the_eye_of_a_view_gets_that_view() {
         let offsets = expected_offsets(&params);
         for view in rig.views(ClipDepthRange::ZeroToOne) {
             // Through the angle reported with the view...
-            assert_eq!(rig.view_for_observer_angle(view.angle_rad), Some(view.index));
+            assert_eq!(
+                rig.view_for_observer_angle(view.angle_rad),
+                Some(view.index)
+            );
             // ...and through world-space geometry: the angle between the
             // display axis and the direction focal-plane centre -> eye.
             let to_eye = reference.eye(offsets[view.index as usize]) - reference.focal_center();
-            let angle = to_eye.dot(reference.right).atan2(to_eye.dot(reference.back));
+            let angle = to_eye
+                .dot(reference.right)
+                .atan2(to_eye.dot(reference.back));
             // The outermost eyes of an edge-aligned rig sit exactly on the
             // closed cone edge; nudge by one f32 rounding so that the cast
             // cannot push the angle outside.
@@ -233,23 +238,41 @@ fn exact_ties_resolve_to_the_higher_index() {
         for view_count in [2_u32, 4, 8, 64, 1024] {
             let rig = rig(view_count, 1.0, spacing, placement);
             let what = format!("{spacing:?}/{placement:?}, {view_count} views");
-            assert_eq!(rig.view_for_observer_angle(0.0), Some(view_count / 2), "{what}");
-            assert_eq!(rig.view_for_observer_angle(-0.0), Some(view_count / 2), "{what}");
+            assert_eq!(
+                rig.view_for_observer_angle(0.0),
+                Some(view_count / 2),
+                "{what}"
+            );
+            assert_eq!(
+                rig.view_for_observer_angle(-0.0),
+                Some(view_count / 2),
+                "{what}"
+            );
         }
     }
     // Three edge-aligned views in a cone of 1 rad: eyes at -0.5, 0 and 0.5,
     // boundaries at -0.25 and +0.25.
     let three = rig(3, 1.0, ViewSpacing::EqualAngle, ViewPlacement::EdgeAligned);
-    assert_eq!(three.observer_zone_edges_rad(), vec![-0.5, -0.25, 0.25, 0.5]);
+    assert_eq!(
+        three.observer_zone_edges_rad(),
+        vec![-0.5, -0.25, 0.25, 0.5]
+    );
     assert_eq!(three.view_for_observer_angle(-0.25), Some(1));
     assert_eq!(three.view_for_observer_angle(next_down(-0.25)), Some(0));
     assert_eq!(three.view_for_observer_angle(0.25), Some(2));
     assert_eq!(three.view_for_observer_angle(next_down(0.25)), Some(1));
     // Four zone-centred views in a cone of 2 rad: zones of 0.5 rad.
     let four = rig(4, 2.0, ViewSpacing::EqualAngle, ViewPlacement::ZoneCentered);
-    assert_eq!(four.observer_zone_edges_rad(), vec![-1.0, -0.5, 0.0, 0.5, 1.0]);
+    assert_eq!(
+        four.observer_zone_edges_rad(),
+        vec![-1.0, -0.5, 0.0, 0.5, 1.0]
+    );
     for (angle, view) in [(-1.0, 0), (-0.5, 1), (0.0, 2), (0.5, 3), (1.0, 3)] {
-        assert_eq!(four.view_for_observer_angle(angle), Some(view), "angle {angle}");
+        assert_eq!(
+            four.view_for_observer_angle(angle),
+            Some(view),
+            "angle {angle}"
+        );
     }
     assert_eq!(four.view_for_observer_angle(next_down(-0.5)), Some(0));
     assert_eq!(four.view_for_observer_angle(next_down(0.5)), Some(2));

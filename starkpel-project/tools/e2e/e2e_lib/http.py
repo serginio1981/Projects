@@ -32,6 +32,11 @@ class ApiError(RuntimeError):
         self.response = response
 
 
+#: Loopback only: never route the demonstration's requests through a proxy from the environment
+#: (``HTTP_PROXY`` without a matching ``NO_PROXY`` would send them elsewhere).
+_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class Api:
     """JSON client bound to one base URL (``http://127.0.0.1:<port>``)."""
 
@@ -55,7 +60,7 @@ class Api:
             all_headers.update(headers)
         req = urllib.request.Request(self.base_url + path, data=data, method=method, headers=all_headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            with _OPENER.open(req, timeout=self.timeout_s) as resp:
                 response = Response(resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read())
         except urllib.error.HTTPError as err:
             response = Response(err.code, {k.lower(): v for k, v in err.headers.items()}, err.read())

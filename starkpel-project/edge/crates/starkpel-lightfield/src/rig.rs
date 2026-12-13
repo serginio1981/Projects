@@ -324,12 +324,7 @@ impl ViewRig {
         if norm == 0.0 {
             return Err(RigError::ZeroOrientation);
         }
-        let basis = DMat3::from_quat(DQuat::from_xyzw(
-            qx / norm,
-            qy / norm,
-            qz / norm,
-            qw / norm,
-        ));
+        let basis = DMat3::from_quat(DQuat::from_xyzw(qx / norm, qy / norm, qz / norm, qw / norm));
         let (right, up, back) = (basis.x_axis, basis.y_axis, basis.z_axis);
         let position = params.center_pose.position.as_dvec3();
 

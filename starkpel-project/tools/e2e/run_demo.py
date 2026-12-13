@@ -24,6 +24,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -195,7 +196,6 @@ class Demo:
             self.tokens[who] = self.issuer.token(sub, [role], TENANT)
             api.get(f"{API}/tenant", self.tok(who))  # the first request makes the user known in the tenant
         self.tokens["b-admin"] = self.issuer.token("admin-e2e-b", ["tenant_admin"], OTHER_TENANT)
-        self.tokens["b-engineer"] = self.issuer.token("engineer-e2e-b", ["case_engineer"], OTHER_TENANT)
         res.details["users"] = self.users
 
     def pipeline_and_case(self, res: Any) -> None:
@@ -283,6 +283,8 @@ class Demo:
             "[io]", 'hands = "websocket"', 'peripheral = "tcp"',
             f'peripheral_tcp_addr = "127.0.0.1:{self.state["pedal_port"]}"', "",
             "[runtime.session]", "ticket_required = true", "",
+            "# a state_hash on every tick, so that the replay compares every tick of the live session",
+            "[runtime.recording]", "state_hash_every_ticks = 1", "",
             "[runtime.paths]", f'sessions_dir = "{base / "sessions"}"', f'cases_dir = "{base / "cases"}"', "",
         ]
         if with_bundle:
@@ -348,6 +350,10 @@ class Demo:
             body["not_before"] = utc_iso(not_before)
         return self.a().post(f"{API}/tickets", self.tok("admin"), body).json()
 
+    def online(self) -> bool:
+        device = self.a().get(f"{API}/devices/{DEVICE}", self.tok("admin")) or {}
+        return (device.get("presence") or {}).get("status") == "online"
+
     def reported_ticket(self, ticket_id: str) -> dict[str, Any] | None:
         tickets = (self.shadow().get("reported") or {}).get("tickets") or []
         return next((t for t in tickets if t.get("ticket_id") == ticket_id), None)
@@ -368,9 +374,7 @@ class Demo:
             check(case.get("manifest_sha256") == self.state["manifest_sha"],
                   f"the runtime announced another case: {case}")
             check((hello.get("session") or {}).get("ticket_required") is True, "the runtime does not require tickets")
-            wait_until(lambda: (self.a().get(f"{API}/devices/{DEVICE}", self.tok("admin")) or {}).get("presence")
-                       not in (None, "offline", "unknown"), 30, "the device presence to reach the control plane",
-                       interval_s=0.5)
+            wait_until(self.online, 30, "the device presence (online) to reach the control plane")
             # negative: an expired ticket does not authorize a session. The control plane does not send
             # tickets that have already expired, so this one is still valid for a few seconds when it
             # reaches the table and expires there before the session is requested.
@@ -439,6 +443,9 @@ class Demo:
         records = chain.parsed
         kinds = {r["kind"] for r in records}
         check(kinds >= EXPECTED_KINDS, f"record types missing from the log: {sorted(EXPECTED_KINDS - kinds)}")
+        schema_errors = session_log_schema_errors(records)
+        res.details["schema_errors"] = schema_errors[:20]
+        check(not schema_errors, f"records that do not validate against session-log-record: seq {schema_errors[:10]}")
         self.state["live_log"] = path
         self.state["live_records"] = records
         facts = analyse_log(records)
@@ -450,8 +457,14 @@ class Demo:
         check(facts["stop_intervals"], "the stop was never asserted in the log")
         check(any(to == "stopped" and "stop_asserted" in (reasons or []) for _, to, reasons in facts["supervisor"]),
               f"the supervisor did not go to stopped on the stop: {facts['supervisor']}")
+        check(facts["stop_with_clutch_pressed"],
+              "the stop was asserted with the clutch released: the clutch alone would have ended the stroke, "
+              "so the log cannot show that the stop froze the simulation")
         check(facts["removed_during_stop"] == 0,
               f"tetrahedra were removed while the stop was active: {facts['removed_during_stop']}")
+        check(facts["state_changes_during_stop"] == 0,
+              f"the simulation state changed while the stop was active: {facts['state_changes_during_stop']} state "
+              "hashes differ from the state at the stop")
         check(facts["measurements"], "no distance measurement in the log")
         self.report.measured.update(removed_volume_mm3=facts["removed_volume_mm3"],
                                     residual_thickness_mm=facts.get("residual_thickness_mm"),
@@ -468,11 +481,13 @@ class Demo:
         out = done.stdout.strip()
         doc = json.loads(out[out.index("{"):]) if "{" in out else {}
         res.details["replay"] = {k: v for k, v in doc.items() if not isinstance(v, list | dict)}
+        self.report.measured[f"replay_{log_key}_hashes_compared"] = doc.get("hashes_compared")
         res.details["replay_exit_code"] = done.returncode
         self.report.measured[f"replay_{log_key}_s"] = round(elapsed, 2)
         check(done.returncode == 0, f"replay failed ({done.returncode}): {(done.stdout + done.stderr)[-1200:]}")
-        check(doc.get("matches") is True or (doc.get("divergences") == 0 if "divergences" in doc else False),
+        check(doc.get("matches") is True and doc.get("hash_divergences") == 0 and doc.get("final_hash_matches") is True,
               f"replay does not reproduce the state hashes: {out[:800]}")
+        check((doc.get("hashes_compared") or 0) > 100, f"too few state hashes compared: {doc.get('hashes_compared')}")
 
     def upload_and_summary(self, res: Any) -> None:
         api, sid = self.a(), self.state["session_id"]
@@ -499,7 +514,8 @@ class Demo:
                                                                    "duration_s", "plan", "removed", "actions",
                                                                    "warnings_by_code", "tools_used")}
         res.details["plan_summary"]["distances_mm"] = distances
-        local = self.state["live_facts"]
+        local = self.state.get("live_facts")
+        check(local is not None, "step 11 did not analyse the live session log")
         check(removed is not None and abs(removed - local["removed_volume_mm3"]) < 1e-9 * max(1.0, removed),
               f"plan summary removed volume {removed} differs from the log ({local['removed_volume_mm3']})")
         check(sorted(round(d, 3) for d in distances) == sorted(local["measurements"]),
@@ -513,7 +529,7 @@ class Demo:
         api = self.a()
         device = api.get(f"{API}/devices/{DEVICE}", self.tok("admin"))
         res.details["device"] = {k: device.get(k) for k in ("status", "presence", "last_seen_at", "peripheral")}
-        check(device.get("presence") not in (None, "offline", "unknown"), f"presence did not arrive: {device}")
+        check((device.get("presence") or {}).get("status") == "online", f"presence did not arrive: {device}")
         lat = wait_until(lambda: (api.get(f"{API}/devices/{DEVICE}/telemetry/latency", self.tok("admin")) or {}).get(
             "items"), 45, "latency telemetry in the control plane", interval_s=1.0)
         res.details["latency_items"] = len(lat)
@@ -561,25 +577,50 @@ class Demo:
         res.details["publish_to_other_tenant_device"] = r.status
         check(r.status in (403, 404), f"a case was published to a device of another tenant: HTTP {r.status}")
 
-    def headless(self, res: Any) -> None:
-        out = self.work / "headless" / "session.jsonl"
+    def headless_run(self, name: str, script: Path) -> tuple[sessionlog.ChainResult, dict[str, Any]]:
+        out = self.work / "headless" / f"{name}.jsonl"
         out.parent.mkdir(parents=True, exist_ok=True)
         t0 = time.monotonic()
-        done = self.edge("headless", "run", "--headless", "--config", HEADLESS_CONFIG, "--script", SCRIPT,
-                         "--bundle", self.state["store_bundle"], "--pubkey", self.state["pubkey"],
-                         "--session-out", out)
-        self.report.measured["headless_script_s"] = round(time.monotonic() - t0, 2)
+        self.edge(name, "run", "--headless", "--config", HEADLESS_CONFIG, "--script", script,
+                  "--bundle", self.state["store_bundle"], "--pubkey", self.state["pubkey"], "--session-out", out)
+        self.report.measured[f"{name}_s"] = round(time.monotonic() - t0, 2)
         chain = sessionlog.verify_chain(out.read_bytes())
-        check(chain.verdict == "complete", f"headless log chain: {chain.summary()}")
-        facts = analyse_log(chain.parsed)
-        res.details.update(chain=chain.summary(), **{k: facts[k] for k in ("removed_volume_mm3", "measurements",
-                                                                            "stop_intervals", "removed_during_stop")})
-        check(facts["removed_during_stop"] == 0, "tetrahedra removed during the stop (headless)")
+        check(chain.verdict == "complete", f"{name} log chain: {chain.summary()}")
+        schema_errors = session_log_schema_errors(chain.parsed)
+        check(not schema_errors, f"{name}: records that do not validate against session-log-record: "
+                                 f"seq {schema_errors[:10]}")
         rejected = [r for r in chain.parsed if r["kind"] == "command" and r["data"].get("status") != "applied"]
-        check(not rejected, f"commands rejected in the headless run: {rejected[:2]}")
+        check(not rejected, f"commands rejected in the {name} run: {rejected[:2]}")
+        return chain, analyse_log(chain.parsed)
+
+    def headless(self, res: Any) -> None:
+        chain, facts = self.headless_run("headless_script", SCRIPT)
+        self.state["headless_log"] = self.work / "headless" / "headless_script.jsonl"
+        res.details.update(chain=chain.summary(), **{k: facts[k] for k in (
+            "removed_volume_mm3", "removed_tet_count", "removals", "measurements", "stop_intervals",
+            "stop_with_clutch_pressed", "removed_during_stop", "state_changes_during_stop")})
+        check(facts["stop_intervals"] and facts["stop_with_clutch_pressed"],
+              f"the headless run has no stop asserted with the clutch pressed: {facts['stop_intervals']}")
+        check(facts["removed_during_stop"] == 0 and facts["state_changes_during_stop"] == 0,
+              f"the simulation changed during the stop (headless): {facts['removed_during_stop']} tetrahedra, "
+              f"{facts['state_changes_during_stop']} state hashes")
+        # counterfactual: the same script without the stop must remove tissue inside the stop window,
+        # otherwise "nothing removed during the stop" would hold whatever the stop does
+        script = json.loads(SCRIPT.read_text(encoding="utf-8"))
+        cf_path = self.work / "headless" / "without-stop.input-script.json"
+        cf_path.write_text(json.dumps(script_without_stop(script), indent=2), encoding="utf-8")
+        _, cf = self.headless_run("headless_without_stop", cf_path)
+        start, end = facts["stop_intervals"][0]
+        in_window = [(tick, n) for tick, n in cf["removals"] if start < tick <= end]
+        res.details["without_stop"] = {k: cf[k] for k in ("removed_tet_count", "removed_volume_mm3", "removals")}
+        res.details["without_stop"]["removed_in_stop_window"] = in_window
+        self.report.measured["without_stop_extra_tetrahedra"] = (cf["removed_tet_count"] or 0) - (
+            facts["removed_tet_count"] or 0)
+        check(in_window and (cf["removed_tet_count"] or 0) > (facts["removed_tet_count"] or 0),
+              f"without the stop the script removes nothing more inside the stop window {start}..{end} "
+              f"({cf['removals']}): the stop check would hold whatever the stop does")
         # the WebSocket player's hand model against the runtime's script adapter
-        model = hand.ScriptModel(json.loads(SCRIPT.read_text(encoding="utf-8")),
-                                 hand.load_canonical_poses(ROOT / "contracts" / "vectors" / "hand-poses.json"))
+        model = hand.ScriptModel(script, hand.load_canonical_poses(ROOT / "contracts" / "vectors" / "hand-poses.json"))
         worst = 0.0
         frames = [r["data"]["frame"] for r in chain.parsed if r["kind"] == "input_hands"]
         for frame in frames:
@@ -591,8 +632,6 @@ class Demo:
         res.details["hand_frames_compared"] = len(frames)
         res.details["hand_model_max_abs_diff_m"] = worst
         check(frames and worst <= 1e-6, f"the player's hand model differs from the runtime by {worst} m")
-        self.state["headless_log"] = out
-        _ = done
 
     def screenshot(self, res: Any, png: Path) -> None:
         """The built web simulator against the live runtime (vite preview proxies to it)."""
@@ -627,32 +666,82 @@ def flip_one_byte(bundle: Path) -> None:
     blob.write_bytes(bytes(data))
 
 
+#: Upper bound of a stop interval that lasts until the end of the log.
+OPEN_END = 1 << 62
+
+
+def stop_periods(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stop intervals from the ``input_peripheral`` records: ``start`` and ``end`` ticks and whether
+    the clutch was still pressed when the stop was asserted (then only the stop can freeze the
+    simulation; a released clutch would also end the stroke)."""
+    periods: list[dict[str, Any]] = []
+    current: dict[str, Any] | None = None
+    for r in records:
+        if r["kind"] != "input_peripheral":
+            continue
+        inputs, tick = r["data"]["inputs"], int(r["data"]["tick"])
+        asserted = bool(inputs.get("stop_asserted"))
+        if asserted and current is None:
+            current = {"start": tick, "end": OPEN_END, "clutch_pressed_at_stop": bool(inputs.get("clutch_pressed"))}
+        elif not asserted and current is not None:
+            current["end"] = tick
+            periods.append(current)
+            current = None
+    if current is not None:
+        periods.append(current)
+    return periods
+
+
+def removals(records: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """``(tick, tetrahedra removed since the previous state_hash)`` for every increase."""
+    out: list[tuple[int, int]] = []
+    prev = 0
+    for r in records:
+        if r["kind"] == "state_hash":
+            removed = int(r["data"]["removed_tet_count"])
+            if removed > prev:
+                out.append((int(r["data"]["tick"]), removed - prev))
+            prev = removed
+    return out
+
+
+def stop_effects(records: list[dict[str, Any]], start: int, end: int) -> tuple[int, int]:
+    """What changed across one stop ``[start, end]``: tetrahedra removed and state hashes that differ
+    from the state at the stop.
+
+    The reference is the last ``state_hash`` at or before ``start``. Compared with it: every
+    ``state_hash`` inside ``(start, end]`` (a frozen simulation writes none, or identical ones) and,
+    for the removed count, also the first one after ``end``, which is the state the simulation
+    resumes from: a removal applied while the steps were frozen shows up there. Nothing can be
+    removed legitimately at that tick because the stop disarms the destructive tool
+    (decision P-03), and the reference script releases the stop after the stroke has ended."""
+    hashes = [(int(r["data"]["tick"]), int(r["data"]["removed_tet_count"]), r["data"]["sha256"])
+              for r in records if r["kind"] == "state_hash"]
+    before = [h for h in hashes if h[0] <= start]
+    base_removed, base_sha = (before[-1][1], before[-1][2]) if before else (0, None)
+    inside = [h for h in hashes if start < h[0] <= end]
+    after = next((h for h in hashes if h[0] > end), None)
+    seen = inside + ([after] if after is not None else [])
+    removed = max((h[1] for h in seen), default=base_removed) - base_removed
+    changed = sum(1 for h in inside if h[2] != base_sha)
+    return max(0, removed), changed
+
+
 def analyse_log(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Facts the demonstration asserts on: clutch and stop from the peripheral, removed volume,
-    measurements and whether tetrahedra were removed while the stop was asserted."""
+    measurements and whether the simulation changed while the stop was asserted."""
     clutch = any(r["kind"] == "input_peripheral" and r["data"]["inputs"].get("clutch_pressed") for r in records)
-    stop_intervals: list[list[int]] = []
-    current: int | None = None
-    for r in records:
-        if r["kind"] == "input_peripheral":
-            asserted = bool(r["data"]["inputs"].get("stop_asserted"))
-            tick = int(r["data"]["tick"])
-            if asserted and current is None:
-                current = tick
-            elif not asserted and current is not None:
-                stop_intervals.append([current, tick])
-                current = None
-    if current is not None:
-        stop_intervals.append([current, 1 << 62])
-    removed_during_stop = 0
+    periods = stop_periods(records)
+    stop_intervals = [[p["start"], p["end"]] for p in periods]
+    removed_during_stop = changed_during_stop = 0
+    for p in periods:
+        removed, changed = stop_effects(records, p["start"], p["end"])
+        removed_during_stop += removed
+        changed_during_stop += changed
     prev_removed: int | None = None
     for r in records:
-        if r["kind"] != "state_hash":
-            continue
-        tick, removed = int(r["data"]["tick"]), int(r["data"]["removed_tet_count"])
-        if prev_removed is not None and removed > prev_removed and any(a < tick <= b for a, b in stop_intervals):
-            removed_during_stop += removed - prev_removed
-        prev_removed = removed
+        if r["kind"] == "state_hash":
+            prev_removed = int(r["data"]["removed_tet_count"])
     volume = None
     for r in records:
         if r["kind"] == "metric" and r["data"].get("name") in ("rehearsal.removed_volume", "sim.removed_volume") \
@@ -667,10 +756,47 @@ def analyse_log(records: list[dict[str, Any]]) -> dict[str, Any]:
             residual = round(float(r["data"]["value"]), 3)
     supervisor = [(r["data"].get("from"), r["data"].get("to"), r["data"].get("reasons")) for r in records
                   if r["kind"] == "supervisor"]
-    final_removed = prev_removed
-    return {"clutch_from_pedal": clutch, "stop_intervals": stop_intervals, "removed_during_stop": removed_during_stop,
-            "removed_volume_mm3": volume, "removed_tet_count": final_removed, "measurements": measurements,
-            "residual_thickness_mm": residual, "supervisor": supervisor, "records": len(records)}
+    return {"clutch_from_pedal": clutch, "stop_intervals": stop_intervals,
+            "stop_with_clutch_pressed": any(p["clutch_pressed_at_stop"] for p in periods),
+            "removed_during_stop": removed_during_stop, "state_changes_during_stop": changed_during_stop,
+            "removed_volume_mm3": volume, "removed_tet_count": prev_removed, "removals": removals(records),
+            "measurements": measurements, "residual_thickness_mm": residual, "supervisor": supervisor,
+            "records": len(records)}
+
+
+def script_without_stop(script: dict[str, Any]) -> dict[str, Any]:
+    """The same input script with every ``stop`` level removed (``peripheral`` steps left empty are
+    dropped): the counterfactual run that shows what the stop prevented."""
+    out = json.loads(json.dumps(script))
+    steps = []
+    for step in out["steps"]:
+        if step["action"] == "peripheral" and "stop" in step:
+            del step["stop"]
+            if not any(k in step for k in ("clutch", "aux", "connected")):
+                continue
+        steps.append(step)
+    out["steps"] = steps
+    out["name"] = f"{script['name']}-without-stop"
+    return out
+
+
+_SCHEMA_VALIDATOR: Any = None
+
+
+def session_log_schema_errors(records: list[dict[str, Any]]) -> list[int]:
+    """``schema_errors`` of ``session-log.md`` section 7.2: the ``seq`` of every record that does not
+    validate against ``session-log-record.schema.json``. Replay requires it empty (section 6)."""
+    global _SCHEMA_VALIDATOR
+    if _SCHEMA_VALIDATOR is None:
+        from jsonschema import Draft202012Validator
+        from referencing import Registry, Resource
+
+        schemas = sorted((ROOT / "contracts" / "jsonschema").glob("*.schema.json"))
+        docs = [json.loads(p.read_text(encoding="utf-8")) for p in schemas]
+        registry = Registry().with_resources([(d["$id"], Resource.from_contents(d)) for d in docs])
+        schema = next(d for d in docs if d["$id"].endswith(":session-log-record"))
+        _SCHEMA_VALIDATOR = Draft202012Validator(schema, registry=registry)
+    return [int(r.get("seq", -1)) for r in records if not _SCHEMA_VALIDATOR.is_valid(r)]
 
 
 def main() -> int:
@@ -686,61 +812,69 @@ def main() -> int:
     if (work.resolve() / "x").is_relative_to(ROOT):
         print("error: the working directory must be outside the repository", file=sys.stderr)
         return 2
+    # every endpoint is on loopback: keep proxies from the environment away from the child processes
+    for var in ("NO_PROXY", "no_proxy"):
+        os.environ[var] = ",".join(filter(None, ["127.0.0.1,localhost,::1", os.environ.get(var)]))
     report_path = args.report or work / "e2e-report.json"
     report = Report(report_path)
     demo = Demo(work, report, args.skip_build)
     print(f"[e2e] working directory: {work}", flush=True)
+
+    def screenshot(r: Any) -> None:
+        if args.screenshot is None:
+            raise StepSkipped("not requested (--screenshot PATH)")
+        demo.screenshot(r, args.screenshot)
+
+    def stop_live_runtime() -> None:
+        live = demo.state.get("edge_live")
+        if live is not None:
+            report.measured["edge_live_exit_code"] = demo.procs.stop(live)
+
+    # (name, required, step, hook run before the step). A failed required step stops the run; the
+    # steps after it are reported as skipped with the reason, never as passed.
+    plan: list[tuple[str, bool, Callable[[Any], None], Callable[[], None] | None]] = [
+        ("1. contracts: validate.py", True, lambda r: demo.contracts(), None),
+        ("2. firmware: build and start pedal-node-sim", True, demo.firmware, None),
+        ("3. edge: cargo build --release", True, lambda r: demo.edge_build(), None),
+        ("4. control plane: broker, migrations, API, MQTT bridge", True, demo.control_plane, None),
+        ("5. API: tenants and users (ephemeral identity provider)", True, demo.tenants_and_users, None),
+        ("6. pipeline: keys, signing key, case, phantom, bundle, verify", True, demo.pipeline_and_case, None),
+        ("7. API: upload bundle, QC, clinical approval", True, demo.upload_and_approve, None),
+        ("8. API: enroll devices (CSR), device token, publish case", True, demo.devices, None),
+        ("9. table: agent syncs the case (signature and hashes), shadow synced", True, demo.case_sync, None),
+        ("10. table: expired ticket refused; ticket session over WebSocket with the pedal node", True, demo.session,
+         None),
+        ("11. session log: chain, schema, record types, removed volume, stop froze the simulation", False,
+         demo.live_log, None),
+        ("12. replay of the live session reproduces the state hashes", False,
+         lambda r: demo.replay(r, "live_log", demo.state.get("live_config")), None),
+        ("13. control plane: session uploaded, plan summary", False, demo.upload_and_summary, None),
+        ("14. control plane: presence and latency telemetry", False, demo.telemetry, None),
+        ("15. web simulator against the live runtime (Playwright)", False, screenshot, None),
+        ("16. negatives: tampered bundle (cloud and table), device of another tenant", False, demo.negatives,
+         stop_live_runtime),
+        ("17. headless script run, counterfactual without the stop, hand-model cross-check", False, demo.headless,
+         None),
+        ("18. replay of the headless run", False, lambda r: demo.replay(r, "headless_log", HEADLESS_CONFIG), None),
+    ]
     failed = False
     try:
         with demo.procs:
-            with report.step("1. contracts: validate.py"):
-                demo.contracts()
-            with report.step("2. firmware: build and start pedal-node-sim") as r:
-                demo.firmware(r)
-            with report.step("3. edge: cargo build --release"):
-                demo.edge_build()
-            with report.step("4. control plane: broker, migrations, API, MQTT bridge") as r:
-                demo.control_plane(r)
-            with report.step("5. API: tenants and users (ephemeral identity provider)") as r:
-                demo.tenants_and_users(r)
-            with report.step("6. pipeline: keys, signing key, case, phantom, bundle, verify") as r:
-                demo.pipeline_and_case(r)
-            with report.step("7. API: upload bundle, QC, clinical approval") as r:
-                demo.upload_and_approve(r)
-            with report.step("8. API: enroll devices (CSR), device token, publish case") as r:
-                demo.devices(r)
-            with report.step("9. table: agent syncs the case (signature and hashes), shadow synced") as r:
-                demo.case_sync(r)
-            with report.step("10. table: expired ticket refused; ticket session over WebSocket with the pedal "
-                             "node") as r:
-                demo.session(r)
-            with report.step("11. session log: chain, record types, removed volume, stop froze the "
-                             "simulation", required=False) as r:
-                demo.live_log(r)
-            with report.step("12. replay of the live session reproduces the state hashes", required=False) as r:
-                demo.replay(r, "live_log", demo.state.get("live_config"))
-            with report.step("13. control plane: session uploaded, plan summary", required=False) as r:
-                demo.upload_and_summary(r)
-            with report.step("14. control plane: presence and latency telemetry", required=False) as r:
-                demo.telemetry(r)
-            with report.step("15. web simulator against the live runtime (Playwright)", required=False) as r:
-                if args.screenshot is None:
-                    raise StepSkipped("not requested (--screenshot PATH)")
-                demo.screenshot(r, args.screenshot)
-            live = demo.state.get("edge_live")
-            if live is not None:
-                code = demo.procs.stop(live)
-                report.measured["edge_live_exit_code"] = code
-            with report.step("16. negatives: tampered bundle (cloud and table), device of another tenant",
-                             required=False) as r:
-                demo.negatives(r)
-            with report.step("17. headless script run, replay and hand-model cross-check", required=False) as r:
-                demo.headless(r)
-            with report.step("18. replay of the headless run", required=False) as r:
-                demo.replay(r, "headless_log", HEADLESS_CONFIG)
-    except Exception as exc:  # a required step failed; the remaining steps are not run
+            for name, required, step, hook in plan:
+                if failed:
+                    report.skip(name, "not run: an earlier required step failed")
+                    continue
+                if hook is not None:
+                    hook()
+                try:
+                    with report.step(name, required=required) as r:
+                        step(r)
+                except Exception as exc:  # a required step failed; the remaining steps are not run
+                    failed = True
+                    print(f"[e2e] stopped: {type(exc).__name__}: {str(exc)[:400]}", flush=True)
+    except KeyboardInterrupt:
         failed = True
-        print(f"[e2e] stopped: {type(exc).__name__}: {str(exc)[:400]}", flush=True)
+        print("[e2e] interrupted; every child process was stopped", flush=True)
     counts = report.counts()
     failed = failed or counts["failed"] > 0
     report.write({"work_dir": str(work), "logs": str(demo.logs), "result": "failed" if failed else "passed"})

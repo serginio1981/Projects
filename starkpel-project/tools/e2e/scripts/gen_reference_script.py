@@ -4,8 +4,9 @@
 The script rehearses the reference scenario on the synthetic phantom of ``starkpel-pipeline
 phantom`` with its default parameters: review the beating ventricle in function mode, switch to
 rehearsal, retract tissue with a pinch, arm the resect tool and remove a volume of the basal
-septum, start a second stroke and press the stop in the middle of it (the simulation freezes and
-the stroke is discarded), measure across the septum through the resection (residual thickness),
+septum, start a second stroke and press the stop in the middle of it with the clutch still pressed
+(the simulation freezes, the tool is disarmed and the stroke removes nothing), measure across the
+septum through the resection (residual thickness),
 record the baseline and final plan and end the session.
 
 Targets are written in the **case frame** of the phantom (metres) and converted to palm positions
@@ -113,6 +114,10 @@ SECOND_TO = (0.0172, 0.0200, 0.0075)
 MEASURE_A = (0.0150, 0.0260, 0.0030)             # in the resected trough (cavity side)
 MEASURE_B = (0.0338, 0.0260, 0.0030)             # outer face of the septum (right side, P-10)
 
+#: The stop is pressed in the middle of the second stroke (pinch from 8600 ms, release at 10200 ms)
+#: and released after the stroke has ended.
+STOP_PRESS_MS, STOP_RELEASE_MS = 9200, 10400
+
 
 def build() -> dict[str, Any]:
     plan = {"skipped": False, "approach": "transaortic", "depth_mm": 6.0, "length_mm": 12.0, "width_mm": 6.0,
@@ -143,11 +148,14 @@ def build() -> dict[str, Any]:
     ]
     steps += stroke(5300, RESECT_FROM, RESECT_TO)
     steps += [periph(7700, clutch=False)]
-    # second stroke: the stop is pressed half way through; the stroke is discarded
+    # second stroke: the stop is pressed half way through while the clutch stays pressed, so that
+    # only the stop can prevent the removal (without the stop this stroke removes tissue: the
+    # demonstration checks that counterfactual). The clutch is released after the stop.
     steps += [command(7900, "arm_tool", tool="resect"), periph(8100, clutch=True)]
     steps += stroke(8000, SECOND_FROM, SECOND_TO)
-    steps += [periph(9200, stop=True, clutch=False)]
-    steps += [periph(10400, stop=False)]
+    steps += [periph(STOP_PRESS_MS, stop=True)]
+    steps += [periph(STOP_RELEASE_MS, stop=False)]
+    steps += [periph(10500, clutch=False)]
     # measure across the septum through the resection: residual thickness. Point at the target
     # (cursor = index tip, snapped to the surface), then pinch quickly: the placed point is the
     # cursor shortly before the pointing ended (aim look-back of starkpel-gesture).

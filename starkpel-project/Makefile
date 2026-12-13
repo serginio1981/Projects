@@ -18,7 +18,17 @@ UV        ?= uv
 PNPM      ?= pnpm
 CARGO     ?= cargo
 JOBS      ?= $(shell nproc 2>/dev/null || echo 2)
-FW_BUILD  := $(ROOT)/build/pn-gcc
+FW_BUILD  := $(ROOT)/build/pn
+# Bundle written by cloud/pipeline for the cross test of starkpel-scene (tests/pipeline_bundle.rs).
+# Fixed path, written once (make clean writes a new one): starkpel-scene's build script rebuilds
+# the crate and its dependents whenever STARKPEL_PIPELINE_BUNDLE changes.
+PIPELINE_REF := $(ROOT)/build/pipeline-ref
+EDGE_TEST_ENV = STARKPEL_PIPELINE_BUNDLE=$(PIPELINE_REF)/bundle \
+	STARKPEL_PIPELINE_PUBLIC_KEY_HEX=$$(cat $(PIPELINE_REF)/public_key.hex)
+# The configurations of firmware/pedal-node/tools/run_all_checks.sh. clang + ASan/UBSan needs the
+# sanitizer runtime of clang (libclang-rt-<version>-dev), absent from some machines: without it that
+# configuration is reported as NOT RUN, never as passed. PN_CLANG_CFLAGS reaches the clang builds.
+FW_CONFIGS := gcc:OFF gcc:ON clang:OFF clang:ON
 EDGE_BIN  := $(ROOT)/edge/target/release/starkpel-edge
 E2E_PY    := $(ROOT)/tools/e2e/.venv/bin/python
 SCREENSHOT := $(ROOT)/docs/img/simulador.png
@@ -31,9 +41,11 @@ help:
 	@echo "Targets:"
 	@echo "  setup          Python environments (uv) and simulator dependencies (pnpm)"
 	@echo "  contracts      validate schemas, examples, vectors and generators"
-	@echo "  firmware       build the pedal node (host build) and run its CTest suite"
-	@echo "  edge           cargo build --release of starkpel-edge and cargo test of the workspace"
-	@echo "  pipeline       tests and lint of cloud/pipeline"
+	@echo "  firmware       pedal node CTest suite with gcc, gcc + ASan/UBSan, clang and, when its"
+	@echo "                 sanitizer runtime is installed, clang + ASan/UBSan"
+	@echo "  edge           release build of starkpel-edge; cargo test with the pipeline cross test,"
+	@echo "                 clippy -D warnings and rustfmt (needs make setup: the pipeline writes the bundle)"
+	@echo "  pipeline       tests, lint and mypy of cloud/pipeline"
 	@echo "  control-plane  tests and lint of cloud/control-plane"
 	@echo "  simulator      build of the web simulator, unit tests and browser tests"
 	@echo "  deploy         tests of the deployment artefacts (no Docker, no cluster)"
@@ -65,16 +77,30 @@ contracts:
 	$(E2E_PY) $(ROOT)/contracts/tools/validate.py
 
 firmware:
-	cmake -S $(ROOT)/firmware/pedal-node -B $(FW_BUILD) -DCMAKE_C_COMPILER=gcc >/dev/null
-	cmake --build $(FW_BUILD) -j $(JOBS)
-	cd $(FW_BUILD) && ctest --output-on-failure
+	for cfg in $(FW_CONFIGS); do \
+		cc=$${cfg%%:*}; san=$${cfg##*:}; dir=$(FW_BUILD)-$$cc-san$$san; \
+		extra=; if [ "$$cc" = clang ]; then extra="$${PN_CLANG_CFLAGS:-}"; fi; \
+		if [ "$$san" = ON ] && ! echo 'int main(void){return 0;}' | \
+			$$cc $$extra -x c -fsanitize=address,undefined -o /dev/null - 2>/dev/null; then \
+			echo "firmware: $$cc + ASan/UBSan NOT RUN: $$cc cannot link its sanitizer runtime"; continue; fi; \
+		echo "==== firmware: $$cc, sanitizers $$san"; \
+		cmake -S $(ROOT)/firmware/pedal-node -B $$dir -DCMAKE_C_COMPILER=$$cc -DPN_SANITIZE=$$san \
+			-DCMAKE_C_FLAGS="$$extra" >/dev/null; \
+		cmake --build $$dir -j $(JOBS) >/dev/null; \
+		(cd $$dir && ctest --output-on-failure -j $(JOBS)) | tail -n 3; \
+	done
 
-edge:
+$(PIPELINE_REF)/public_key.hex:
+	$(ROOT)/cloud/pipeline/scripts/make_reference_bundle.sh $(PIPELINE_REF) >/dev/null
+
+edge: $(PIPELINE_REF)/public_key.hex
 	cd $(ROOT)/edge && $(CARGO) build --release -p starkpel-runtime
-	cd $(ROOT)/edge && $(CARGO) test --workspace
+	cd $(ROOT)/edge && $(EDGE_TEST_ENV) $(CARGO) test --workspace
+	cd $(ROOT)/edge && $(EDGE_TEST_ENV) $(CARGO) clippy --workspace --all-targets -- -D warnings
+	cd $(ROOT)/edge && $(CARGO) fmt --all -- --check
 
 pipeline:
-	cd $(ROOT)/cloud/pipeline && .venv/bin/python $(PYTEST) && .venv/bin/ruff check --no-cache .
+	cd $(ROOT)/cloud/pipeline && .venv/bin/python $(PYTEST) && .venv/bin/ruff check --no-cache . && .venv/bin/mypy
 
 control-plane:
 	cd $(ROOT)/cloud/control-plane && .venv/bin/python $(PYTEST) && .venv/bin/ruff check --no-cache .
