@@ -1,0 +1,14 @@
+# Example overlay for a development cluster: development image tag, development markers in the
+# configuration, smaller resource requests. Replace every marker before applying.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+# The base already renamed the image; an overlay matches the renamed reference.
+images:
+  - name: registry.example.invalid/starkpel/control-plane
+    newTag: dev
+patches:
+  - path: patch-configmap.yaml
+  - path: patch-api-resources.yaml
+  - path: patch-bridge-resources.yaml

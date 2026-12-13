@@ -98,13 +98,16 @@ def upload_log(session_id: str, ctx: TenantContext = Depends(tenant_context), uo
 
 
 @router.get("", response_model=SessionPage, responses=problem_responses(400))
-def list_sessions(ctx: TenantContext = Depends(tenant_context), page: PageParams = Depends(page_params),
+def list_sessions(ctx: TenantContext = Depends(tenant_context), uow: UnitOfWork = Depends(get_uow),
+                  page: PageParams = Depends(page_params),
                   device_id: Annotated[str | None, Query(max_length=64)] = None,
                   case_id: Annotated[str | None, Query(max_length=36)] = None,
                   ticket_id: Annotated[str | None, Query(max_length=36)] = None,
                   status: Annotated[str | None, Query(max_length=24)] = None) -> SessionPage:
     filters = {"device_id": device_id, "case_id": case_id, "ticket_id": ticket_id, "status": status}
     rows, after = service.page(ctx.repo, filters, decode_cursor("session", page.cursor), page.limit)
+    ctx.audit("session.list", "session", None)  # reads of session data are audited (part A, section 4)
+    uow.commit()
     return SessionPage(items=[service.session_out(r) for r in rows], next_cursor=encode_cursor("session", after))
 
 

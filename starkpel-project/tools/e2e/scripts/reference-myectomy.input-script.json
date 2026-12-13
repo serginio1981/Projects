@@ -1,0 +1,462 @@
+{
+  "script_format": 1,
+  "name": "reference-myectomy",
+  "description": "Reference rehearsal on the synthetic phantom: function mode review, rehearsal, pinch retraction, armed resection of a basal septal volume, a second stroke interrupted by the stop (freeze), a measurement across the septum through the resection, baseline and final plan, end of session. Demonstration values, not a surgical plan.",
+  "hand_frame_rate_hz": 60,
+  "duration_ms": 14500,
+  "steps": [
+    {
+      "t_ms": 0,
+      "action": "open_session",
+      "operator_index": 0
+    },
+    {
+      "t_ms": 100,
+      "action": "command",
+      "command": {
+        "name": "submit_plan",
+        "params": {
+          "stage": "baseline",
+          "plan": {
+            "skipped": false,
+            "approach": "transaortic",
+            "depth_mm": 6.0,
+            "length_mm": 12.0,
+            "width_mm": 6.0,
+            "changed": null
+          }
+        }
+      }
+    },
+    {
+      "t_ms": 300,
+      "action": "command",
+      "command": {
+        "name": "playback",
+        "params": {
+          "playing": true,
+          "speed": 0.5
+        }
+      }
+    },
+    {
+      "t_ms": 2200,
+      "action": "command",
+      "command": {
+        "name": "playback",
+        "params": {
+          "playing": false,
+          "phase": 0.0
+        }
+      }
+    },
+    {
+      "t_ms": 2400,
+      "action": "command",
+      "command": {
+        "name": "set_mode",
+        "params": {
+          "mode": "rehearsal"
+        }
+      }
+    },
+    {
+      "t_ms": 2600,
+      "action": "command",
+      "command": {
+        "name": "set_tool",
+        "params": {
+          "tool": "retract"
+        }
+      }
+    },
+    {
+      "t_ms": 2700,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.0432,
+        0.25654,
+        0.04585
+      ],
+      "interpolation": "step"
+    },
+    {
+      "t_ms": 2800,
+      "action": "peripheral",
+      "clutch": true
+    },
+    {
+      "t_ms": 3300,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.0432,
+        0.25654,
+        0.04585
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 4300,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.0232,
+        0.25654,
+        0.04585
+      ],
+      "interpolation": "smoothstep"
+    },
+    {
+      "t_ms": 4700,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.0232,
+        0.25654,
+        0.04585
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 4900,
+      "action": "peripheral",
+      "clutch": false
+    },
+    {
+      "t_ms": 5100,
+      "action": "command",
+      "command": {
+        "name": "set_tool",
+        "params": {
+          "tool": "resect"
+        }
+      }
+    },
+    {
+      "t_ms": 5200,
+      "action": "command",
+      "command": {
+        "name": "arm_tool",
+        "params": {
+          "tool": "resect"
+        }
+      }
+    },
+    {
+      "t_ms": 5300,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.0444,
+        0.25354,
+        0.03985
+      ],
+      "interpolation": "step"
+    },
+    {
+      "t_ms": 5400,
+      "action": "peripheral",
+      "clutch": true
+    },
+    {
+      "t_ms": 5900,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.0444,
+        0.25354,
+        0.03985
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 7100,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.0444,
+        0.22954,
+        0.03985
+      ],
+      "interpolation": "smoothstep"
+    },
+    {
+      "t_ms": 7500,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.0444,
+        0.22954,
+        0.03985
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 7700,
+      "action": "peripheral",
+      "clutch": false
+    },
+    {
+      "t_ms": 7900,
+      "action": "command",
+      "command": {
+        "name": "arm_tool",
+        "params": {
+          "tool": "resect"
+        }
+      }
+    },
+    {
+      "t_ms": 8000,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.0444,
+        0.25354,
+        0.04435
+      ],
+      "interpolation": "step"
+    },
+    {
+      "t_ms": 8100,
+      "action": "peripheral",
+      "clutch": true
+    },
+    {
+      "t_ms": 8600,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.0444,
+        0.25354,
+        0.04435
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 9200,
+      "action": "peripheral",
+      "stop": true,
+      "clutch": false
+    },
+    {
+      "t_ms": 9800,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.0444,
+        0.22954,
+        0.04435
+      ],
+      "interpolation": "smoothstep"
+    },
+    {
+      "t_ms": 10200,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.0444,
+        0.22954,
+        0.04435
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 10400,
+      "action": "peripheral",
+      "stop": false
+    },
+    {
+      "t_ms": 10700,
+      "action": "command",
+      "command": {
+        "name": "set_tool",
+        "params": {
+          "tool": "measure"
+        }
+      }
+    },
+    {
+      "t_ms": 10800,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "fist",
+      "position": [
+        0.04399,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 11000,
+      "action": "peripheral",
+      "clutch": true
+    },
+    {
+      "t_ms": 11250,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.04399,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 11500,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.04399,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "step"
+    },
+    {
+      "t_ms": 11580,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.04399,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 11900,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.04399,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "step"
+    },
+    {
+      "t_ms": 12000,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.04399,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 12600,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.06279,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "smoothstep"
+    },
+    {
+      "t_ms": 13000,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.06279,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "step"
+    },
+    {
+      "t_ms": 13080,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.06279,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 13400,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "pinch",
+      "position": [
+        0.06279,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "step"
+    },
+    {
+      "t_ms": 13500,
+      "action": "hand_pose",
+      "hand": "right",
+      "pose": "point",
+      "position": [
+        0.06279,
+        0.18566,
+        0.12055
+      ],
+      "interpolation": "linear"
+    },
+    {
+      "t_ms": 13800,
+      "action": "peripheral",
+      "clutch": false
+    },
+    {
+      "t_ms": 14000,
+      "action": "command",
+      "command": {
+        "name": "submit_plan",
+        "params": {
+          "stage": "final",
+          "plan": {
+            "skipped": false,
+            "approach": "transaortic",
+            "depth_mm": 3.0,
+            "length_mm": 12.0,
+            "width_mm": 6.0,
+            "changed": true
+          }
+        }
+      }
+    },
+    {
+      "t_ms": 14200,
+      "action": "command",
+      "command": {
+        "name": "end_session",
+        "params": {}
+      }
+    }
+  ]
+}

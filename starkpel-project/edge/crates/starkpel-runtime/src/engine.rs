@@ -748,6 +748,10 @@ impl Engine {
         }
         out.supervisor_state = Some(self.state);
         self.tick = completed.min(MAX_SAFE_INTEGER);
+        // `TickOutputs::tick` is the counter after this tick: the same value as the frame's
+        // `scene_state.tick`, so that the binary frames of the WebSocket (encoded with this
+        // value) carry the tick of the `scene_state` they go with (ws-protocol §8).
+        out.tick = self.tick;
         out
     }
 
@@ -844,20 +848,28 @@ impl Engine {
     // ---- simulation settings ------------------------------------------------------------------
 
     fn apply_sim_config(&mut self, tick: u64, change: SimConfigChange, out: &mut TickOutputs) {
-        match change.cause {
+        let configured_changed = match change.cause {
             SimConfigCause::Shadow | SimConfigCause::Local => {
+                let changed = self.configured_quality != change.quality;
                 self.configured_quality = change.quality;
                 self.governor.reset();
+                changed
             }
-            SimConfigCause::LatencyDegrade | SimConfigCause::LatencyRestore => {}
-        }
-        if change.quality == self.quality {
+            SimConfigCause::LatencyDegrade | SimConfigCause::LatencyRestore => false,
+        };
+        let current_changed = change.quality != self.quality;
+        // A change of the configured quality alone (for example, the shadow asks for the
+        // quality the governor already degraded to) is recorded too: it changes the supervisor
+        // condition `latency_budget_exceeded`, and the replay rebuilds it from the log.
+        if !current_changed && !configured_changed {
             return;
         }
-        self.quality = change.quality;
-        if let Some(t) = self.loaded.as_mut().and_then(|l| l.tissue.as_mut()) {
-            t.model
-                .set_quality(supervisor::to_sim_quality(change.quality));
+        if current_changed {
+            self.quality = change.quality;
+            if let Some(t) = self.loaded.as_mut().and_then(|l| l.tissue.as_mut()) {
+                t.model
+                    .set_quality(supervisor::to_sim_quality(change.quality));
+            }
         }
         self.log(
             out,

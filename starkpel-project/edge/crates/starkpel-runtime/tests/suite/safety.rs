@@ -574,3 +574,105 @@ fn sustained_latency_degrades_then_recovers_and_replays() {
     assert!(rep.matches(), "{rep:?}");
     assert!(rep.hashes_compared > 0);
 }
+
+/// ws-protocol §7.4, example of the evaluation groups: `start_session` with the supervisor in
+/// `fault` and the identity not confirmed is rejected with `supervisor_blocked` (group 2)
+/// before `identity_not_confirmed` (group 3); commands marked «sí» for F are still evaluated.
+#[test]
+fn start_session_in_fault_is_supervisor_blocked() {
+    let tc = slab_case("fault-start");
+    let mut e = engine_with_case(&tc);
+    tick(
+        &mut e,
+        TickInputs {
+            integrity_incident: true,
+            ..TickInputs::default()
+        },
+    );
+    assert_eq!(e.supervisor_state(), St::Fault);
+    let out = tick(
+        &mut e,
+        TickInputs {
+            commands: vec![
+                cmd(C::StartSession {}),
+                cmd(C::ConfirmCaseIdentity(tc.case.case_ref())),
+                cmd(C::SetOperator {
+                    user_id: user("surgeon-a"),
+                }),
+                cmd(C::StartSession {}),
+            ],
+            ..TickInputs::default()
+        },
+    );
+    let results: Vec<_> = out
+        .events
+        .iter()
+        .filter_map(|ev| match ev {
+            WsEvent::CommandResult(r) => Some((r.name, r.status, r.reason)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        vec![
+            (N::StartSession, S::Rejected, Some(R::SupervisorBlocked)),
+            (N::ConfirmCaseIdentity, S::Applied, None),
+            (N::SetOperator, S::Applied, None),
+            (N::StartSession, S::Rejected, Some(R::SupervisorBlocked)),
+        ]
+    );
+    assert!(e.session_id().is_none());
+}
+
+/// A shadow change that only moves the configured quality (to the one the governor already
+/// degraded to) is a `sim_config` record: it clears `latency_budget_exceeded`, and the replay
+/// rebuilds the supervisor from the log.
+#[test]
+fn a_change_of_the_configured_quality_alone_is_recorded() {
+    let tc = slab_case("configured-quality");
+    let mut cfg = config();
+    cfg.sim.quality = Quality::High;
+    let mut e = Engine::new(cfg.clone(), identity()).expect("engine");
+    e.load_case(tc.case.clone()).expect("case");
+    e.set_permit(Some(permit()));
+    let mut d = Driver::new(&tc, e, prefix("navigate"), 4000);
+    d.run_until_ms(200);
+    assert!(d.engine.session_id().is_some());
+    let bad = LatencyObservation {
+        runtime_p95_us: Some(25_000),
+        tick_compute_p95_us: Some(2_000),
+        tick_compute_over_limit: 0,
+        window_ticks: 240,
+    };
+    d.step_with(|i| i.latency = Some(bad));
+    assert_eq!(d.engine.quality(), (Quality::Medium, Quality::High));
+    assert_eq!(d.engine.supervisor_state(), St::Degraded);
+    d.step_with(|i| {
+        i.sim_config.push(starkpel_runtime::SimConfigChange {
+            quality: Quality::Medium,
+            cause: SimConfigCause::Shadow,
+        });
+    });
+    assert_eq!(d.engine.quality(), (Quality::Medium, Quality::Medium));
+    assert_eq!(d.engine.supervisor_state(), St::Active);
+    d.run(30);
+    d.step_with(|i| i.commands.push(cmd(C::EndSession {})));
+    let log = d.log();
+    let changes: Vec<_> = kinds(&log)
+        .into_iter()
+        .filter_map(|b| match b {
+            LogBody::SimConfig(s) => Some((s.cause, s.quality)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        vec![
+            (SimConfigCause::LatencyDegrade, Quality::Medium),
+            (SimConfigCause::Shadow, Quality::Medium)
+        ]
+    );
+    let rep =
+        replay_with_factory(&log, tc.case.clone(), &cfg, Box::new(XpbdFactory)).expect("replay");
+    assert!(rep.matches(), "{rep:?}");
+}

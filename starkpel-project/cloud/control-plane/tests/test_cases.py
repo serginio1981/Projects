@@ -20,6 +20,11 @@ EXPECTED: dict[str, dict[str, str | None]] = {
                                              "withdrawn")},
     "qc_pass": {"modeled": "qc_passed"},
     "approve": {"qc_passed": "clinically_approved"},
+    # rejections leave the state as it is (None); publishing is the first assignment to a device (review 2:
+    # a machine that published from qc_passed went unnoticed: these three were not in the table)
+    "qc_reject": {"modeled": None},
+    "reject_approval": {"qc_passed": None},
+    "publish": {"clinically_approved": "published"},
     "withdraw": {"clinically_approved": "withdrawn", "published": "withdrawn"},
     "archive": {"withdrawn": "archived", "published": "archived"},
 }

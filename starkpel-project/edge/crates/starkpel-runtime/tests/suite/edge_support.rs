@@ -129,6 +129,10 @@ impl Client {
         self.ws.send(Message::text(text)).await.expect("send");
     }
 
+    pub async fn send_binary(&mut self, bytes: Vec<u8>) {
+        self.ws.send(Message::binary(bytes)).await.expect("send");
+    }
+
     /// Sends a client message (next `seq`, `t_ns` given) and returns its `seq`.
     pub async fn send(&mut self, ty: &str, t_ns: u64, data: Value) -> u64 {
         let seq = self.seq;
@@ -157,6 +161,8 @@ impl Client {
             .await
             .expect("server hello");
         let Msg::Text(v) = msg else { unreachable!() };
+        // ws-protocol §4: the server's hello is its first message, seq 0.
+        assert_eq!(v["seq"], 0, "server hello is not seq 0: {v}");
         v["data"].clone()
     }
 

@@ -1,0 +1,17 @@
+# At least one API replica stays up during voluntary disruptions (node drains).
+# The bridge has no budget on purpose: it is a single replica, and a budget that forbids evicting
+# it would block every drain of its node (deploy/README.md).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: control-plane-api
+  labels:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: starkpel
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: starkpel-control-plane
+      app.kubernetes.io/component: api

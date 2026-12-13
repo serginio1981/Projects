@@ -267,7 +267,10 @@ con errores de esquema (incluida una fecha que no existe, como el 30 de febrero)
 interpretar (sin resumen ni campos de índice derivados), con la marca `schema_errors`; nunca
 provocan un error 500. Una sesión sin boleto, con
 `case_signature_verified` distinto de `true` o con un boleto que este *tenant* no emitió para esa
-mesa y ese caso (marca `ticket_unrecognised`) es de desarrollo y queda marcada y auditada.
+mesa y ese paquete (mismo `case_id`, `case_version` y `manifest_sha256` que declara el registro;
+marca `ticket_unrecognised`) es de desarrollo y queda marcada y auditada. Todas las lecturas de
+datos de sesiones se auditan: listado (`session.list`), ficha (`session.read`), resumen
+(`session.read_summary`) y descarga (`session.download`).
 El resumen del plan (`/plan-summary`) contiene
 herramientas, herramientas destructivas armadas, acciones aplicadas, rechazadas y deshechas,
 plan inicial y final, medidas y anotaciones finales, avisos del supervisor, riesgos con su
@@ -287,7 +290,8 @@ configurables):
 | `latency` | 3 ventanas seguidas **en sesión** con p95 de `ingress_to_frame_emit` > 10 000 µs | 3 ventanas seguidas dentro del umbral (o fuera de sesión) |
 
 Las aperturas y cierres se auditan (`alert.open`, `alert.close`); la evaluación por tiempo la
-hace la tarea periódica del puente.
+hace la tarea periódica del puente. Revocar una mesa cierra sus alertas abiertas y la evaluación
+periódica ya no la considera.
 
 ### Puente MQTT (`starkpel_cp.bridge`)
 
@@ -379,10 +383,12 @@ hace la tarea periódica del puente.
 
 ## Números
 
-- Pruebas: 220 pasan en 73–77 s según la ejecución (**medido en este contenedor**: `nproc` = 4, «Intel(R) Xeon(R)
-  Processor», Python 3.13.18, SQLite en disco temporal; orden: `.venv/bin/python -m pytest -q`).
-  Las 4 pruebas del puente con broker embebido tardan unos 4 s. Es el tiempo de la batería, no un
-  rendimiento del servicio.
+- Pruebas: 247 pasan; dos ejecuciones seguidas tardaron 77,4 s y 84,8 s (**medido en este
+  contenedor**: `nproc` = 4, «Intel(R) Xeon(R) Processor», Python 3.13.18, SQLite en disco
+  temporal; orden: `.venv/bin/python -m pytest -q -p no:cacheprovider`). Las 4 pruebas del puente
+  con broker embebido (de las 5 de `tests/test_bridge.py`) tardan en conjunto 4,4 s
+  (`.venv/bin/python -m pytest -q tests/test_bridge.py`). Es el tiempo de la batería, no un
+  rendimiento del servicio; varía entre ejecuciones.
 - Ningún otro número de este documento es una medida: los umbrales y duraciones son **objetivo de
   diseño provisional**.
 
@@ -408,6 +414,11 @@ hace la tarea periódica del puente.
 - Proveedor de claves: solo la implementación local de desarrollo; KMS sin implementar (solo la
   interfaz). No hay rotación de la CA de mesas ni lista de revocación (CRL/OCSP) para el broker:
   la revocación se impone en la API y en el puente.
+- Eliminar un caso borra sus paquetes, revisiones, aprobaciones y transiciones, pero **no** sus
+  boletos (el sobre firmado guardado incluye `scope_note` y los usuarios autorizados; siguen
+  apareciendo en `GET /tickets`), sus asignaciones y versiones retiradas, ni el índice y el resumen
+  de sus sesiones. Borrar un boleto aún no caducado quitaría su identificador de
+  `desired.revoked_ticket_ids`; la purga de estos datos queda pendiente de diseño.
 - No implementado: `DELETE /sessions/{id}` y el borrado de registros de sesión al eliminar un
   caso (UC-35 los deja en el almacenamiento); la subida de diagnósticos del comando
   `collect_diagnostics` (`PUT /device/diagnostics/{cmd_id}` de `docs/09-nube.md`); la
@@ -429,5 +440,6 @@ hace la tarea periódica del puente.
   después de guardar objetos y antes de confirmar, los borra; si el borrado también falla, quedan
   objetos huérfanos (se registra un aviso).
 - No hay límite de peticiones, ni rotación automática de JWKS (se leen al arrancar).
-- Solo se ha probado con SQLite; PostgreSQL no se ha probado en este contenedor.
+- Solo se ha probado con SQLite; PostgreSQL no se ha probado en este contenedor. El almacenamiento
+  S3 solo se ha probado contra el simulador en proceso `moto`, no contra un servicio S3 real.
 - `HEAD` y `OPTIONS` no están soportados (405).

@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-plane-api
+  labels:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: starkpel
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      protocol: TCP

@@ -1,0 +1,14 @@
+# Initial values for a development cluster, not measured.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane-api
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi

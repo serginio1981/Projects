@@ -1,0 +1,36 @@
+{
+  "name": "starkpel-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Web viewer and virtual hands for the STARKPEL edge runtime (research prototype, not a medical device).",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "e2e": "vite build && vitest run --config vitest.e2e.config.ts",
+    "mock": "node tools/mock-runtime/main.ts",
+    "check-runtime": "node tools/check-runtime.ts",
+    "demo": "vite build && node tools/mock-runtime/main.ts --port 8765 --static dist"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/three": "0.187.0",
+    "@types/ws": "8.18.1",
+    "ajv": "8.20.0",
+    "playwright": "1.63.0",
+    "typescript": "6.0.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.1",
+    "ws": "8.23.1"
+  }
+}

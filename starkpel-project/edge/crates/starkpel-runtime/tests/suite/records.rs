@@ -158,6 +158,18 @@ fn file_recorder_survives_an_abrupt_stop_and_failures_raise_integrity() {
         .engine()
         .supervisor_reasons()
         .contains(&SR::IntegrityIncident));
+    // The storage recovers: the recorder does not resume the session after the gap (that
+    // would break the chain of every later line); the log stays a prefix that verifies.
+    *sinks.fail_writes.lock().expect("lock") = false;
+    let before = verify_log_bytes(&sinks.bytes(0).expect("log")).records;
+    let reports = runner.run_ticks(5);
+    assert!(reports.iter().any(|r| r.recorder_error.is_some()));
+    let bytes = sinks.bytes(0).expect("log");
+    let report = verify_log_bytes(&bytes);
+    assert_eq!(report.verdict, Verdict::Incomplete, "{report:?}");
+    assert_eq!(report.records, before);
+    let rep = replay(&bytes, tc.case.clone(), &config()).expect("replay of the prefix");
+    assert!(rep.matches(), "{rep:?}");
 }
 
 #[test]
@@ -455,4 +467,195 @@ fn runner_probes_cover_every_stage() {
     }
     assert!(report.frames_emitted > 300);
     assert!(report.runtime_target_met.is_some());
+}
+
+// ---- replay: out-of-band close and structure rules (session-log §3 and §6.1) ---------------
+
+fn log_lines(log: &[u8]) -> Vec<String> {
+    log.split(|c| *c == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| String::from_utf8(l.to_vec()).unwrap())
+        .collect()
+}
+
+/// Renumbers `seq` and recomputes every `prev`: an edited log whose chain verifies, so that
+/// only the structure rules can reject it.
+fn rechain(lines: &[String]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut out = Vec::new();
+    let mut prev = "0".repeat(64);
+    for (i, l) in lines.iter().enumerate() {
+        let mut line = l.clone();
+        let s = line.find("\"seq\":").unwrap() + 6;
+        let e = s + line[s..].find(',').unwrap();
+        line.replace_range(s..e, &i.to_string());
+        let p = line.find("\"prev\":\"").unwrap() + 8;
+        line.replace_range(p..p + 64, &prev);
+        prev = hex::encode(Sha256::digest(line.as_bytes()));
+        out.extend_from_slice(line.as_bytes());
+        out.push(b'\n');
+    }
+    out
+}
+
+/// A session of the retraction scenario closed out of band (`shutdown`, no `end_session`
+/// command), as the real-time loop does when the process stops.
+fn shutdown_log(tc: &TestCase) -> Vec<u8> {
+    let mut steps = retract_steps(true);
+    steps.retain(|s| s["t_ms"].as_u64().unwrap_or(0) < 2500);
+    let doc = serde_json::json!({"script_format": 1, "name": "rec", "description": "rec",
+        "hand_frame_rate_hz": 60, "duration_ms": 3000, "steps": steps});
+    let script = serde_json::from_value(doc).expect("script");
+    let input = ScriptInput::new(
+        &script,
+        120,
+        1_000_000_000,
+        &tc.case.case_ref(),
+        &permit().authorized_users,
+    )
+    .expect("script");
+    let clock = Arc::new(ManualClock::new(MonoNs(1_000_000_000)));
+    let sinks = MemorySinkFactory::default();
+    let recorder = SessionRecorder::new(Box::new(sinks.clone()), &config().recording);
+    let mut runner = Runner::new(
+        engine_with_case(tc),
+        Box::new(input),
+        Box::new(MemoryOutput::default()),
+        Some(recorder),
+        clock.clone(),
+    );
+    for _ in 0..305 {
+        runner.step();
+        clock.advance_nanos(TICK_NS);
+    }
+    runner.end_session(starkpel_core::common::SessionEndReason::Shutdown);
+    runner.close().unwrap();
+    sinks.bytes(0).unwrap()
+}
+
+/// The replay of a session closed by shutdown stops at the tick of `session_end`, closes the
+/// session there and compares the final hash; a forged final hash is a divergence.
+#[test]
+fn replay_of_a_shutdown_session_checks_the_final_hash() {
+    let tc = slab_case("replay-shutdown");
+    let log = shutdown_log(&tc);
+    let ls = log_lines(&log);
+    let last = ls.last().unwrap();
+    assert!(last.contains("\"kind\":\"session_end\"") && last.contains("\"shutdown\""));
+    let rep = replay(&log, tc.case.clone(), &config()).expect("replay");
+    assert!(rep.matches(), "{rep:?}");
+    assert_eq!(rep.final_hash_matches, Some(true), "{rep:?}");
+    assert_eq!(rep.config_matches, Some(true), "{rep:?}");
+    let end_tick: u64 = {
+        let v: serde_json::Value = serde_json::from_str(last).unwrap();
+        v["data"]["tick"].as_u64().unwrap()
+    };
+    assert_eq!(rep.ticks.1, end_tick - 1, "no tick run past the close");
+
+    let mut forged = ls.clone();
+    let l = forged.last_mut().unwrap();
+    let i = l.find("\"final_state_sha256\":\"").unwrap() + 22;
+    l.replace_range(i..i + 64, &"a".repeat(64));
+    let rep = replay(&rechain(&forged), tc.case.clone(), &config()).expect("replay");
+    assert_eq!(rep.final_hash_matches, Some(false));
+    assert!(!rep.matches());
+
+    // Another configuration: informative, the replay still matches.
+    let mut other = config();
+    other.latency.report_window_ms += 1000;
+    let rep = replay(&log, tc.case.clone(), &other).expect("replay");
+    assert_eq!(rep.config_matches, Some(false));
+    assert!(rep.matches(), "{rep:?}");
+}
+
+/// Logs whose chain verifies but that break a structure rule are not replayed.
+#[test]
+fn replay_refuses_logs_that_break_the_structure_rules() {
+    let tc = slab_case("replay-structure");
+    let ls = log_lines(&shutdown_log(&tc));
+    assert!(replay(&rechain(&ls), tc.case.clone(), &config()).is_ok());
+    // Rules the chain verifier of starkpel-core does not check itself: the edited chain must
+    // verify, so only `replay` can refuse it. The others (session_end not last, record_count)
+    // are refused by either.
+    let refused_by = |lines: Vec<String>, what: &str, verifier_accepts: bool| {
+        let bytes = rechain(&lines);
+        let v = verify_log_bytes(&bytes);
+        if verifier_accepts {
+            assert!(
+                v.is_replayable(),
+                "{what}: the edited chain must verify: {v:?}"
+            );
+        }
+        match replay(&bytes, tc.case.clone(), &config()) {
+            Err(ReplayError::NotReplayable(m)) => eprintln!("{what}: {m}"),
+            other => panic!("{what}: replayed: {other:?}"),
+        }
+    };
+    let refused = |lines: Vec<String>, what: &str| refused_by(lines, what, true);
+    let set_tick = |l: &mut String, tick: u64| {
+        let s = l.find("\"tick\":").unwrap() + 7;
+        let e = s + l[s..].find(|c: char| !c.is_ascii_digit()).unwrap();
+        l.replace_range(s..e, &tick.to_string());
+    };
+    let hands = ls
+        .iter()
+        .rposition(|l| l.contains("\"kind\":\"input_hands\""))
+        .unwrap();
+
+    // A record whose tick is lower than the previous one (rule 7: the order of the records).
+    let mut v = ls.clone();
+    set_tick(&mut v[hands], 5);
+    refused(v, "decreasing tick");
+
+    // A second session_start.
+    let mut v = ls.clone();
+    v.insert(5, ls[0].clone());
+    refused(v, "second session_start");
+
+    // Record 1 is not input_peripheral.
+    let mut v = ls.clone();
+    let moved = v.remove(1);
+    v.insert(2, moved);
+    refused(v, "record 1 not input_peripheral");
+
+    // session_end not last.
+    let mut v = ls.clone();
+    let end = v.pop().unwrap();
+    v.insert(v.len() - 1, end);
+    refused_by(v, "session_end not last", false);
+
+    // record_count that is not seq + 1.
+    let mut v = ls.clone();
+    let l = v.last_mut().unwrap();
+    let s = l.find("\"record_count\":").unwrap() + 15;
+    let e = s + l[s..].find(|c: char| !c.is_ascii_digit()).unwrap();
+    let n: u64 = l[s..e].parse().unwrap();
+    l.replace_range(s..e, &(n + 1).to_string());
+    refused_by(v, "record_count", false);
+
+    // A completed end without the end_session command (rule 5).
+    let mut v = ls.clone();
+    let l = v.last_mut().unwrap();
+    *l = l.replace("\"reason\":\"shutdown\"", "\"reason\":\"completed\"");
+    refused(v, "completed without end_session");
+
+    // An input record at the tick of an out-of-band close (it cannot have been applied).
+    let mut v = ls.clone();
+    let end_tick = {
+        let j: serde_json::Value = serde_json::from_str(v.last().unwrap()).unwrap();
+        j["data"]["tick"].as_u64().unwrap()
+    };
+    let mut moved = v.remove(hands);
+    set_tick(&mut moved, end_tick);
+    let t_ns = |l: &str| -> (usize, usize) {
+        let s = l.find("\"t_ns\":").unwrap() + 7;
+        (s, s + l[s..].find(|c: char| !c.is_ascii_digit()).unwrap())
+    };
+    let end_line = v.last().unwrap().clone();
+    let (es, ee) = t_ns(&end_line);
+    let (ms, me) = t_ns(&moved);
+    moved.replace_range(ms..me, &end_line[es..ee]);
+    let at = v.len() - 1;
+    v.insert(at, moved);
+    refused(v, "input at the close tick");
 }

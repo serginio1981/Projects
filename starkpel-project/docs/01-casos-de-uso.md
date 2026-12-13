@@ -23,9 +23,10 @@ términos, en [04-glosario.md](04-glosario.md).
   entra una parte, el catálogo lo dice entre paréntesis y el detalle lo explica. «Posterior»
   significa que el caso está descrito para fijar su lugar en el diseño, pero no se implementa en
   v0.1.
-- **Estado.** Todos los casos están en **«Planificado»**. El estado se actualizará tras la
-  construcción; hasta entonces, nada de lo descrito aquí debe leerse como implementado ni como
-  probado.
+- **Estado.** La columna «Estado» del catálogo refleja la integración extremo a extremo
+  (`make demo`): «Implementado y probado», «Parcial» o «Diseñado, no construido». La evidencia y
+  lo que falta están en [11-trazabilidad.md](11-trazabilidad.md), sección 2. Las fichas de
+  `casos-de-uso/` conservan el estado de la etapa de diseño.
 - **Fuente de verdad.** Los nombres de campos, órdenes, estados y motivos de rechazo son los de
   `contracts/`. Ante cualquier discrepancia entre un caso de uso y `contracts/`, gana
   `contracts/`.
@@ -365,7 +366,7 @@ flowchart LR
 
 ## 4. Catálogo
 
-Estado de todos los casos: «Planificado» (se actualizará tras la construcción).
+Estado tras la integración: «Implementado y probado», «Parcial» o «Diseñado, no construido». La evidencia de cada caso, y lo que falta en los parciales, está en la sección 2 de [11-trazabilidad.md](11-trazabilidad.md).
 
 ### A · Preparación de casos (hospital y nube)
 
@@ -373,15 +374,15 @@ Detalle: [casos-de-uso/A-preparacion-de-casos.md](casos-de-uso/A-preparacion-de-
 
 | ID | Nombre | Actor principal | Área | Prioridad | Estado |
 |---|---|---|---|---|---|
-| [UC-01](casos-de-uso/A-preparacion-de-casos.md#uc-01--definir-una-plantilla-de-procedimiento) | Definir una plantilla de procedimiento | Preparador de casos | A · Preparación | MVP v0.1 (plantilla embebida en el paquete) | Planificado |
-| [UC-02](casos-de-uso/A-preparacion-de-casos.md#uc-02--desidentificar-un-estudio-dentro-del-hospital) | Desidentificar un estudio dentro del hospital | Especialista en imagen | A · Preparación | MVP v0.1 (herramienta y constancia; sin modelo a partir de imagen real) | Planificado |
-| [UC-03](casos-de-uso/A-preparacion-de-casos.md#uc-03--generar-el-fantoma-sintético-4d) | Generar el fantoma sintético 4D | Preparador de casos | A · Preparación | MVP v0.1 | Planificado |
-| [UC-04](casos-de-uso/A-preparacion-de-casos.md#uc-04--empaquetar-firmar-y-registrar-un-paquete-de-caso) | Empaquetar, firmar y registrar un paquete de caso | Preparador de casos o especialista en imagen | A · Preparación | MVP v0.1 | Planificado |
-| [UC-05](casos-de-uso/A-preparacion-de-casos.md#uc-05--controlar-la-calidad-del-modelo) | Controlar la calidad del modelo | Especialista en imagen o preparador de casos, distinto de quien subió el paquete | A · Preparación | MVP v0.1 | Planificado |
-| [UC-06](casos-de-uso/A-preparacion-de-casos.md#uc-06--aprobar-clínicamente-el-modelo) | Aprobar clínicamente el modelo | Cirujano | A · Preparación | MVP v0.1 | Planificado |
-| [UC-07](casos-de-uso/A-preparacion-de-casos.md#uc-07--publicar-el-caso-y-asignarlo-a-mesas) | Publicar el caso y asignarlo a mesas | Preparador de casos o administrador del *tenant* | A · Preparación | MVP v0.1 | Planificado |
-| [UC-08](casos-de-uso/A-preparacion-de-casos.md#uc-08--emitir-y-revocar-boletos-de-ensayo) | Emitir y revocar boletos de ensayo | Administrador del *tenant* o preparador de casos | A · Preparación | MVP v0.1 | Planificado |
-| [UC-09](casos-de-uso/A-preparacion-de-casos.md#uc-09--retirar-un-caso-aprobado-o-publicado) | Retirar un caso aprobado o publicado | Cirujano o administrador del *tenant* | A · Preparación | MVP v0.1 | Planificado |
+| [UC-01](casos-de-uso/A-preparacion-de-casos.md#uc-01--definir-una-plantilla-de-procedimiento) | Definir una plantilla de procedimiento | Preparador de casos | A · Preparación | MVP v0.1 (plantilla embebida en el paquete) | Parcial |
+| [UC-02](casos-de-uso/A-preparacion-de-casos.md#uc-02--desidentificar-un-estudio-dentro-del-hospital) | Desidentificar un estudio dentro del hospital | Especialista en imagen | A · Preparación | MVP v0.1 (herramienta y constancia; sin modelo a partir de imagen real) | Parcial |
+| [UC-03](casos-de-uso/A-preparacion-de-casos.md#uc-03--generar-el-fantoma-sintético-4d) | Generar el fantoma sintético 4D | Preparador de casos | A · Preparación | MVP v0.1 | Implementado y probado |
+| [UC-04](casos-de-uso/A-preparacion-de-casos.md#uc-04--empaquetar-firmar-y-registrar-un-paquete-de-caso) | Empaquetar, firmar y registrar un paquete de caso | Preparador de casos o especialista en imagen | A · Preparación | MVP v0.1 | Implementado y probado |
+| [UC-05](casos-de-uso/A-preparacion-de-casos.md#uc-05--controlar-la-calidad-del-modelo) | Controlar la calidad del modelo | Especialista en imagen o preparador de casos, distinto de quien subió el paquete | A · Preparación | MVP v0.1 | Parcial |
+| [UC-06](casos-de-uso/A-preparacion-de-casos.md#uc-06--aprobar-clínicamente-el-modelo) | Aprobar clínicamente el modelo | Cirujano | A · Preparación | MVP v0.1 | Parcial |
+| [UC-07](casos-de-uso/A-preparacion-de-casos.md#uc-07--publicar-el-caso-y-asignarlo-a-mesas) | Publicar el caso y asignarlo a mesas | Preparador de casos o administrador del *tenant* | A · Preparación | MVP v0.1 | Implementado y probado |
+| [UC-08](casos-de-uso/A-preparacion-de-casos.md#uc-08--emitir-y-revocar-boletos-de-ensayo) | Emitir y revocar boletos de ensayo | Administrador del *tenant* o preparador de casos | A · Preparación | MVP v0.1 | Parcial |
+| [UC-09](casos-de-uso/A-preparacion-de-casos.md#uc-09--retirar-un-caso-aprobado-o-publicado) | Retirar un caso aprobado o publicado | Cirujano o administrador del *tenant* | A · Preparación | MVP v0.1 | Parcial |
 
 ### B · Sesión de ensayo (mesa)
 
@@ -389,16 +390,16 @@ Detalle: [casos-de-uso/B-sesion-de-ensayo.md](casos-de-uso/B-sesion-de-ensayo.md
 
 | ID | Nombre | Actor principal | Área | Prioridad | Estado |
 |---|---|---|---|---|---|
-| [UC-10](casos-de-uso/B-sesion-de-ensayo.md#uc-10--iniciar-una-sesión-de-ensayo) | Iniciar una sesión de ensayo | Operador | B · Sesión | MVP v0.1 | Planificado |
-| [UC-11](casos-de-uso/B-sesion-de-ensayo.md#uc-11--explorar-la-anatomía-en-modo-función) | Explorar la anatomía en modo función | Operador | B · Sesión | MVP v0.1 | Planificado |
-| [UC-12](casos-de-uso/B-sesion-de-ensayo.md#uc-12--medir-y-anotar) | Medir y anotar | Operador | B · Sesión | MVP v0.1 | Planificado |
-| [UC-13](casos-de-uso/B-sesion-de-ensayo.md#uc-13--cambiar-de-modo-y-de-herramienta-y-armar-una-herramienta-destructiva) | Cambiar de modo y de herramienta, y armar una herramienta destructiva | Operador o facilitador | B · Sesión | MVP v0.1 | Planificado |
-| [UC-14](casos-de-uso/B-sesion-de-ensayo.md#uc-14--retraer-tejido) | Retraer tejido | Operador | B · Sesión | MVP v0.1 | Planificado |
-| [UC-15](casos-de-uso/B-sesion-de-ensayo.md#uc-15--resecar-o-incidir-tejido) | Resecar o incidir tejido | Operador | B · Sesión | MVP v0.1 | Planificado |
-| [UC-16](casos-de-uso/B-sesion-de-ensayo.md#uc-16--deshacer-reiniciar-y-comparar-alternativas) | Deshacer, reiniciar y comparar alternativas | Facilitador, a petición del operador | B · Sesión | MVP v0.1 (dos alternativas) | Planificado |
-| [UC-17](casos-de-uso/B-sesion-de-ensayo.md#uc-17--pausar-detener-y-reanudar-por-seguridad) | Pausar, detener y reanudar por seguridad | Supervisor de seguridad del runtime; para la parada, cualquier persona de la sala | B · Sesión | MVP v0.1 | Planificado |
-| [UC-18](casos-de-uso/B-sesion-de-ensayo.md#uc-18--traspasar-el-control-a-otro-operador) | Traspasar el control a otro operador | Operador que cede el control | B · Sesión | MVP v0.1 | Planificado |
-| [UC-19](casos-de-uso/B-sesion-de-ensayo.md#uc-19--cerrar-la-sesión-y-registrar-el-plan-final) | Cerrar la sesión y registrar el plan final | Operador | B · Sesión | MVP v0.1 | Planificado |
+| [UC-10](casos-de-uso/B-sesion-de-ensayo.md#uc-10--iniciar-una-sesión-de-ensayo) | Iniciar una sesión de ensayo | Operador | B · Sesión | MVP v0.1 | Implementado y probado |
+| [UC-11](casos-de-uso/B-sesion-de-ensayo.md#uc-11--explorar-la-anatomía-en-modo-función) | Explorar la anatomía en modo función | Operador | B · Sesión | MVP v0.1 | Parcial |
+| [UC-12](casos-de-uso/B-sesion-de-ensayo.md#uc-12--medir-y-anotar) | Medir y anotar | Operador | B · Sesión | MVP v0.1 | Parcial |
+| [UC-13](casos-de-uso/B-sesion-de-ensayo.md#uc-13--cambiar-de-modo-y-de-herramienta-y-armar-una-herramienta-destructiva) | Cambiar de modo y de herramienta, y armar una herramienta destructiva | Operador o facilitador | B · Sesión | MVP v0.1 | Parcial |
+| [UC-14](casos-de-uso/B-sesion-de-ensayo.md#uc-14--retraer-tejido) | Retraer tejido | Operador | B · Sesión | MVP v0.1 | Parcial |
+| [UC-15](casos-de-uso/B-sesion-de-ensayo.md#uc-15--resecar-o-incidir-tejido) | Resecar o incidir tejido | Operador | B · Sesión | MVP v0.1 | Parcial |
+| [UC-16](casos-de-uso/B-sesion-de-ensayo.md#uc-16--deshacer-reiniciar-y-comparar-alternativas) | Deshacer, reiniciar y comparar alternativas | Facilitador, a petición del operador | B · Sesión | MVP v0.1 (dos alternativas) | Parcial |
+| [UC-17](casos-de-uso/B-sesion-de-ensayo.md#uc-17--pausar-detener-y-reanudar-por-seguridad) | Pausar, detener y reanudar por seguridad | Supervisor de seguridad del runtime; para la parada, cualquier persona de la sala | B · Sesión | MVP v0.1 | Parcial |
+| [UC-18](casos-de-uso/B-sesion-de-ensayo.md#uc-18--traspasar-el-control-a-otro-operador) | Traspasar el control a otro operador | Operador que cede el control | B · Sesión | MVP v0.1 | Parcial |
+| [UC-19](casos-de-uso/B-sesion-de-ensayo.md#uc-19--cerrar-la-sesión-y-registrar-el-plan-final) | Cerrar la sesión y registrar el plan final | Operador | B · Sesión | MVP v0.1 | Implementado y probado |
 
 ### C · Dispositivo y flota (IoT)
 
@@ -406,16 +407,16 @@ Detalle: [casos-de-uso/C-dispositivo-y-flota.md](casos-de-uso/C-dispositivo-y-fl
 
 | ID | Nombre | Actor principal | Área | Prioridad | Estado |
 |---|---|---|---|---|---|
-| [UC-20](casos-de-uso/C-dispositivo-y-flota.md#uc-20--dar-de-alta-una-mesa) | Dar de alta una mesa | Administrador del *tenant* | C · Dispositivo | MVP v0.1 | Planificado |
-| [UC-21](casos-de-uso/C-dispositivo-y-flota.md#uc-21--arrancar-la-mesa-y-autoverificarla) | Arrancar la mesa y autoverificarla | Quien enciende la mesa | C · Dispositivo | MVP v0.1 | Planificado |
-| [UC-22](casos-de-uso/C-dispositivo-y-flota.md#uc-22--calibrar-el-sensor-de-manos-y-verificar-la-latencia-de-extremo-a-extremo) | Calibrar el sensor de manos y verificar la latencia de extremo a extremo | Técnico de campo | C · Dispositivo | Posterior (requiere hardware) | Planificado; no se implementa en v0.1 |
-| [UC-23](casos-de-uso/C-dispositivo-y-flota.md#uc-23--conectar-y-supervisar-el-nodo-periférico) | Conectar y supervisar el nodo periférico | Nodo periférico | C · Dispositivo | MVP v0.1 (firmware en *host* y nodo simulado) | Planificado |
-| [UC-24](casos-de-uso/C-dispositivo-y-flota.md#uc-24--sincronizar-configuración-casos-y-boletos-mediante-la-sombra) | Sincronizar configuración, casos y boletos mediante la sombra | Agente IoT | C · Dispositivo | MVP v0.1 | Planificado |
-| [UC-25](casos-de-uso/C-dispositivo-y-flota.md#uc-25--operar-sin-conexión-y-reconciliar-al-reconectar) | Operar sin conexión y reconciliar al reconectar | Agente IoT | C · Dispositivo | MVP v0.1 | Planificado |
-| [UC-26](casos-de-uso/C-dispositivo-y-flota.md#uc-26--supervisar-la-salud-y-la-latencia-de-la-flota) | Supervisar la salud y la latencia de la flota | Administrador del *tenant* | C · Dispositivo | MVP v0.1 | Planificado |
-| [UC-27](casos-de-uso/C-dispositivo-y-flota.md#uc-27--ejecutar-un-comando-remoto) | Ejecutar un comando remoto | Administrador del *tenant* | C · Dispositivo | MVP v0.1 | Planificado |
-| [UC-28](casos-de-uso/C-dispositivo-y-flota.md#uc-28--actualizar-el-software-de-la-mesa) | Actualizar el software de la mesa | Administrador del *tenant* | C · Dispositivo | MVP v0.1 (instalador simulado) | Planificado |
-| [UC-29](casos-de-uso/C-dispositivo-y-flota.md#uc-29--renovar-suspender-o-dar-de-baja-una-mesa) | Renovar, suspender o dar de baja una mesa | Administrador del *tenant* | C · Dispositivo | MVP v0.1 (revocación y baja) | Planificado |
+| [UC-20](casos-de-uso/C-dispositivo-y-flota.md#uc-20--dar-de-alta-una-mesa) | Dar de alta una mesa | Administrador del *tenant* | C · Dispositivo | MVP v0.1 | Parcial |
+| [UC-21](casos-de-uso/C-dispositivo-y-flota.md#uc-21--arrancar-la-mesa-y-autoverificarla) | Arrancar la mesa y autoverificarla | Quien enciende la mesa | C · Dispositivo | MVP v0.1 | Parcial |
+| [UC-22](casos-de-uso/C-dispositivo-y-flota.md#uc-22--calibrar-el-sensor-de-manos-y-verificar-la-latencia-de-extremo-a-extremo) | Calibrar el sensor de manos y verificar la latencia de extremo a extremo | Técnico de campo | C · Dispositivo | Posterior (requiere hardware) | Diseñado, no construido |
+| [UC-23](casos-de-uso/C-dispositivo-y-flota.md#uc-23--conectar-y-supervisar-el-nodo-periférico) | Conectar y supervisar el nodo periférico | Nodo periférico | C · Dispositivo | MVP v0.1 (firmware en *host* y nodo simulado) | Parcial |
+| [UC-24](casos-de-uso/C-dispositivo-y-flota.md#uc-24--sincronizar-configuración-casos-y-boletos-mediante-la-sombra) | Sincronizar configuración, casos y boletos mediante la sombra | Agente IoT | C · Dispositivo | MVP v0.1 | Implementado y probado |
+| [UC-25](casos-de-uso/C-dispositivo-y-flota.md#uc-25--operar-sin-conexión-y-reconciliar-al-reconectar) | Operar sin conexión y reconciliar al reconectar | Agente IoT | C · Dispositivo | MVP v0.1 | Parcial |
+| [UC-26](casos-de-uso/C-dispositivo-y-flota.md#uc-26--supervisar-la-salud-y-la-latencia-de-la-flota) | Supervisar la salud y la latencia de la flota | Administrador del *tenant* | C · Dispositivo | MVP v0.1 | Parcial |
+| [UC-27](casos-de-uso/C-dispositivo-y-flota.md#uc-27--ejecutar-un-comando-remoto) | Ejecutar un comando remoto | Administrador del *tenant* | C · Dispositivo | MVP v0.1 | Parcial |
+| [UC-28](casos-de-uso/C-dispositivo-y-flota.md#uc-28--actualizar-el-software-de-la-mesa) | Actualizar el software de la mesa | Administrador del *tenant* | C · Dispositivo | MVP v0.1 (instalador simulado) | Parcial |
+| [UC-29](casos-de-uso/C-dispositivo-y-flota.md#uc-29--renovar-suspender-o-dar-de-baja-una-mesa) | Renovar, suspender o dar de baja una mesa | Administrador del *tenant* | C · Dispositivo | MVP v0.1 (revocación y baja) | Parcial |
 
 ### D · Gobierno y datos
 
@@ -423,15 +424,15 @@ Detalle: [casos-de-uso/D-gobierno-y-datos.md](casos-de-uso/D-gobierno-y-datos.md
 
 | ID | Nombre | Actor principal | Área | Prioridad | Estado |
 |---|---|---|---|---|---|
-| [UC-30](casos-de-uso/D-gobierno-y-datos.md#uc-30--administrar-los-roles-de-los-usuarios-del-tenant) | Administrar los roles de los usuarios del *tenant* | Administrador del *tenant* | D · Gobierno | MVP v0.1 (autorización por los roles del token) | Planificado |
-| [UC-31](casos-de-uso/D-gobierno-y-datos.md#uc-31--recibir-verificar-e-indexar-un-registro-de-sesión) | Recibir, verificar e indexar un registro de sesión | Mesa (agente IoT) | D · Gobierno | MVP v0.1 | Planificado |
-| [UC-32](casos-de-uso/D-gobierno-y-datos.md#uc-32--consultar-las-sesiones-y-el-resumen-del-plan) | Consultar las sesiones y el resumen del plan | Cirujano | D · Gobierno | MVP v0.1 | Planificado |
-| [UC-33](casos-de-uso/D-gobierno-y-datos.md#uc-33--reproducir-y-verificar-una-sesión-grabada) | Reproducir y verificar una sesión grabada | Preparador de casos | D · Gobierno | MVP v0.1 | Planificado |
-| [UC-34](casos-de-uso/D-gobierno-y-datos.md#uc-34--consultar-y-verificar-la-auditoría) | Consultar y verificar la auditoría | Administrador del *tenant* | D · Gobierno | MVP v0.1 | Planificado |
-| [UC-35](casos-de-uso/D-gobierno-y-datos.md#uc-35--eliminar-datos-y-aplicar-la-retención) | Eliminar datos y aplicar la retención | Administrador del *tenant* | D · Gobierno | MVP v0.1 (eliminación a petición) | Planificado |
-| [UC-36](casos-de-uso/D-gobierno-y-datos.md#uc-36--administrar-las-claves-de-firma-del-tenant) | Administrar las claves de firma del *tenant* | Administrador del *tenant* | D · Gobierno | MVP v0.1 (registro y revocación) | Planificado |
-| [UC-37](casos-de-uso/D-gobierno-y-datos.md#uc-37--dar-de-alta-y-de-baja-un-tenant) | Dar de alta y de baja un *tenant* | Administrador de la plataforma | D · Gobierno | MVP v0.1 (alta) | Planificado |
-| [UC-38](casos-de-uso/D-gobierno-y-datos.md#uc-38--extraer-los-datos-para-evaluar-las-hipótesis) | Extraer los datos para evaluar las hipótesis | Evaluador | D · Gobierno | Posterior (exportación consolidada) | Planificado; no se implementa en v0.1 |
+| [UC-30](casos-de-uso/D-gobierno-y-datos.md#uc-30--administrar-los-roles-de-los-usuarios-del-tenant) | Administrar los roles de los usuarios del *tenant* | Administrador del *tenant* | D · Gobierno | MVP v0.1 (autorización por los roles del token) | Parcial |
+| [UC-31](casos-de-uso/D-gobierno-y-datos.md#uc-31--recibir-verificar-e-indexar-un-registro-de-sesión) | Recibir, verificar e indexar un registro de sesión | Mesa (agente IoT) | D · Gobierno | MVP v0.1 | Implementado y probado |
+| [UC-32](casos-de-uso/D-gobierno-y-datos.md#uc-32--consultar-las-sesiones-y-el-resumen-del-plan) | Consultar las sesiones y el resumen del plan | Cirujano | D · Gobierno | MVP v0.1 | Implementado y probado |
+| [UC-33](casos-de-uso/D-gobierno-y-datos.md#uc-33--reproducir-y-verificar-una-sesión-grabada) | Reproducir y verificar una sesión grabada | Preparador de casos | D · Gobierno | MVP v0.1 | Implementado y probado |
+| [UC-34](casos-de-uso/D-gobierno-y-datos.md#uc-34--consultar-y-verificar-la-auditoría) | Consultar y verificar la auditoría | Administrador del *tenant* | D · Gobierno | MVP v0.1 | Parcial |
+| [UC-35](casos-de-uso/D-gobierno-y-datos.md#uc-35--eliminar-datos-y-aplicar-la-retención) | Eliminar datos y aplicar la retención | Administrador del *tenant* | D · Gobierno | MVP v0.1 (eliminación a petición) | Parcial |
+| [UC-36](casos-de-uso/D-gobierno-y-datos.md#uc-36--administrar-las-claves-de-firma-del-tenant) | Administrar las claves de firma del *tenant* | Administrador del *tenant* | D · Gobierno | MVP v0.1 (registro y revocación) | Parcial |
+| [UC-37](casos-de-uso/D-gobierno-y-datos.md#uc-37--dar-de-alta-y-de-baja-un-tenant) | Dar de alta y de baja un *tenant* | Administrador de la plataforma | D · Gobierno | MVP v0.1 (alta) | Implementado y probado |
+| [UC-38](casos-de-uso/D-gobierno-y-datos.md#uc-38--extraer-los-datos-para-evaluar-las-hipótesis) | Extraer los datos para evaluar las hipótesis | Evaluador | D · Gobierno | Posterior (exportación consolidada) | Diseñado, no construido |
 
 ## 5. Funciones posteriores sin caso de uso propio
 

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from conftest import ADM, ENG, IMG, SUR, World
-from helpers import EnvelopeRejectedError, verify_envelope
+from helpers import EnvelopeRejectedError, b64url, verify_envelope
 from starkpel_cp.bridge.runner import run_maintenance
 from starkpel_cp.clock import ManualClock, parse_rfc3339_utc
 
@@ -73,6 +73,26 @@ def test_ticket_verifies_with_the_published_key(world: World, published: str) ->
     with pytest.raises(EnvelopeRejectedError) as changed:
         verify_envelope(forged, _trust_store(world), "ticket", "ticket_format")
     assert changed.value.code == "signature_invalid"
+
+
+def test_the_verifier_of_these_tests_refuses_what_the_contract_refuses() -> None:
+    """Review 2: the verifier accepted NaN and Infinity in the payload (``signed-documents.md`` section 5,
+    step 3: strict JSON)."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    key = Ed25519PrivateKey.generate()
+    store = {"k": (key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw), {"ticket"})}
+
+    def seal(payload: bytes) -> dict[str, str]:
+        return {"payload": b64url(payload), "sig": b64url(key.sign(payload)), "key_id": "k"}
+
+    assert verify_envelope(seal(b'{"ticket_format":1}'), store, "ticket", "ticket_format") == {"ticket_format": 1}
+    for bad in (b'{"ticket_format":1,"x":NaN}', b'{"ticket_format":1,"x":-Infinity}',
+                b'{"ticket_format":1,"ticket_format":1}', b'[1]', b'\xff'):
+        with pytest.raises(EnvelopeRejectedError) as refused:
+            verify_envelope(seal(bad), store, "ticket", "ticket_format")
+        assert refused.value.code == "payload_invalid", bad
 
 
 def test_validity_window_is_bounded_by_the_tenant_policy(world: World, published: str) -> None:

@@ -250,6 +250,43 @@ def test_development_session_is_flagged_and_audited(world: World) -> None:
     assert not rehearsal["development"] and rehearsal["flags"] == []
 
 
+def test_a_ticket_of_another_bundle_of_the_case_is_not_recognised(world: World) -> None:
+    """Review 2: the ticket names one bundle (case, version, manifest); a log that declares another
+    bundle of the same case with that ticket is not a rehearsal under it."""
+    case_id = world.case_in_state("clinically_approved")
+    world.publish(case_id)
+    ticket_id = world.client.post("/api/v1/tickets", headers=world.headers(ENG), json={
+        "device_id": "table-01", "case_id": case_id,
+        "authorized_users": [{"user_id": "sur-1", "role": "surgeon"}]}).json()["ticket_id"]
+    ref = world.case_ref(case_id)
+    for declared in ({**ref, "manifest_sha256": "a" * 64}, {**ref, "case_version": ref["case_version"] + 1}):
+        session_id = str(uuid.uuid4())
+        r = world.put_log("t1", "table-01", session_id,
+                          chain_lines(session_records(session_id, "t1", "table-01", declared, ticket_id=ticket_id)))
+        assert r.status_code == 201, r.text
+        session = r.json()["session"]
+        assert session["development"] and session["flags"][:2] == ["ticket_unrecognised", "development_session"]
+    same = _get(world, world.upload_session("t1", "table-01", case_id, ticket_id=ticket_id)).json()
+    assert not same["development"] and same["flags"] == []
+
+
+def test_every_read_of_session_data_is_audited(world: World) -> None:
+    """Part A, section 4: reads of session data are audited, the listing included (review 2: the
+    listing was not, and removing the audit of a single read went unnoticed)."""
+    case_id = world.case_in_state("clinically_approved")
+    session_id = world.upload_session("t1", "table-01", case_id, ticket_id=None)
+    base = f"/api/v1/sessions/{session_id}"
+    for path in ("/api/v1/sessions", base, base + "/plan-summary", base + "/log"):
+        assert world.client.get(path, headers=world.headers(ENG)).status_code == 200, path
+    events = world.client.get("/api/v1/audit/events", params={"actor_id": "eng-1", "resource_type": "session"},
+                              headers=world.headers(ADM)).json()["items"]
+    actions = [e["action"] for e in events]
+    for expected in ("session.list", "session.read", "session.read_summary", "session.download"):
+        assert actions.count(expected) == 1, (expected, actions)
+    # a refused read (another tenant's session) is not a read of session data
+    assert _get(world, session_id, "t2", role=ENG).status_code == 404
+
+
 def test_schema_errors_are_stored_but_not_interpreted(world: World) -> None:
     case_id = world.case_in_state("clinically_approved")
     extra = [{"kind": "future_kind", "data": {"x": 1}}]
@@ -349,3 +386,22 @@ def test_anchor_before_or_after_the_file(world: World) -> None:
     content = chain_lines(session_records(third, "t1", "table-01", ref, ticket_id=None))
     session = world.put_log("t1", "table-01", third, content).json()["session"]
     assert session["status"] == "discrepant" and session["anchor_status"] == "mismatch"
+
+
+def test_summary_reads_the_removed_volume_metric_the_edge_runtime_writes() -> None:
+    """The edge runtime (``starkpel-runtime``) logs the removed volume as the metric
+    ``rehearsal.removed_volume``; the summary must read it as well as the name first proposed here
+    (integration defect found by the end-to-end demonstration)."""
+    from starkpel_cp.sessions.summary import PlanSummaryBuilder
+
+    for name, expected in (("rehearsal.removed_volume", 321.5), ("sim.removed_volume", 321.5),
+                           ("rehearsal.residual_thickness", None)):
+        builder = PlanSummaryBuilder()
+        builder.add(0, {"t_ns": 1, "kind": "metric",
+                        "data": {"tick": 5, "name": name, "value": 321.5, "unit": "mm3", "attrs": {}}})
+        assert builder.removed_volume_mm3 == expected, name
+    # a sample in another unit is not a volume
+    builder = PlanSummaryBuilder()
+    builder.add(0, {"t_ns": 1, "kind": "metric",
+                    "data": {"tick": 5, "name": "rehearsal.removed_volume", "value": 3.0, "unit": "mm", "attrs": {}}})
+    assert builder.removed_volume_mm3 is None

@@ -9,7 +9,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::Serialize;
-use starkpel_core::common::{CommandStatus, SessionEndReason, SessionRole, SessionUser};
+use starkpel_core::command::RuntimeCommand;
+use starkpel_core::common::{
+    CommandOrigin, CommandStatus, SessionEndReason, SessionRole, SessionUser,
+};
 use starkpel_core::ids::{CanonicalUuid, SessionId, UserId};
 use starkpel_core::input_script::InputScript;
 use starkpel_core::peripheral::PeripheralSource;
@@ -18,10 +21,10 @@ use starkpel_core::time::{Clock, ManualClock, MonoNs};
 use starkpel_core::ws::WsEvent;
 use starkpel_scene::CaseData;
 
-use crate::adapters::{FrameOutput, ScriptInput};
+use crate::adapters::{FrameOutput, ScriptInput, TickSource};
 use crate::config::{BundleSignaturePolicy, RuntimeConfig};
 use crate::engine::{Engine, EngineIdentity, SessionPermit};
-use crate::inputs::TickOutputs;
+use crate::inputs::{CommandInput, TickInputs, TickOutputs};
 use crate::recorder::{FileSink, LogSink, SessionRecorder, SinkFactory};
 use crate::replay::{replay, ReplayReport};
 use crate::runner::Runner;
@@ -219,6 +222,33 @@ pub fn offline_identity() -> EngineIdentity {
     }
 }
 
+/// Input of the tick that closes a headless session: one `end_session` command of origin
+/// `local`, then nothing.
+struct EndSessionInput {
+    sent: bool,
+}
+
+impl TickSource for EndSessionInput {
+    fn poll(&mut self, _tick: u64, now_ns: u64) -> TickInputs {
+        let mut inputs = TickInputs {
+            t_ns: now_ns,
+            ..TickInputs::default()
+        };
+        if !self.sent {
+            self.sent = true;
+            inputs.commands.push(CommandInput::new(
+                CommandOrigin::Local,
+                RuntimeCommand::EndSession {},
+            ));
+        }
+        inputs
+    }
+
+    fn finished(&self, _tick: u64) -> bool {
+        self.sent
+    }
+}
+
 /// Runs a script to its end on a simulated clock.
 ///
 /// # Errors
@@ -287,7 +317,19 @@ pub fn run_headless(opts: &HeadlessOptions) -> Result<HeadlessSummary, HeadlessE
     let measurements = engine.scene_state(engine.tick_count()).measurements;
     let state = engine.supervisor_state();
     if engine.session_id().is_some() {
-        runner.end_session(SessionEndReason::Completed);
+        // The script ended with the session open: close it with an `end_session` command in
+        // one more tick, so that the log keeps rule 5 of session-log §3 (`end_session` as a
+        // `command` record followed by `session_end`, reason `completed`) and `replay`
+        // re-evaluates the same command. The command is evaluated before the step of that
+        // tick, so the final hash is the state at the end of the script.
+        runner.set_input(Box::new(EndSessionInput { sent: false }));
+        runner.step();
+        ticks += 1;
+        if runner.engine().session_id().is_some() {
+            // The engine refused the command (not expected: `end_session` is accepted in
+            // every state with a session); close out of band so the log still ends.
+            runner.end_session(SessionEndReason::Shutdown);
+        }
     }
     runner.close().map_err(|e| HeadlessError::Io {
         path: opts.session_out.clone(),
@@ -339,6 +381,9 @@ pub struct ReplaySummary {
     pub command_divergences: usize,
     /// Whether the final hash matched (`None` if the log has none).
     pub final_hash_matches: Option<bool>,
+    /// Whether the configuration fingerprint equals the recorded one (informative; `None`
+    /// when the log has none). See [`ReplayReport::config_matches`].
+    pub config_matches: Option<bool>,
     /// The replay reproduced the log.
     pub matches: bool,
 }
@@ -354,6 +399,7 @@ impl From<&ReplayReport> for ReplaySummary {
             commands_compared: r.commands_compared,
             command_divergences: r.command_divergences.len(),
             final_hash_matches: r.final_hash_matches,
+            config_matches: r.config_matches,
             matches: r.matches(),
         }
     }

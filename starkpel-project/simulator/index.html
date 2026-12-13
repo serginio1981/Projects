@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>STARKPEL — simulador web</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <p id="prototype-label" class="prototype" role="note" data-i18n="banner.prototype">Prototipo de investigación — no usar para decisiones clínicas</p>
+      <span id="synthetic-badge" class="badge synthetic" hidden data-i18n="banner.synthetic">Fantoma sintético</span>
+      <span id="unsigned-badge" class="badge warn" hidden data-i18n="banner.unsigned">Firma del paquete no verificada</span>
+      <span id="tool-indicator" class="badge tool" role="status" aria-live="assertive">Herramienta: — (sin estado del runtime)</span>
+      <span id="conn-status" class="conn" role="status" aria-live="polite"></span>
+      <label class="lang"><span data-i18n="lang.label">Idioma</span>
+        <select id="lang-select">
+          <option value="es">Español</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <button id="help-button" type="button" data-i18n="help.open">Ayuda (?)</button>
+    </header>
+
+    <div id="disconnect-banner" class="disconnect" role="alert" hidden></div>
+
+    <main class="layout">
+      <section id="viewport" class="viewport" tabindex="0" data-i18n-aria="viewport.label" aria-label="Vista 3D"></section>
+
+      <aside class="sidebar">
+        <section class="panel" aria-labelledby="hud-h">
+          <h2 id="hud-h" data-i18n="hud.title">Estado</h2>
+          <dl id="hud" class="hud"></dl>
+          <h3 data-i18n="hud.warnings">Avisos</h3>
+          <ul id="warnings" class="list" aria-live="polite"></ul>
+          <h3 data-i18n="hud.risks">Riesgos pendientes</h3>
+          <ul id="risks" class="list"></ul>
+        </section>
+
+        <section class="panel" aria-labelledby="console-h">
+          <h2 id="console-h" data-i18n="console.title">Consola del facilitador</h2>
+          <div class="row">
+            <button id="identity-open" type="button" data-i18n="identity.open">Ver identidad del caso</button>
+            <span id="identity-state" class="muted"></span>
+          </div>
+          <div class="row">
+            <label><span data-i18n="console.operator">Operador</span>
+              <select id="operator-select"></select>
+            </label>
+            <button id="operator-set" type="button" data-cmd="set_operator" data-i18n="console.set_operator">Fijar operador</button>
+          </div>
+          <div class="row">
+            <button id="session-start" type="button" data-cmd="start_session" data-i18n="console.start">Iniciar sesión</button>
+            <button id="session-end" type="button" data-cmd="end_session" data-i18n="console.end">Terminar sesión</button>
+          </div>
+          <div class="row">
+            <button id="arm-tool" type="button" data-cmd="arm_tool" data-i18n="console.arm">Armar herramienta</button>
+            <button id="disarm-tool" type="button" data-cmd="disarm_tool" data-i18n="console.disarm">Desarmar</button>
+          </div>
+          <div class="row">
+            <button id="plan-baseline" type="button" data-cmd="submit_plan" data-i18n="console.plan_baseline">Plan inicial</button>
+            <button id="plan-final" type="button" data-cmd="submit_plan" data-i18n="console.plan_final">Plan final</button>
+            <span id="plan-state" class="muted"></span>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="palette-h">
+          <h2 id="palette-h" data-i18n="palette.title">Órdenes</h2>
+          <div class="row" role="group" data-i18n-aria="palette.tool" aria-label="Herramienta" id="tool-buttons"></div>
+          <div class="row" role="group" data-i18n-aria="palette.mode" aria-label="Modo">
+            <button id="mode-function" type="button" data-cmd="set_mode" data-i18n="palette.function">función</button>
+            <button id="mode-rehearsal" type="button" data-cmd="set_mode" data-i18n="palette.rehearsal">ensayo</button>
+          </div>
+          <div class="row">
+            <button id="play-toggle" type="button" data-cmd="playback" data-i18n="palette.play">Reproducir</button>
+            <label><span data-i18n="palette.phase">Fase</span> <input id="phase-input" type="number" min="0" step="1" value="0" /></label>
+            <label><span data-i18n="palette.speed">Velocidad</span>
+              <select id="speed-select"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+            </label>
+          </div>
+          <div class="row">
+            <button id="undo" type="button" data-cmd="undo" data-i18n="palette.undo">Deshacer</button>
+            <button id="reset-view" type="button" data-cmd="reset" data-i18n="palette.reset_view">Restablecer vista</button>
+            <button id="reset-rehearsal" type="button" data-cmd="reset" data-i18n="palette.reset_rehearsal">Restablecer ensayo</button>
+            <button id="reset-all" type="button" data-cmd="reset" data-i18n="palette.reset_all">Restablecer todo</button>
+          </div>
+          <div class="row" id="snapshot-buttons"></div>
+          <div class="row">
+            <label><span data-i18n="palette.record_label">Etiqueta de la toma</span> <input id="record-label" type="text" maxlength="80" /></label>
+            <button id="record-start" type="button" data-cmd="start_recording" data-i18n="palette.record_start">Empezar grabación</button>
+            <button id="record-stop" type="button" data-cmd="stop_recording" data-i18n="palette.record_stop">Parar grabación</button>
+          </div>
+          <p class="muted"><span data-i18n="palette.last_result">Última respuesta</span>: <output id="last-result">—</output></p>
+        </section>
+
+        <section class="panel" aria-labelledby="script-h">
+          <h2 id="script-h" data-i18n="script.title">Guion de entrada</h2>
+          <div class="row">
+            <label><span data-i18n="script.example">Ejemplo</span> <select id="script-select"></select></label>
+            <label><span data-i18n="script.file">Archivo JSON</span> <input id="script-file" type="file" accept="application/json,.json" /></label>
+          </div>
+          <div class="row">
+            <button id="script-play" type="button" data-i18n="script.play">Reproducir guion</button>
+            <button id="script-stop" type="button" data-i18n="script.stop">Detener guion</button>
+          </div>
+          <p id="script-status" class="muted" aria-live="polite"></p>
+        </section>
+
+        <section class="panel" aria-labelledby="quilt-h">
+          <h2 id="quilt-h" data-i18n="quilt.title">Vista previa multivista</h2>
+          <p class="note" data-i18n="quilt.note">Vista previa geométrica de las vistas descritas por el runtime. No emula la óptica de ninguna pantalla.</p>
+          <label class="row"><input id="quilt-enable" type="checkbox" /> <span data-i18n="quilt.enable">Mostrar mosaico</span></label>
+          <div id="quilt-box" hidden>
+            <p id="quilt-info" class="muted"></p>
+            <canvas id="quilt-canvas" class="quilt"></canvas>
+            <label class="row"><span data-i18n="quilt.observer">Ángulo del observador</span>
+              <input id="observer-angle" type="range" min="-1" max="1" step="0.001" value="0" />
+              <output id="observer-view"></output>
+            </label>
+            <canvas id="observer-canvas" class="observer"></canvas>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="events-h">
+          <h2 id="events-h" data-i18n="events.title">Eventos</h2>
+          <ol id="events" class="events"></ol>
+        </section>
+      </aside>
+    </main>
+
+    <dialog id="identity-dialog" aria-labelledby="identity-h">
+      <h2 id="identity-h" data-i18n="identity.title">Confirmación de identidad del caso</h2>
+      <p data-i18n="identity.intro">Compruebe que el caso es el previsto antes de iniciar la sesión.</p>
+      <p class="prototype" data-i18n="banner.prototype">Prototipo de investigación — no usar para decisiones clínicas</p>
+      <dl id="identity-fields" class="hud"></dl>
+      <div class="row end">
+        <button id="identity-later" type="button" data-i18n="identity.later">Más tarde</button>
+        <button id="identity-confirm" type="button" class="primary" data-cmd="confirm_case_identity" data-i18n="identity.confirm">Confirmar identidad</button>
+      </div>
+    </dialog>
+
+    <dialog id="plan-dialog" aria-labelledby="plan-h">
+      <form id="plan-form" method="dialog">
+        <h2 id="plan-h"></h2>
+        <p class="muted" data-i18n="plan.intro">Intención del cirujano, no mediciones. No escriba identificadores de pacientes.</p>
+        <label class="field"><span data-i18n="plan.approach">Abordaje</span><input name="approach" type="text" maxlength="80" /></label>
+        <label class="field"><span data-i18n="plan.depth">Profundidad prevista (mm)</span><input name="depth_mm" type="number" min="0" max="1000" step="0.1" /></label>
+        <label class="field"><span data-i18n="plan.length">Longitud prevista (mm)</span><input name="length_mm" type="number" min="0" max="1000" step="0.1" /></label>
+        <label class="field"><span data-i18n="plan.width">Anchura prevista (mm)</span><input name="width_mm" type="number" min="0" max="1000" step="0.1" /></label>
+        <label class="field" id="plan-changed-field"><input name="changed" type="checkbox" /> <span data-i18n="plan.changed">El plan cambió respecto al inicial</span></label>
+        <div class="row end">
+          <button type="button" id="plan-cancel" data-i18n="plan.cancel">Cancelar</button>
+          <button type="button" id="plan-skip" data-i18n="plan.skip">Omitir</button>
+          <button type="submit" id="plan-submit" class="primary" data-i18n="plan.submit">Enviar plan</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="help-dialog" aria-labelledby="help-h">
+      <h2 id="help-h" data-i18n="help.title">Controles</h2>
+      <table id="help-table" class="help"></table>
+      <div class="row end"><button id="help-close" type="button" data-i18n="help.close">Cerrar</button></div>
+    </dialog>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
