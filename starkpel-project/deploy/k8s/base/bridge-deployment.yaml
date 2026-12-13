@@ -1,0 +1,104 @@
+# MQTT bridge: exactly one replica (docs/09-nube.md, 5.3). "Recreate" stops the old pod before the
+# new one starts, so two bridges never run at once with the same client identity.
+# No probe: the bridge exposes no health endpoint, and a probe that only checks that the process
+# exists would add nothing to the restart the kubelet already does when it exits.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane-bridge
+  labels:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/component: bridge
+    app.kubernetes.io/part-of: starkpel
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: starkpel-control-plane
+      app.kubernetes.io/component: bridge
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: starkpel-control-plane
+        app.kubernetes.io/component: bridge
+        app.kubernetes.io/part-of: starkpel
+    spec:
+      serviceAccountName: control-plane-bridge
+      automountServiceAccountToken: false
+      # The bridge waits up to 30 s for its worker thread when it receives SIGTERM.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # Group of the files of the secret volume, which are readable by owner and group only.
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bridge
+          image: starkpel-control-plane
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - -m
+            - starkpel_cp.bridge
+          envFrom:
+            - configMapRef:
+                name: control-plane-config
+            - secretRef:
+                name: control-plane-secrets
+          env:
+            - name: STARKPEL_CP_MQTT_HOST
+              value: mqtt.example.invalid
+            - name: STARKPEL_CP_MQTT_PORT
+              value: "8884"
+            - name: STARKPEL_CP_MQTT_TLS_CA_FILE
+              value: /etc/starkpel/mqtt/server-ca.pem
+            - name: STARKPEL_CP_MQTT_TLS_CERT_FILE
+              value: /etc/starkpel/mqtt/tls.crt
+            - name: STARKPEL_CP_MQTT_TLS_KEY_FILE
+              value: /etc/starkpel/mqtt/tls.key
+          # Initial values, not measured: adjust after load tests.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: idp-jwks
+              mountPath: /etc/starkpel/idp
+              readOnly: true
+            - name: database-ca
+              mountPath: /etc/starkpel/db-ca
+              readOnly: true
+            - name: mqtt-tls
+              mountPath: /etc/starkpel/mqtt
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: idp-jwks
+          configMap:
+            name: idp-jwks
+        - name: database-ca
+          configMap:
+            name: database-ca
+        - name: mqtt-tls
+          secret:
+            secretName: mqtt-bridge-tls
+            defaultMode: 288  # octal 0440, written in decimal to avoid YAML 1.1/1.2 ambiguity

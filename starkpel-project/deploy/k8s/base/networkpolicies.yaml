@@ -1,0 +1,141 @@
+# Network policies: everything is denied unless listed below. They only take effect with a network
+# plugin that enforces NetworkPolicy.
+#
+# External managed services cannot be selected by name in a NetworkPolicy: they are addressed by
+# IP blocks. The blocks below are documentation ranges (RFC 5737) that match nothing on purpose:
+# replace them per installation (deploy/README.md). Until then the API and the bridge cannot reach
+# their dependencies, which fails closed.
+#   192.0.2.10/32     PostgreSQL (port 5432)
+#   198.51.100.0/24   object store, S3 interface over HTTPS (port 443)
+#   203.0.113.10/32   MQTT broker, bridge listener (port 8884)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  labels:
+    app.kubernetes.io/part-of: starkpel
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Name resolution for every pod of the namespace, towards the cluster DNS in kube-system.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  labels:
+    app.kubernetes.io/part-of: starkpel
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# HTTP into the API only from the namespace of the ingress controller (its name is a marker).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-ingress
+  labels:
+    app.kubernetes.io/part-of: starkpel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: starkpel-control-plane
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: replace-with-ingress-namespace
+      ports:
+        - protocol: TCP
+          port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-egress
+  labels:
+    app.kubernetes.io/part-of: starkpel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: starkpel-control-plane
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - ipBlock:
+            cidr: 198.51.100.0/24
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bridge-egress
+  labels:
+    app.kubernetes.io/part-of: starkpel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: starkpel-control-plane
+      app.kubernetes.io/component: bridge
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32
+      ports:
+        - protocol: TCP
+          port: 5432
+    - to:
+        - ipBlock:
+            cidr: 203.0.113.10/32
+      ports:
+        - protocol: TCP
+          port: 8884
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrate-egress
+  labels:
+    app.kubernetes.io/part-of: starkpel
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: starkpel-control-plane
+      app.kubernetes.io/component: migrate
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32
+      ports:
+        - protocol: TCP
+          port: 5432

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "starkpel-e2e"
+version = "0.1.0"
+description = "End-to-end demonstration of STARKPEL on one machine: contracts, firmware simulator, edge runtime, pipeline and control plane wired together. Research prototype, not a medical device."
+requires-python = ">=3.13"
+dependencies = [
+    # contracts/tools/validate.py
+    "jsonschema>=4.23,<5",
+    "referencing>=0.35",
+    "cryptography>=43",
+    # user tokens (ES256) and the device proof-of-possession assertion
+    "pyjwt[crypto]>=2.9",
+    # WebSocket controller that plays the input script against the live runtime
+    "websockets>=13",
+    # local MQTT broker (the platform has no broker of its own on this machine)
+    "amqtt>=0.11",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["e2e_lib"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

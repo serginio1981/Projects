@@ -1,0 +1,44 @@
+# Hardened broker profile for the development stack (deploy/README.md, "Perfil endurecido").
+#
+#   docker compose -f docker-compose.yml -f docker-compose.hardened.yml up --build
+#
+# Replaces the broker configuration with compose/mosquitto/hardened/ (TLS with a mandatory client
+# certificate, identity from the certificate, one listener per tenant with its ACL) and moves the
+# bridge to its own TLS listener. The certificate files are generated outside the repository and
+# placed under ./local/certs/ (ignored by git); deploy/README.md lists each file.
+# Not run in the build environment; the broker files were exercised with deploy/tests.
+
+services:
+  mqtt:
+    volumes:
+      - ./mosquitto/hardened/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/hardened/acl-bridge:/mosquitto/config/acl-bridge:ro
+      - ./mosquitto/hardened/acl-tenant-demo:/mosquitto/config/acl-tenant-demo:ro
+      - type: bind
+        source: ./local/certs/broker
+        target: /mosquitto/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "8883:8883"
+    networks:
+      - backend
+      - frontend
+    # The development health check uses the plain listener, which does not exist in this profile.
+    healthcheck:
+      disable: true
+
+  bridge:
+    environment:
+      STARKPEL_CP_MQTT_PORT: "8884"
+      STARKPEL_CP_MQTT_TLS_CA_FILE: /etc/starkpel/mqtt/server-ca.pem
+      STARKPEL_CP_MQTT_TLS_CERT_FILE: /etc/starkpel/mqtt/bridge.pem
+      STARKPEL_CP_MQTT_TLS_KEY_FILE: /etc/starkpel/mqtt/bridge.key
+    volumes:
+      - type: bind
+        source: ./local/certs/bridge
+        target: /etc/starkpel/mqtt
+        read_only: true
+        bind:
+          create_host_path: false

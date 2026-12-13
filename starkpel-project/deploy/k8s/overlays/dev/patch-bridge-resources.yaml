@@ -1,0 +1,14 @@
+# Initial values for a development cluster, not measured.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane-bridge
+spec:
+  template:
+    spec:
+      containers:
+        - name: bridge
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi

@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: control-plane-config
+data:
+  STARKPEL_CP_JWT_ISSUER: "https://idp.dev.example.invalid/realms/starkpel-dev"
+  STARKPEL_CP_S3_BUCKET: "replace-with-dev-bucket-name"
+  STARKPEL_CP_S3_ENDPOINT_URL: "https://objects.dev.example.invalid"

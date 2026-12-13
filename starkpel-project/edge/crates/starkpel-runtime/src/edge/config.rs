@@ -270,10 +270,40 @@ pub struct AgentSection {
     /// Otherwise tickets authorize nothing until the clock is marked synchronised.
     #[serde(default)]
     pub clock_rtc_backed: bool,
+    /// Control-plane HTTP access (case download, session-log upload). Without it the agent
+    /// neither syncs cases nor uploads session logs.
+    #[serde(default)]
+    pub http: Option<AgentHttpSection>,
+}
+
+/// Control-plane HTTP settings of the agent (`[agent.http]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentHttpSection {
+    /// Base URL including the API prefix, e.g. `https://control.example/api/v1`.
+    pub base_url: String,
+    /// CA certificate(s) trusted for HTTPS (PEM). The client trusts only these roots.
+    #[serde(default)]
+    pub ca_pem: Option<PathBuf>,
+    /// File holding a static bearer token (development: the device-token exchange of
+    /// `docs/08` is not implemented by the agent). Read once at start, surrounding white
+    /// space removed.
+    #[serde(default)]
+    pub bearer_token_file: Option<PathBuf>,
+    /// Accept an `http://` base URL (development and tests on this machine only).
+    #[serde(default)]
+    pub allow_http: bool,
+    /// Timeout of one request, seconds.
+    #[serde(default = "default_http_timeout_s")]
+    pub request_timeout_s: u32,
 }
 
 const fn default_permit_refresh_ms() -> u32 {
     2000
+}
+
+const fn default_http_timeout_s() -> u32 {
+    60
 }
 
 /// Complete configuration of `starkpel-edge`.
@@ -351,6 +381,14 @@ impl EdgeConfig {
                     fix(p);
                 }
             }
+            if let Some(http) = agent.http.as_mut() {
+                if let Some(p) = http.ca_pem.as_mut() {
+                    fix(p);
+                }
+                if let Some(p) = http.bearer_token_file.as_mut() {
+                    fix(p);
+                }
+            }
         }
     }
 
@@ -408,6 +446,18 @@ impl EdgeConfig {
                     .map_err(|e| invalid("agent.device_id", e.to_string()))?;
                 if !(100..=600_000).contains(&agent.permit_refresh_ms) {
                     return Err(invalid("agent.permit_refresh_ms", "must be 100 to 600000"));
+                }
+                if let Some(http) = &agent.http {
+                    let https = http.base_url.starts_with("https://");
+                    if !https && !(http.allow_http && http.base_url.starts_with("http://")) {
+                        return Err(invalid(
+                            "agent.http.base_url",
+                            "must start with https:// (http:// only with allow_http = true)",
+                        ));
+                    }
+                    if !(1..=600).contains(&http.request_timeout_s) {
+                        return Err(invalid("agent.http.request_timeout_s", "must be 1 to 600"));
+                    }
                 }
             }
         }

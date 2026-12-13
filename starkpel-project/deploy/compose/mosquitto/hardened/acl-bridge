@@ -1,0 +1,12 @@
+# ACL of the bridge listener: the "Puente del plano de control" row of
+# contracts/specs/mqtt-topics.md, section 4. Everything not listed is denied.
+# The user name is the common name of the bridge certificate.
+
+user starkpel-cp-bridge
+topic write starkpel/v1/+/devices/+/state/desired
+topic write starkpel/v1/+/devices/+/cmd/req/+
+topic read starkpel/v1/+/devices/+/presence
+topic read starkpel/v1/+/devices/+/state/reported
+topic read starkpel/v1/+/devices/+/telemetry/#
+topic read starkpel/v1/+/devices/+/events
+topic read starkpel/v1/+/devices/+/cmd/res/+

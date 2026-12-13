@@ -31,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ..clock import parse_rfc3339_utc
 from ..context import TenantContext
+from ..devices.models import Device
 from ..tenancy.repository import TenantRepository
 from .models import Alert, DeviceEvent, DeviceHealth, LatencyWindow, MetricsSample
 
@@ -222,9 +223,12 @@ def evaluate_device(ctx: TenantContext, health: DeviceHealth, now: datetime, *, 
 
 
 def evaluate_alerts(ctx: TenantContext, now: datetime) -> None:
-    """Timer pass over every device of the tenant (the time-based rules need it)."""
+    """Timer pass over every device of the tenant (the time-based rules need it), except revoked
+    ones: their alerts were closed at revocation (``clear_device``) and stay closed."""
+    revoked = {d.device_id for d in ctx.repo.all(Device, Device.status == "revoked", order_by=Device.id)}
     for health in ctx.repo.all(DeviceHealth, order_by=DeviceHealth.id):
-        evaluate_device(ctx, health, now)
+        if health.device_id not in revoked:
+            evaluate_device(ctx, health, now)
 
 
 def clear_device(ctx: TenantContext, device_id: str) -> None:

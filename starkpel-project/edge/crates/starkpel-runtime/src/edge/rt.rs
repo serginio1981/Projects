@@ -139,7 +139,7 @@ pub const fn host_state_from_code(code: u8) -> HostState {
 struct ChannelInputs {
     hands: Arc<HandQueue>,
     peripheral: Arc<PeripheralMailbox>,
-    commands: Receiver<QueuedCommand>,
+    commands: Rc<Receiver<QueuedCommand>>,
     max_commands: usize,
     pending_sim: Rc<RefCell<Vec<SimConfigChange>>>,
     pending_commands: Rc<RefCell<VecDeque<QueuedCommand>>>,
@@ -328,9 +328,28 @@ pub fn spawn(
     }
 }
 
+/// Queues a command that came through the control channel (a `start_session` after the
+/// agent's ticket check) behind the Q3 commands already waiting, so that it never overtakes
+/// a command its connection sent earlier (the connection's reader waits for the check before
+/// reading more, so later commands of that connection are not in Q3 yet). Commands taken
+/// from Q3 here keep their order in `pending`, which the input adapter empties first.
+fn queue_control_command(
+    q3: &Receiver<QueuedCommand>,
+    pending: &mut VecDeque<QueuedCommand>,
+    command: QueuedCommand,
+) {
+    while let Ok(earlier) = q3.try_recv() {
+        pending.push_back(earlier);
+    }
+    pending.push_back(command);
+}
+
 struct Shared {
     pending_sim: Rc<RefCell<Vec<SimConfigChange>>>,
     pending_commands: Rc<RefCell<VecDeque<QueuedCommand>>>,
+    /// Q3, shared with the input adapter: a command that comes through the control channel
+    /// is queued after the Q3 commands already waiting (see [`queue_control_command`]).
+    commands: Rc<Receiver<QueuedCommand>>,
     last_levels: Rc<Cell<PeripheralInputs>>,
     tick_rate: u64,
     report_ns: u64,
@@ -358,7 +377,10 @@ fn build_runner(setup: RtSetup, wiring: &mut RtWiring) -> Result<(Runner, Shared
     }
     engine.set_permit(permit);
     // The input adapter owns the command receiver from now on.
-    let commands = std::mem::replace(&mut wiring.commands, std::sync::mpsc::channel().1);
+    let commands = Rc::new(std::mem::replace(
+        &mut wiring.commands,
+        std::sync::mpsc::channel().1,
+    ));
     let pending_sim = Rc::new(RefCell::new(Vec::new()));
     let pending_commands = Rc::new(RefCell::new(VecDeque::new()));
     let ws_origins = Rc::new(RefCell::new(VecDeque::new()));
@@ -366,7 +388,7 @@ fn build_runner(setup: RtSetup, wiring: &mut RtWiring) -> Result<(Runner, Shared
     let input = ChannelInputs {
         hands: Arc::clone(&wiring.hands),
         peripheral: Arc::clone(&wiring.peripheral),
-        commands,
+        commands: Rc::clone(&commands),
         max_commands,
         pending_sim: Rc::clone(&pending_sim),
         pending_commands: Rc::clone(&pending_commands),
@@ -396,6 +418,7 @@ fn build_runner(setup: RtSetup, wiring: &mut RtWiring) -> Result<(Runner, Shared
         Shared {
             pending_sim,
             pending_commands,
+            commands,
             last_levels,
             tick_rate,
             report_ns,
@@ -475,11 +498,19 @@ fn run_loop(mut runner: Runner, wiring: &RtWiring, shared: &Shared) {
                 Ok(RtControl::SimConfig(change)) => shared.pending_sim.borrow_mut().push(change),
                 Ok(RtControl::SetPermit(permit)) => runner.engine_mut().set_permit(permit),
                 Ok(RtControl::Command(command)) => {
-                    shared.pending_commands.borrow_mut().push_back(command);
+                    queue_control_command(
+                        &shared.commands,
+                        &mut shared.pending_commands.borrow_mut(),
+                        command,
+                    );
                 }
                 Ok(RtControl::Authorized { permit, command }) => {
                     runner.engine_mut().set_permit(permit);
-                    shared.pending_commands.borrow_mut().push_back(command);
+                    queue_control_command(
+                        &shared.commands,
+                        &mut shared.pending_commands.borrow_mut(),
+                        command,
+                    );
                 }
                 Ok(RtControl::Shutdown) | Err(TryRecvError::Disconnected) => {
                     shutdown = true;
@@ -540,4 +571,38 @@ fn run_loop(mut runner: Runner, wiring: &RtWiring, shared: &Shared) {
         }
     }
     stats.running.store(false, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use starkpel_core::command::RuntimeCommand;
+
+    fn queued(c: RuntimeCommand) -> QueuedCommand {
+        (CommandInput::new(CommandOrigin::Ws, c), Some(7))
+    }
+
+    fn names(pending: &VecDeque<QueuedCommand>) -> Vec<&'static str> {
+        pending
+            .iter()
+            .map(|(c, _)| c.command.name().as_str())
+            .collect()
+    }
+
+    /// A command of the control channel (the agent's ticket decision) goes behind the Q3
+    /// commands sent before it: `start_session` must not overtake `confirm_case_identity` and
+    /// `set_operator` still waiting in Q3.
+    #[test]
+    fn a_control_command_does_not_overtake_earlier_q3_commands() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        let mut pending = VecDeque::new();
+        tx.send(queued(RuntimeCommand::Undo {})).unwrap();
+        tx.send(queued(RuntimeCommand::DisarmTool {})).unwrap();
+        queue_control_command(&rx, &mut pending, queued(RuntimeCommand::StartSession {}));
+        assert_eq!(names(&pending), ["undo", "disarm_tool", "start_session"]);
+        // Later Q3 commands stay in Q3, after the pending ones.
+        tx.send(queued(RuntimeCommand::EndSession {})).unwrap();
+        assert_eq!(pending.len(), 3);
+        assert!(rx.try_recv().is_ok());
+    }
 }

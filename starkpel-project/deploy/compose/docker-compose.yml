@@ -1,0 +1,187 @@
+# Development stack of the STARKPEL cloud side (deploy/README.md).
+#
+#   cp .env.example .env            # then replace every marker in .env
+#   docker compose up --build
+#
+# Services: PostgreSQL, an S3-compatible emulator, the MQTT broker (development profile), the
+# bucket creation and migration jobs, the control-plane API and the MQTT bridge.
+# Hardened broker profile: add -f docker-compose.hardened.yml (see that file).
+# Not run in the build environment (no Docker daemon there); `docker compose config` was.
+
+name: starkpel-dev
+
+x-control-plane-image: &control-plane-image
+  image: ${CP_IMAGE:-starkpel-control-plane:dev}
+  build:
+    context: ../..
+    dockerfile: cloud/control-plane/Dockerfile
+
+# Settings shared by every process of the control plane (cloud/control-plane/README.md,
+# "Configuración"). The bridge needs the same ones: it builds the same container of services.
+x-control-plane-env: &control-plane-env
+  STARKPEL_CP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+  STARKPEL_CP_JWT_ISSUER: ${CP_JWT_ISSUER:?set CP_JWT_ISSUER in .env}
+  STARKPEL_CP_JWT_AUDIENCE: ${CP_JWT_AUDIENCE:?set CP_JWT_AUDIENCE in .env}
+  STARKPEL_CP_JWT_JWKS_FILE: /etc/starkpel/jwks.json
+  STARKPEL_CP_STORAGE_BACKEND: s3
+  STARKPEL_CP_S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET in .env}
+  STARKPEL_CP_S3_ENDPOINT_URL: http://s3:5000
+  STARKPEL_CP_S3_REGION: ${S3_REGION:?set S3_REGION in .env}
+  AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+  AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env}
+  STARKPEL_CP_MQTT_HOST: mqtt
+  STARKPEL_CP_MQTT_PORT: "1883"
+
+# Public keys of the identity provider. Long syntax so that a missing file is an error instead of
+# an empty directory created by Docker.
+x-jwks-mount: &jwks-mount
+  type: bind
+  source: ${CP_JWKS_FILE:?set CP_JWKS_FILE in .env}
+  target: /etc/starkpel/jwks.json
+  read_only: true
+  bind:
+    create_host_path: false
+
+# Our own processes run as uid 10001 (image), without capabilities, on a read-only root file system.
+x-control-plane-hardening: &control-plane-hardening
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # S3-compatible emulator: the moto server, same moto version as the control-plane tests.
+  # In memory: its objects are lost when the container stops (deploy/README.md, "Límites").
+  s3:
+    image: motoserver/moto:5.2.7
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/moto-api/', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  s3-init:
+    <<: [*control-plane-image, *control-plane-hardening]
+    command: ["python", "/opt/starkpel/create_bucket.py"]
+    environment:
+      STARKPEL_CP_S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET in .env}
+      STARKPEL_CP_S3_ENDPOINT_URL: http://s3:5000
+      STARKPEL_CP_S3_REGION: ${S3_REGION:?set S3_REGION in .env}
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env}
+    volumes:
+      - ./scripts/create_bucket.py:/opt/starkpel/create_bucket.py:ro
+    networks:
+      - backend
+    depends_on:
+      s3:
+        condition: service_healthy
+    restart: "no"
+
+  mqtt:
+    image: eclipse-mosquitto:2.1.4-alpine
+    command: ["/usr/sbin/mosquitto", "-c", "/mosquitto/config/mosquitto.conf"]
+    volumes:
+      - ./mosquitto/dev/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mqtt-data:/mosquitto/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "mosquitto_pub", "-h", "127.0.0.1", "-p", "1883", "-t", "starkpel/healthcheck", "-n"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    <<: [*control-plane-image, *control-plane-hardening]
+    command: ["alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
+    environment:
+      STARKPEL_CP_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: [*control-plane-image, *control-plane-hardening]
+    environment:
+      <<: *control-plane-env
+      # Development key provider (enrollment, tickets, device tokens, OTA). Only the API signs.
+      STARKPEL_CP_KEY_PROVIDER_LOCAL_DIR: /var/lib/starkpel/keys/provider
+    volumes:
+      - *jwks-mount
+      - cp-keys:/var/lib/starkpel/keys
+    ports:
+      - "127.0.0.1:${CP_HTTP_PORT:-8000}:8000"
+    networks:
+      - backend
+      - frontend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      s3-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  # One replica only (docs/09-nube.md, 5.3). It signs nothing, so it has no key provider; it still
+  # needs the identity-provider settings because it builds the same service container as the API.
+  bridge:
+    <<: [*control-plane-image, *control-plane-hardening]
+    command: ["python", "-m", "starkpel_cp.bridge"]
+    environment:
+      <<: *control-plane-env
+    volumes:
+      - *jwks-mount
+    networks:
+      - backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mqtt:
+        condition: service_started
+    restart: unless-stopped
+
+networks:
+  # No route outside the host for the data services.
+  backend:
+    internal: true
+  # Only for published ports (API on the loopback interface; broker in the hardened profile).
+  frontend: {}
+
+volumes:
+  pg-data: {}
+  mqtt-data: {}
+  # Development key provider of the control plane (private keys, files 0600 in a 0700 directory).
+  cp-keys: {}

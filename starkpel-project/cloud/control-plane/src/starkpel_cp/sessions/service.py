@@ -82,7 +82,8 @@ def _anchor_status(row: SessionIndex) -> str:
 
 
 def _ticket_matches(ctx: TenantContext, start: dict[str, Any], device_id: str) -> bool:
-    """The ``ticket_id`` of the log names a ticket of this tenant for this device and this case."""
+    """The ``ticket_id`` of the log names a ticket of this tenant issued for this device and for the
+    same bundle the log declares (case, version and manifest)."""
     from ..tickets.models import Ticket
 
     ticket_id = start.get("ticket_id")
@@ -90,8 +91,11 @@ def _ticket_matches(ctx: TenantContext, start: dict[str, Any], device_id: str) -
         return False  # a header that does not validate may hold any JSON value here
     ticket = ctx.repo.one_or_none(Ticket, Ticket.ticket_id == ticket_id)
     case = start.get("case")
-    case_id = case.get("case_id") if isinstance(case, dict) else None
-    return ticket is not None and ticket.device_id == device_id and ticket.case_id == case_id
+    if ticket is None or not isinstance(case, dict):
+        return False
+    return (ticket.device_id == device_id and ticket.case_id == case.get("case_id")
+            and ticket.case_version == case.get("case_version")
+            and ticket.manifest_sha256 == case.get("manifest_sha256"))
 
 
 class _SchemaGate:

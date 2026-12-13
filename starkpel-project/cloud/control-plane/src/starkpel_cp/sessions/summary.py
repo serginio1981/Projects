@@ -6,7 +6,8 @@ rebuilt from the stored file at any time.
 ``removed_volume_mm3``: the session log of contract v1 has no removed-volume field (it exists only
 in the WebSocket ``scene_state``). The summary therefore reports ``removed_tet_count`` of the last
 ``state_hash`` record and, only when the log contains it, the last metric sample named
-``sim.removed_volume`` with unit ``mm3`` (a metric name proposed here, not defined by the contract).
+``rehearsal.removed_volume`` (the name the edge runtime writes) or ``sim.removed_volume`` (the name
+first proposed here) with unit ``mm3``. Neither name is defined by the contract.
 
 Only records that validate against ``session-log-record`` are interpreted (``add(..., valid=True)``).
 Of a record that does not validate the builder keeps only its ``t_ns`` and, for ``session_start``,
@@ -22,7 +23,8 @@ from typing import Any
 from ..clock import parse_rfc3339_utc
 
 SUMMARY_FORMAT = 1
-REMOVED_VOLUME_METRIC = "sim.removed_volume"
+#: Metric names read as the removed volume: the edge runtime writes ``rehearsal.removed_volume``.
+REMOVED_VOLUME_METRICS = frozenset({"rehearsal.removed_volume", "sim.removed_volume"})
 
 
 def _instant(value: Any) -> datetime | None:
@@ -108,7 +110,7 @@ class PlanSummaryBuilder:
                     self.plan_baseline = entry
                 else:
                     self.plan_final = entry
-            elif name == REMOVED_VOLUME_METRIC and data.get("unit") == "mm3":
+            elif name in REMOVED_VOLUME_METRICS and data.get("unit") == "mm3":
                 self.removed_volume_mm3 = float(data["value"])
         elif kind == "measurement":
             self._track(self.measurements, data.get("action"), data.get("measurement"))

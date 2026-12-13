@@ -1,0 +1,13 @@
+# ACL of the listener of tenant "demo": the "Mesa" row of contracts/specs/mqtt-topics.md,
+# section 4. %u is the user name, i.e. the common name of the table certificate (= device_id),
+# which only a certificate signed by this tenant's device CA can carry on this listener.
+# Everything not listed is denied. To add a tenant, copy this file replacing "demo" in the
+# topic level (deploy/README.md).
+
+pattern write starkpel/v1/demo/devices/%u/presence
+pattern write starkpel/v1/demo/devices/%u/state/reported
+pattern write starkpel/v1/demo/devices/%u/telemetry/#
+pattern write starkpel/v1/demo/devices/%u/events
+pattern write starkpel/v1/demo/devices/%u/cmd/res/+
+pattern read starkpel/v1/demo/devices/%u/state/desired
+pattern read starkpel/v1/demo/devices/%u/cmd/req/+
