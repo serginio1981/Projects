@@ -13,9 +13,16 @@ use crate::frame::{HostState, DELIMITER};
 use crate::link::{InputLatches, LinkEvent, LinkOutput, PeripheralLink};
 use crate::transport::{Transport, TransportError};
 
-/// Largest number of bytes read from the transport in one [`LinkDriver::pump`]. Bounds the
-/// work of one call; the rest is read by the next one.
-pub const MAX_READ_PER_PUMP: usize = 4096;
+/// Bytes read from the transport per chunk. Each chunk goes through the link before the next
+/// one is read, so the receive buffer stays this size.
+pub const READ_CHUNK: usize = 4096;
+
+/// Largest number of bytes read from the transport in one [`LinkDriver::pump`]. A pump reads
+/// chunk after chunk until the transport has nothing more, so that the state it returns is the
+/// one of the newest bytes available (after a stall of the calling thread the transport may
+/// hold seconds of frames); this bound only limits the work of one call against a peer that
+/// sends faster than it can be read. 64 KiB are about 5.7 s of a 115200-baud line.
+pub const MAX_READ_PER_PUMP: usize = 64 * 1024;
 
 /// Largest backlog of bytes waiting for the transport. When new frames would exceed it, the
 /// frames that have not started to leave are dropped (and counted): heartbeats carry the
@@ -32,6 +39,9 @@ pub struct DriverStats {
     pub bytes_tx: u64,
     /// Whole frames dropped because the transport did not take the backlog.
     pub tx_frames_dropped: u64,
+    /// Pumps that stopped at [`MAX_READ_PER_PUMP`] with the transport still delivering: the
+    /// state of those pumps may not reflect the newest bytes yet.
+    pub read_budget_hits: u64,
 }
 
 /// A link on a transport.
@@ -51,8 +61,13 @@ pub struct LinkDriver<T> {
 impl<T: Transport> LinkDriver<T> {
     /// Takes a transport that has just been opened and opens the link on it (queues
     /// `HELLO_REQ` and `HOST_HEARTBEAT`, sent by the first [`LinkDriver::pump`]). A link that
-    /// was already open is reopened (see [`PeripheralLink::open`]); the events of that are
-    /// not kept.
+    /// was still open (for example one taken from [`LinkDriver::into_parts`] without closing)
+    /// is reopened, see [`PeripheralLink::open`]. The events of opening are available from
+    /// [`LinkDriver::events`] until the first pump.
+    ///
+    /// To reconnect after a transport error, take the link back with
+    /// [`LinkDriver::into_parts`] and build a new driver with a new transport: the counters
+    /// of the link carry over.
     pub fn new(transport: T, mut link: PeripheralLink, now: MonoNs) -> Self {
         let mut out = LinkOutput::new();
         link.open(now, &mut out);
@@ -62,17 +77,29 @@ impl<T: Transport> LinkDriver<T> {
             out: LinkOutput::new(),
             tx_backlog: Vec::with_capacity(MAX_TX_BACKLOG),
             tx_mid_frame: false,
-            rx_buf: vec![0; MAX_READ_PER_PUMP],
+            rx_buf: vec![0; READ_CHUNK],
             closed: false,
             stats: DriverStats::default(),
         };
         driver.queue_tx(&out.tx);
+        out.tx.clear();
+        driver.out = out;
         driver
     }
 
-    /// One round: reads up to [`MAX_READ_PER_PUMP`] bytes, steps the link at `now`, writes
-    /// what the transport takes. The events of this round are available from
-    /// [`LinkDriver::events`] until the next call.
+    /// Takes the driver apart, for example to reconnect: closes the link at `now` (lost at
+    /// once, safe state; the events go to `out`) and returns the transport and the link. A
+    /// driver built later with this link keeps its counters. Bytes not yet written are
+    /// dropped.
+    pub fn into_parts(mut self, now: MonoNs, out: &mut LinkOutput) -> (T, PeripheralLink) {
+        self.link.close(now, out);
+        (self.transport, self.link)
+    }
+
+    /// One round: reads what the transport has (chunk by chunk, each one stepped through the
+    /// link at `now`, until the transport has nothing more or [`MAX_READ_PER_PUMP`] bytes
+    /// were read), then writes what the transport takes. The events of this round are
+    /// available from [`LinkDriver::events`] until the next call.
     ///
     /// When the transport fails, the link is closed (lost at once, safe state; the events
     /// say so) and the error is returned once; [`PeripheralLink::state`] through
@@ -86,22 +113,37 @@ impl<T: Transport> LinkDriver<T> {
         if self.closed {
             return Ok(self.link.step(now, &[], &mut self.out));
         }
-        let mut n = 0;
+        let mut out = std::mem::take(&mut self.out);
         let mut failure = None;
-        // Several reads: a transport may return less than is available.
-        while n < self.rx_buf.len() {
-            match self.transport.read(&mut self.rx_buf[n..]) {
-                Ok(0) => break,
-                Ok(k) => n += k,
-                Err(e) => {
-                    failure = Some(e);
-                    break;
+        let mut total = 0usize;
+        let mut state;
+        loop {
+            // Fill one chunk; several reads, because a transport may return less than it has.
+            let mut n = 0;
+            while n < self.rx_buf.len() {
+                match self.transport.read(&mut self.rx_buf[n..]) {
+                    Ok(0) => break,
+                    // A transport that reports more than the slice it was given is not
+                    // trusted beyond the slice.
+                    Ok(k) => n += k.min(self.rx_buf.len() - n),
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
                 }
             }
+            total += n;
+            self.stats.bytes_rx = self.stats.bytes_rx.saturating_add(n as u64);
+            state = self.link.step(now, &self.rx_buf[..n], &mut out);
+            let chunk_full = n == self.rx_buf.len();
+            if !chunk_full || failure.is_some() {
+                break;
+            }
+            if total >= MAX_READ_PER_PUMP {
+                self.stats.read_budget_hits = self.stats.read_budget_hits.saturating_add(1);
+                break;
+            }
         }
-        self.stats.bytes_rx = self.stats.bytes_rx.saturating_add(n as u64);
-        let mut out = std::mem::take(&mut self.out);
-        let state = self.link.step(now, &self.rx_buf[..n], &mut out);
         self.queue_tx(&out.tx);
         out.tx.clear();
         self.out = out;

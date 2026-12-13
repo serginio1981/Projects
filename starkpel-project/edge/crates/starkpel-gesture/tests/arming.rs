@@ -24,6 +24,8 @@ fn arming_changes(actions: &[Action]) -> Vec<ToolArming> {
 fn armed(tool: Tool) -> Session {
     let mut s = Session::with_defaults();
     s.set_tool(tool);
+    // Arming needs a step that saw the peripheral connected (fail-safe initial state).
+    s.absent(1);
     let out = s
         .engine
         .arm(tool.as_destructive().unwrap(), ArmingCause::AuxLongPress)
@@ -280,6 +282,7 @@ fn every_disarm_cause() {
     // Pressing the clutch in time keeps it armed.
     let mut s = Session::new(config);
     s.set_tool(Tool::Incise);
+    s.absent(1);
     let out = s
         .engine
         .arm(DestructiveTool::Incise, ArmingCause::Command)

@@ -34,15 +34,22 @@
 //!
 //! Removals (acknowledged or dropped records) are appended to `<first id>.ack` next to their
 //! segment: 12-byte entries, id u64 LE plus the first 4 bytes of SHA-256(`ACK` ‖ id). A segment
-//! whose records are all removed is deleted with its `.ack` file.
+//! whose records are all removed is deleted with its `.ack` file (segment first).
 //!
 //! # Recovery
 //!
 //! On open, each segment is read up to its first record that does not decode (short header,
 //! bad magic or version, impossible length, checksum mismatch). That record and everything
 //! after it in the segment are ignored and the file is truncated there: this is what a power
-//! cut in the middle of an append leaves. Torn `.ack` entries are ignored too, which at worst
-//! sends a record again (delivery is at least once anyway).
+//! cut in the middle of an append leaves. A torn `.ack` entry is cut off the end of its file
+//! (so later entries stay aligned); the record it named is sent again (delivery is at least
+//! once anyway). An `.ack` file without its segment (a crash between the two removals) is
+//! deleted, so it can never hide records of a later segment that reuses its name.
+//!
+//! Every append first checks that the file has exactly the length the queue expects and cuts
+//! off anything beyond it, and a failed append (a full disk, for example) is cut back at once:
+//! a partial record never stays in front of later ones, which the recovery above would
+//! otherwise discard with it.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
@@ -169,6 +176,8 @@ pub struct RecoveryReport {
     pub truncated_bytes: u64,
     /// Removal entries that did not decode and were ignored.
     pub ignored_ack_entries: usize,
+    /// `.ack` files without their segment, deleted.
+    pub orphan_ack_files: usize,
 }
 
 /// Errors of the queue.
@@ -300,6 +309,7 @@ impl DiskQueue {
         };
         let mut report = RecoveryReport::default();
         let mut firsts = Vec::new();
+        let mut ack_files = Vec::new();
         for entry in fs::read_dir(dir).map_err(PersistError::io("list queue", dir))? {
             let entry = entry.map_err(PersistError::io("list queue", dir))?;
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -307,9 +317,26 @@ impl DiskQueue {
                 if let Ok(first) = stem.parse::<u64>() {
                     firsts.push(first);
                 }
+            } else if let Some(stem) = name.strip_suffix(".ack") {
+                if let Ok(first) = stem.parse::<u64>() {
+                    ack_files.push((first, entry.path()));
+                }
             }
         }
         firsts.sort_unstable();
+        // An acknowledgement file whose segment is gone (crash between the two removals of
+        // `delete_segment`) would apply to a later segment with the same name: delete it.
+        let mut orphans = false;
+        for (first, path) in ack_files {
+            if firsts.binary_search(&first).is_err() {
+                fs::remove_file(&path).map_err(PersistError::io("remove orphan ack", &path))?;
+                report.orphan_ack_files += 1;
+                orphans = true;
+            }
+        }
+        if orphans && config.fsync {
+            sync_dir(dir)?;
+        }
         let mut max_id = 0u64;
         for first in firsts {
             let path = queue.segment_path(first);
@@ -400,12 +427,20 @@ impl DiskQueue {
                 .into())
             }
         };
+        let whole = bytes.len() - bytes.len() % ACK_ENTRY_BYTES;
+        if whole < bytes.len() {
+            // A torn last entry: cut it off so that the next entries stay aligned.
+            report.ignored_ack_entries += 1;
+            let file = OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .map_err(PersistError::io("open acknowledgements", &path))?;
+            file.set_len(whole as u64)
+                .and_then(|()| file.sync_all())
+                .map_err(PersistError::io("truncate acknowledgements", &path))?;
+        }
         let mut removed = BTreeSet::new();
-        for chunk in bytes.chunks(ACK_ENTRY_BYTES) {
-            if chunk.len() < ACK_ENTRY_BYTES {
-                report.ignored_ack_entries += 1;
-                continue;
-            }
+        for chunk in bytes[..whole].chunks(ACK_ENTRY_BYTES) {
             let id = u64::from_le_bytes(chunk[..8].try_into().unwrap_or([0; 8]));
             if chunk[8..12] == ack_check(id) {
                 removed.insert(id);
@@ -443,14 +478,48 @@ impl DiskQueue {
         Ok(())
     }
 
-    fn append_bytes(&self, path: &Path, bytes: &[u8]) -> Result<(), QueueError> {
+    /// Appends `bytes` to `path`. `expected_len` is the length the queue knows the file has
+    /// (segments); without it (acknowledgement files) the file must hold whole entries. Bytes
+    /// beyond that length are the remains of an earlier failed append and are cut off first;
+    /// a failed append is cut back before returning the error.
+    fn append_bytes(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expected_len: Option<u64>,
+    ) -> Result<(), QueueError> {
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
             .map_err(PersistError::io("open for append", path))?;
-        file.write_all(bytes)
-            .map_err(PersistError::io("append", path))?;
+        let actual = file
+            .metadata()
+            .map_err(PersistError::io("stat for append", path))?
+            .len();
+        let keep = expected_len.unwrap_or(actual - actual % ACK_ENTRY_BYTES as u64);
+        if actual < keep {
+            return Err(PersistError::Corrupt {
+                path: path.to_path_buf(),
+                message: format!("file has {actual} bytes, the queue wrote {keep}"),
+            }
+            .into());
+        }
+        if actual > keep {
+            file.set_len(keep)
+                .map_err(PersistError::io("cut partial append", path))?;
+        }
+        if let Err(e) = file.write_all(bytes) {
+            // Never leave part of a record behind: the next appends would follow it, and the
+            // recovery discards everything after a record that does not decode.
+            let _ = file.set_len(keep);
+            return Err(PersistError::Io {
+                op: "append",
+                path: path.to_path_buf(),
+                source: e,
+            }
+            .into());
+        }
         if self.config.fsync {
             file.sync_data().map_err(PersistError::io("sync", path))?;
         }
@@ -522,8 +591,9 @@ impl DiskQueue {
         }
         let active = self.active.unwrap_or(record.id);
         let path = self.segment_path(active);
-        let new_file = self.segments.get(&active).is_some_and(|s| s.len == 0);
-        self.append_bytes(&path, &encode_record(&record))?;
+        let known_len = self.segments.get(&active).map_or(0, |s| s.len);
+        let new_file = known_len == 0;
+        self.append_bytes(&path, &encode_record(&record), Some(known_len))?;
         if new_file && self.config.fsync {
             sync_dir(&self.dir)?;
         }
@@ -549,7 +619,7 @@ impl DiskQueue {
         let mut entry = [0u8; ACK_ENTRY_BYTES];
         entry[..8].copy_from_slice(&id.to_le_bytes());
         entry[8..].copy_from_slice(&ack_check(id));
-        self.append_bytes(&self.ack_path(first), &entry)?;
+        self.append_bytes(&self.ack_path(first), &entry, None)?;
         if let Some(record) = self.records.remove(position) {
             self.live_bytes -= record.stored_len();
         }
@@ -702,7 +772,9 @@ mod tests {
             assert!(!q.ack(999).unwrap(), "unknown id");
         }
         let (mut q, _) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
-        let expected: Vec<u64> = (1..=20).filter(|i| ![1, 2, 3, 10, 20].contains(i)).collect();
+        let expected: Vec<u64> = (1..=20)
+            .filter(|i| ![1, 2, 3, 10, 20].contains(i))
+            .collect();
         assert_eq!(ids(&q), expected);
         for id in expected {
             q.ack(id).unwrap();
@@ -710,7 +782,10 @@ mod tests {
         assert!(q.is_empty());
         assert_eq!(q.live_bytes(), 0);
         let files = fs::read_dir(dir.path()).unwrap().count();
-        assert_eq!(files, 0, "no segment survives when everything is acknowledged");
+        assert_eq!(
+            files, 0,
+            "no segment survives when everything is acknowledged"
+        );
         // Ids keep increasing within the process.
         let out = q.push(RecordKind::Event, "e", b"x").unwrap();
         assert_eq!(out.id, Some(21));
@@ -725,7 +800,8 @@ mod tests {
         q.push(RecordKind::Telemetry, "t", b"0123456789").unwrap(); // 1
         q.push(RecordKind::Event, "t", b"0123456789").unwrap(); // 2
         q.push(RecordKind::Telemetry, "t", b"0123456789").unwrap(); // 3
-        q.push(RecordKind::CommandResponse, "t", b"0123456789").unwrap(); // 4
+        q.push(RecordKind::CommandResponse, "t", b"0123456789")
+            .unwrap(); // 4
         assert_eq!(q.live_bytes(), 4 * size);
 
         // A new telemetry record evicts the oldest telemetry (1).
@@ -771,8 +847,12 @@ mod tests {
         let max = 1000;
         let (mut q, _) = DiskQueue::open(dir.path(), config(max)).unwrap();
         for i in 0..500u32 {
-            q.push(RecordKind::Telemetry, "telemetry", format!("m{i}").as_bytes())
-                .unwrap();
+            q.push(
+                RecordKind::Telemetry,
+                "telemetry",
+                format!("m{i}").as_bytes(),
+            )
+            .unwrap();
             assert!(q.live_bytes() <= max);
         }
         // The newest records survive, in order.
@@ -802,8 +882,12 @@ mod tests {
             )
             .unwrap();
             for i in 0..5u32 {
-                q.push(RecordKind::Event, "e/topic", format!("event-{i}").as_bytes())
-                    .unwrap();
+                q.push(
+                    RecordKind::Event,
+                    "e/topic",
+                    format!("event-{i}").as_bytes(),
+                )
+                .unwrap();
             }
         }
         let seg = dir.path().join(format!("{:020}.seg", 1));
@@ -885,7 +969,11 @@ mod tests {
     fn garbage_files_and_bad_records_are_tolerated() {
         let dir = TestDir::new("queue-garbage");
         fs::write(dir.path().join("README"), b"not a segment").unwrap();
-        fs::write(dir.path().join(format!("{:020}.seg", 5)), b"\x00\x01garbage").unwrap();
+        fs::write(
+            dir.path().join(format!("{:020}.seg", 5)),
+            b"\x00\x01garbage",
+        )
+        .unwrap();
         let (mut q, report) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
         assert_eq!(report.records, 0);
         assert_eq!(report.truncated_segments, 1);
@@ -901,6 +989,97 @@ mod tests {
             q.push(RecordKind::Event, "e", &vec![0u8; 70_000]),
             Err(QueueError::TooLarge(_))
         ));
+    }
+
+    #[test]
+    fn orphan_ack_file_does_not_hide_new_records() {
+        let dir = TestDir::new("queue-orphan-ack");
+        {
+            let (mut q, _) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
+            for i in 0..3u32 {
+                q.push(RecordKind::Event, "e", &i.to_le_bytes()).unwrap();
+            }
+        }
+        // Simulate a crash between removing 1.seg and 1.ack: the .ack survives alone.
+        let ack = dir.path().join(format!("{:020}.ack", 1));
+        let mut bytes = Vec::new();
+        for id in 1..=3u64 {
+            bytes.extend_from_slice(&id.to_le_bytes());
+            bytes.extend_from_slice(&ack_check(id));
+        }
+        fs::remove_file(dir.path().join(format!("{:020}.seg", 1))).unwrap();
+        fs::write(&ack, &bytes).unwrap();
+        {
+            let (mut q, report) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
+            assert_eq!(report.orphan_ack_files, 1);
+            assert!(!ack.exists(), "the orphan acknowledgement file is deleted");
+            assert!(q.is_empty());
+            for i in 0..3u32 {
+                q.push(RecordKind::Event, "e", &(100 + i).to_le_bytes())
+                    .unwrap();
+            }
+            assert_eq!(q.len(), 3);
+        }
+        let (q, _) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
+        assert_eq!(
+            q.len(),
+            3,
+            "events lost behind a stale acknowledgement file"
+        );
+    }
+
+    #[test]
+    fn acks_after_a_torn_entry_still_count() {
+        let dir = TestDir::new("queue-torn-ack2");
+        {
+            let (mut q, _) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
+            for b in [b"a", b"b", b"c"] {
+                q.push(RecordKind::Event, "e", b).unwrap();
+            }
+            q.ack(1).unwrap();
+        }
+        let ack = dir.path().join(format!("{:020}.ack", 1));
+        let mut bytes = fs::read(&ack).unwrap();
+        bytes.truncate(7);
+        fs::write(&ack, &bytes).unwrap();
+        {
+            let (mut q, _) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
+            assert_eq!(ids(&q), vec![1, 2, 3]);
+            q.ack(2).unwrap();
+            q.ack(3).unwrap();
+        }
+        let (q, _) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
+        assert_eq!(
+            ids(&q),
+            vec![1],
+            "acks written after a torn entry must still count"
+        );
+    }
+
+    #[test]
+    fn partial_append_does_not_swallow_later_records() {
+        let dir = TestDir::new("queue-partial");
+        {
+            let (mut q, _) = DiskQueue::open(
+                dir.path(),
+                QueueConfig {
+                    segment_max_bytes: 1 << 20,
+                    ..config(1 << 20)
+                },
+            )
+            .unwrap();
+            q.push(RecordKind::Event, "e", b"one").unwrap();
+            // A failed append (e.g. ENOSPC) leaves part of a record behind.
+            let seg = dir.path().join(format!("{:020}.seg", 1));
+            let mut f = OpenOptions::new().append(true).open(&seg).unwrap();
+            f.write_all(b"SQ\x01\x02partial").unwrap();
+            drop(f);
+            q.push(RecordKind::Event, "e", b"two").unwrap();
+            q.push(RecordKind::Event, "e", b"three").unwrap();
+        }
+        let (q, _) = DiskQueue::open(dir.path(), config(1 << 20)).unwrap();
+        let payloads: Vec<&[u8]> = q.iter().map(|r| r.payload.as_slice()).collect();
+        assert_eq!(payloads, vec![&b"one"[..], &b"two"[..], &b"three"[..]]);
     }
 
     #[test]

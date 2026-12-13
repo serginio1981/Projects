@@ -209,12 +209,23 @@ mod tests {
     #[test]
     fn small_steps_back_are_tolerated_large_ones_latch_until_sync() {
         let mut guard = ClockGuard::in_memory(ClockConfig::default());
-        guard.mark_synchronised(&ts("2026-03-01T10:00:00Z")).unwrap();
-        assert!(guard.observe(&ts("2026-03-01T10:10:00Z")).unwrap().is_reliable());
+        guard
+            .mark_synchronised(&ts("2026-03-01T10:00:00Z"))
+            .unwrap();
+        assert!(guard
+            .observe(&ts("2026-03-01T10:10:00Z"))
+            .unwrap()
+            .is_reliable());
         // 4 min 59 s back: tolerated.
-        assert!(guard.observe(&ts("2026-03-01T10:05:01Z")).unwrap().is_reliable());
+        assert!(guard
+            .observe(&ts("2026-03-01T10:05:01Z"))
+            .unwrap()
+            .is_reliable());
         // Exactly 5 min back: still tolerated ("more than 5 minutes").
-        assert!(guard.observe(&ts("2026-03-01T10:05:00Z")).unwrap().is_reliable());
+        assert!(guard
+            .observe(&ts("2026-03-01T10:05:00Z"))
+            .unwrap()
+            .is_reliable());
         // 5 min 1 s back: rolled back.
         assert_eq!(
             guard.observe(&ts("2026-03-01T10:04:59Z")).unwrap(),
@@ -237,7 +248,9 @@ mod tests {
         let dir = TestDir::new("clock");
         {
             let mut guard = ClockGuard::open(dir.path(), ClockConfig::default()).unwrap();
-            guard.mark_synchronised(&ts("2026-03-01T10:00:00Z")).unwrap();
+            guard
+                .mark_synchronised(&ts("2026-03-01T10:00:00Z"))
+                .unwrap();
             guard.observe(&ts("2026-03-01T12:00:00Z")).unwrap();
         }
         {

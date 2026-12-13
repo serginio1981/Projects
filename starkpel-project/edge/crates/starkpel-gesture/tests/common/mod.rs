@@ -287,10 +287,21 @@ pub fn assert_actions_paired(actions: &[Action]) -> usize {
     open.len()
 }
 
-/// Pose on the path from the open hand to `target` (`w` = 0.5 enters no gesture for pinch,
-/// fist, point and flat; `w` = 1 is the target).
+/// Pose on the path from the open hand to `target` (`w` = 1 is the target). At `w` = 0.5 no
+/// gesture enters; for pinch, fist and point no gesture holds either, but on the way to `flat`
+/// the hand at 0.5 is already inside the hold condition of `flat_hand` (a loose flat hand).
 pub fn toward(target: PoseKind, w: f32, hand: Handedness, at: Vec3) -> Hand {
     blend(PoseKind::Open, target, w, hand, at)
+}
+
+/// Pose on a path to `target` whose point `w` = 0.5 holds no gesture at all (so that forming
+/// the target from there is a deliberate start): from the open hand, except for `flat`, which
+/// is approached from the fist. `w` = 1 is the target, the same pose as `toward(target, 1)`.
+pub fn approach(target: PoseKind, w: f32, hand: Handedness, at: Vec3) -> Hand {
+    match target {
+        PoseKind::Flat => blend(PoseKind::Fist, target, w, hand, at),
+        _ => toward(target, w, hand, at),
+    }
 }
 
 impl Session {
@@ -314,10 +325,14 @@ impl Session {
         all
     }
 
-    /// Neutral pose until tracked, then the gesture formed and held for `hold` ticks.
+    /// Neutral pose (holding no gesture) until tracked, then the gesture formed and held for
+    /// `hold` ticks.
     pub fn form(&mut self, target: PoseKind, hand: Handedness, at: Vec3, hold: u32) -> StepOutput {
-        let mut all = self.hold(&[toward(target, 0.5, hand, at)], 60);
-        merge(&mut all, self.morph(target, hand, at, 0.5, 1.0, 10));
+        let mut all = self.hold(&[approach(target, 0.5, hand, at)], 60);
+        for k in 1..=10 {
+            let w = 0.5 + 0.5 * k as f32 / 10.0;
+            merge(&mut all, self.step(vec![approach(target, w, hand, at)]));
+        }
         merge(&mut all, self.hold(&[toward(target, 1.0, hand, at)], hold));
         all
     }

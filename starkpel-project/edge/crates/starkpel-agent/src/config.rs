@@ -39,8 +39,9 @@ pub struct MqttConfig {
     pub keep_alive: Duration,
     /// Reconnection back-off.
     pub backoff: BackoffConfig,
-    /// Seed of the back-off jitter (inject a fixed value for deterministic tests).
-    pub backoff_seed: u64,
+    /// Seed of the back-off jitter. `None` (the default) derives it from the random boot id;
+    /// inject a fixed value for deterministic tests.
+    pub backoff_seed: Option<u64>,
     /// Largest incoming packet accepted by the client. Larger payloads than the contract
     /// maximum (64 KiB) but below this are discarded and counted; packets above it close the
     /// connection (rumqttc behaviour).
@@ -59,7 +60,7 @@ impl MqttConfig {
             tls: None,
             keep_alive: Duration::from_secs(u64::from(starkpel_core::mqtt::KEEP_ALIVE_S)),
             backoff: BackoffConfig::default(),
-            backoff_seed: 0x5354_4152_4b50_454c,
+            backoff_seed: None,
             max_incoming_packet: 1024 * 1024,
             inflight_window: 16,
         }

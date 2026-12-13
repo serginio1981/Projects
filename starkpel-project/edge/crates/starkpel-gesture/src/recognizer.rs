@@ -357,9 +357,10 @@ pub(crate) struct EventContext {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Recognized {
     pub event: GestureEvent,
-    /// The pose was reached by a movement observed by the tracker (a neutral observation of
-    /// that gesture preceded the start). A gesture that was already held when the hand was
-    /// (re)acquired, or held through a cancellation, is not eligible to start an action.
+    /// The pose was reached by a movement observed by the tracker (an observation outside the
+    /// hold condition of that gesture preceded the start). A gesture that was already held when
+    /// the hand was (re)acquired, or held through a cancellation, is not eligible to start an
+    /// action, also when it was held loosely inside the hysteresis band.
     pub eligible: bool,
     /// For one-hand gestures, the hand.
     pub hand: Option<Handedness>,
@@ -391,8 +392,9 @@ enum Slot {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct HandSlot {
     slot: Slot,
-    /// Per gesture of [`ONE_HAND_PRIORITY`]: an observation without its entry condition was
-    /// seen since the last start of that gesture or the last (re)acquisition of the hand.
+    /// Per gesture of [`ONE_HAND_PRIORITY`]: an observation outside its hold condition (the
+    /// pose released beyond the exit threshold) was seen since the last start of that gesture,
+    /// the last (re)acquisition of the hand or the last cancellation.
     neutral_seen: [bool; 5],
 }
 
@@ -621,8 +623,11 @@ impl Recognizers {
         let config = self.config;
         let handedness = HANDS[i];
         let slot = &mut self.hands[i];
+        // A pose counts as released only outside its hold condition: an observation inside the
+        // hysteresis band (looser than the entry threshold, tighter than the exit one) is the
+        // same pose held loosely, not a release.
         for (k, kind) in ONE_HAND_PRIORITY.iter().enumerate() {
-            if !config.enters(*kind, f) {
+            if !config.holds(*kind, f) {
                 slot.neutral_seen[k] = true;
             }
         }

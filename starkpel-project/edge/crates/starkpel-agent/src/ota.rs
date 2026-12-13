@@ -411,7 +411,10 @@ pub fn verify_artifacts(
         if digest != *artifact.sha256.as_bytes() {
             return Err(ArtifactMismatch {
                 code: detail_code::HASH_MISMATCH,
-                message: format!("artifact `{}` SHA-256 differs from the manifest", artifact.name),
+                message: format!(
+                    "artifact `{}` SHA-256 differs from the manifest",
+                    artifact.name
+                ),
             });
         }
         paths.push(path);
@@ -496,7 +499,9 @@ impl Installer for SimInstaller {
 
     fn stage(&self, manifest: &OtaManifest, artifacts: &[PathBuf]) -> Result<(), InstallError> {
         if artifacts.len() != manifest.artifacts.len() {
-            return Err(InstallError("artifact count differs from the manifest".into()));
+            return Err(InstallError(
+                "artifact count differs from the manifest".into(),
+            ));
         }
         self.with(|s| s.staged = Some(manifest.version.clone()));
         Ok(())
@@ -627,7 +632,9 @@ pub(crate) mod tests {
         let mut machine = OtaMachine::open(&dir.path().join("ota")).unwrap();
         let verified = machine.admit(&env, &fx.ring, &fx.ctx(), false).unwrap();
         let cmd = CanonicalUuid::random();
-        machine.begin(cmd, verified.document.version.clone()).unwrap();
+        machine
+            .begin(cmd, verified.document.version.clone())
+            .unwrap();
         assert!(machine.is_busy());
         // "Download".
         let dl = dir.path().join("dl");
@@ -638,7 +645,12 @@ pub(crate) mod tests {
         installer.stage(&verified.document, &paths).unwrap();
         machine.advance(OtaState::Staged).unwrap();
         let result = machine.install(&installer).unwrap();
-        assert_eq!(result, OtaFinal::Succeeded { version: v("0.2.0") });
+        assert_eq!(
+            result,
+            OtaFinal::Succeeded {
+                version: v("0.2.0")
+            }
+        );
         assert_eq!(machine.state(), OtaState::Idle);
         let reported = machine.reported(Channel::Stable, installer.installed_version());
         assert_eq!(reported.version, v("0.2.0"));
@@ -669,7 +681,10 @@ pub(crate) mod tests {
         let fx = Fixture::new();
         let mut machine = OtaMachine::in_memory();
         let cases = [
-            (manifest_doc("0.1.0", BIN, URL), detail_code::DOWNGRADE_NOT_ALLOWED),
+            (
+                manifest_doc("0.1.0", BIN, URL),
+                detail_code::DOWNGRADE_NOT_ALLOWED,
+            ),
             (
                 manifest_doc("0.2.0", BIN, "http://updates.invalid/x.bin"),
                 detail_code::PAYLOAD_INVALID,
@@ -702,18 +717,27 @@ pub(crate) mod tests {
         for (doc, code) in cases {
             let env = seal(&fx.signer, &doc);
             assert_eq!(
-                machine.admit(&env, &fx.ring, &fx.ctx(), false).unwrap_err().code,
+                machine
+                    .admit(&env, &fx.ring, &fx.ctx(), false)
+                    .unwrap_err()
+                    .code,
                 code
             );
         }
         let env = seal(&fx.signer, &manifest_doc("0.2.0", BIN, URL));
         assert_eq!(
-            machine.admit(&env, &fx.ring, &fx.ctx(), true).unwrap_err().code,
+            machine
+                .admit(&env, &fx.ring, &fx.ctx(), true)
+                .unwrap_err()
+                .code,
             detail_code::SESSION_ACTIVE
         );
         machine.begin(CanonicalUuid::random(), v("0.2.0")).unwrap();
         assert_eq!(
-            machine.admit(&env, &fx.ring, &fx.ctx(), false).unwrap_err().code,
+            machine
+                .admit(&env, &fx.ring, &fx.ctx(), false)
+                .unwrap_err()
+                .code,
             detail_code::BUSY
         );
     }
@@ -733,7 +757,9 @@ pub(crate) mod tests {
         let err = verify_artifacts(&verified.document, dir.path()).unwrap_err();
         assert_eq!(err.code, detail_code::HASH_MISMATCH);
         let result = machine.fail(err.code, &err.message).unwrap();
-        assert!(matches!(result, OtaFinal::Failed { code, .. } if code == detail_code::HASH_MISMATCH));
+        assert!(
+            matches!(result, OtaFinal::Failed { code, .. } if code == detail_code::HASH_MISMATCH)
+        );
         assert_eq!(machine.state(), OtaState::Failed);
         assert!(machine
             .reported(Channel::Stable, v("0.1.0"))
@@ -769,7 +795,10 @@ pub(crate) mod tests {
         let mut machine = OtaMachine::open(dir.path()).unwrap();
         assert_eq!(machine.state(), OtaState::Applying);
         let result = machine.recover(&installer).unwrap();
-        assert!(matches!(result, Recovery::Finished(OtaFinal::RolledBack { .. })));
+        assert!(matches!(
+            result,
+            Recovery::Finished(OtaFinal::RolledBack { .. })
+        ));
         assert_eq!(machine.state(), OtaState::RolledBack);
         assert_eq!(installer.rollbacks(), 1);
         assert_eq!(installer.installed_version(), v("0.1.0"));
@@ -795,7 +824,10 @@ pub(crate) mod tests {
         m.advance(OtaState::Staged).unwrap();
         assert_eq!(m.recover(&installer).unwrap(), Recovery::ResumeInstall);
         let fresh = SimInstaller::new(v("0.1.0"));
-        assert!(matches!(m.install(&fresh).unwrap(), OtaFinal::RolledBack { .. }));
+        assert!(matches!(
+            m.install(&fresh).unwrap(),
+            OtaFinal::RolledBack { .. }
+        ));
         // Confirming with a healthy new version -> idle (committed).
         let mut m = OtaMachine::in_memory();
         m.begin(CanonicalUuid::random(), v("0.2.0")).unwrap();
@@ -810,7 +842,9 @@ pub(crate) mod tests {
         installer.simulate_activated(v("0.2.0"));
         assert_eq!(
             m.recover(&installer).unwrap(),
-            Recovery::Finished(OtaFinal::Succeeded { version: v("0.2.0") })
+            Recovery::Finished(OtaFinal::Succeeded {
+                version: v("0.2.0")
+            })
         );
         // Idle: nothing to do.
         assert_eq!(m.recover(&installer).unwrap(), Recovery::Nothing);

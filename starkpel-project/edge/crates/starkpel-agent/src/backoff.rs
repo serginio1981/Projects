@@ -114,7 +114,9 @@ impl Backoff {
         let exponent = i32::try_from(attempt).unwrap_or(i32::MAX);
         let raw = initial * self.config.multiplier.powi(exponent);
         let secs = if raw.is_finite() { raw.min(max) } else { max };
-        Duration::from_secs_f64(secs.max(0.0))
+        // `max` may be as large as `Duration::MAX`, which does not survive the round trip
+        // through f64: fall back to the configured cap instead of panicking.
+        Duration::try_from_secs_f64(secs.max(0.0)).unwrap_or(self.config.max)
     }
 
     /// The delay before the next retry; advances the attempt counter.
@@ -122,7 +124,7 @@ impl Backoff {
         let base = self.base_delay(self.attempt).as_secs_f64();
         self.attempt = self.attempt.saturating_add(1);
         let factor = 1.0 - self.config.jitter * self.rng.next_unit();
-        Duration::from_secs_f64((base * factor).max(0.0))
+        Duration::try_from_secs_f64((base * factor).max(0.0)).unwrap_or(self.config.max)
     }
 
     /// Back to the initial delay (after a successful connection). The generator is not reset,
@@ -135,6 +137,22 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn huge_limits_do_not_panic() {
+        let mut b = Backoff::new(
+            BackoffConfig {
+                initial: Duration::MAX,
+                max: Duration::MAX,
+                multiplier: f64::MAX,
+                jitter: 0.0,
+            },
+            1,
+        );
+        for _ in 0..3 {
+            assert!(b.next_delay() > Duration::from_secs(1 << 40));
+        }
+    }
 
     fn config() -> BackoffConfig {
         BackoffConfig {

@@ -117,8 +117,10 @@ fn sample(
 }
 
 impl TargetingRecord {
-    /// The record as `metric_sample` values (millimetres for distances), for the session log.
-    /// Missing measurements produce no sample.
+    /// The record as `metric_sample` values, for the session log. Names and units follow the
+    /// architecture document (section 7.5): distances in metres (`m`), `pointing.snap_distance`
+    /// for the distance to the surface and `pointing.confirm_jitter` for the jitter. Missing
+    /// measurements produce no sample.
     #[must_use]
     pub fn to_metric_samples(&self) -> Vec<MetricSample> {
         let mut attrs = BTreeMap::new();
@@ -131,7 +133,6 @@ impl TargetingRecord {
             "motion_scale".to_owned(),
             Value::from(f64::from(self.motion_scale)),
         );
-        let mm = |m: f32| f64::from(m) * 1000.0;
         let mut out = vec![
             sample(
                 self.tick,
@@ -149,14 +150,14 @@ impl TargetingRecord {
             ),
         ];
         let optional = [
-            ("pointing.surface_distance", self.surface_distance_m),
+            ("pointing.snap_distance", self.surface_distance_m),
             ("pointing.error_norm", self.target_distance_m),
             ("pointing.tremor_rms", self.tremor_rms_m),
             ("pointing.confirm_jitter", self.jitter_std_m),
         ];
         for (name, value) in optional {
             if let Some(v) = value.filter(|v| v.is_finite()) {
-                out.push(sample(self.tick, name, mm(v), MetricUnit::Mm, &attrs));
+                out.push(sample(self.tick, name, f64::from(v), MetricUnit::M, &attrs));
             }
         }
         out.retain(|s| s.value.is_finite());
@@ -240,6 +241,17 @@ mod tests {
         assert!((record.target_distance_m.unwrap() - 0.003).abs() < 1e-7);
         let samples = record.to_metric_samples();
         assert_eq!(samples.len(), 5);
+        let snap = samples
+            .iter()
+            .find(|s| s.name == "pointing.snap_distance")
+            .unwrap();
+        assert_eq!(snap.unit, MetricUnit::M);
+        assert!((snap.value - 0.002).abs() < 1e-9);
+        let error = samples
+            .iter()
+            .find(|s| s.name == "pointing.error_norm")
+            .unwrap();
+        assert_eq!(error.unit, MetricUnit::M);
         for s in &samples {
             s.validate().unwrap();
         }

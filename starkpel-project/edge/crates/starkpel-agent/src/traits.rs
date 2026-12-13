@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use starkpel_core::common::{CaseRef, RuntimeState};
-use starkpel_core::ids::{SessionId, Semver};
+use starkpel_core::ids::{Semver, SessionId};
 use starkpel_core::mqtt::{
     PeripheralMetrics, ReportedPeripheral, ReportedRuntime, RuntimeMetrics, SelfTest, ShadowSim,
     ShadowTelemetry, SystemMetrics, TelemetryLatency, TrackingMetrics,
@@ -270,8 +270,12 @@ impl CommandHandler for SimRuntime {
                     SelfTestOutcome {
                         test: *t,
                         passed,
-                        detail: if passed { "simulated pass" } else { "simulated failure" }
-                            .to_owned(),
+                        detail: if passed {
+                            "simulated pass"
+                        } else {
+                            "simulated failure"
+                        }
+                        .to_owned(),
                     }
                 })
                 .collect()

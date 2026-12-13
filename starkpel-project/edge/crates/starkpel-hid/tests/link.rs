@@ -533,3 +533,56 @@ fn every_reject_reason_has_its_counter() {
     link.step(ms(2), echo.as_bytes(), &mut out);
     assert_eq!(link.counters().type_errors, 1);
 }
+
+#[test]
+fn reopening_restarts_the_seq_tracking() {
+    // The node seen after a reopen may be another one, or the same one much later: its
+    // first frame starts the tracking again (section 6), whatever its seq.
+    let (mut link, mut out) = opened(ms(0));
+    link.step(ms(10), &wire(100, status(10, IDLE)), &mut out);
+    link.close(ms(20), &mut out);
+    link.open(ms(30), &mut out);
+    let state = link.step(ms(40), &wire(5, status(40, IDLE)), &mut out);
+    assert!(state.connected);
+    assert_eq!(state.counters.frames_lost, 0);
+    assert_eq!(state.counters.seq_anomalies, 0);
+    let state = link.step(ms(60), &wire(7, status(60, IDLE)), &mut out);
+    assert_eq!(state.counters.frames_lost, 1, "tracking continues from 5");
+}
+
+#[test]
+fn flags_follow_the_last_accepted_status_or_event() {
+    use starkpel_hid::frame::{Event, Flags, NodeMessage};
+    let (mut link, mut out) = opened(ms(0));
+    let state = link.step(ms(10), &wire(0, status(10, IDLE)), &mut out);
+    assert!(!state.flags.watchdog_reset && !state.flags.host_timeout);
+    // An EVENT carries flags too (peripheral-state: "last accepted STATUS or EVENT").
+    let ev = NodeMessage::Event(Event {
+        uptime_ms: 12,
+        code: EventCode::ClutchDown,
+        inputs: CLUTCH,
+        flags: Flags::new(true, true),
+    });
+    let state = link.step(ms(12), &wire(1, ev), &mut out);
+    assert!(state.flags.watchdog_reset && state.flags.host_timeout);
+    assert_eq!(state.last_uptime_ms, Some(12));
+    // led_state only comes with STATUS.
+    assert_eq!(
+        state.led_state,
+        Some(starkpel_core::peripheral::LedState::Idle)
+    );
+    let state = link.step(ms(30), &wire(2, status(30, CLUTCH)), &mut out);
+    assert!(!state.flags.watchdog_reset && !state.flags.host_timeout);
+    // A rejected frame does not touch them.
+    let ev = NodeMessage::Event(Event {
+        uptime_ms: 31,
+        code: EventCode::ClutchUp,
+        inputs: IDLE,
+        flags: Flags::new(true, false),
+    });
+    let mut bad = wire(3, ev);
+    bad[3] ^= 0x40;
+    let state = link.step(ms(31), &bad, &mut out);
+    assert!(!state.flags.watchdog_reset);
+    assert_eq!(state.inputs(), connected(CLUTCH));
+}

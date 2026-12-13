@@ -82,7 +82,11 @@ impl CommandMemory {
         name: Option<DeviceCommandName>,
         response: &CommandResponse,
     ) -> Result<(), PersistError> {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.cmd_id == response.cmd_id) {
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.cmd_id == response.cmd_id)
+        {
             if entry.last.status.is_terminal() {
                 return Ok(());
             }
@@ -127,7 +131,11 @@ impl CommandMemory {
         // Evict the oldest terminal entries first; an in-flight command is kept so its
         // terminal response can still be recorded.
         while self.entries.len() > self.capacity {
-            match self.entries.iter().position(|e| e.last.status.is_terminal()) {
+            match self
+                .entries
+                .iter()
+                .position(|e| e.last.status.is_terminal())
+            {
                 Some(index) => {
                     self.entries.remove(index);
                 }
@@ -192,7 +200,12 @@ pub fn gate(request: &CommandRequest, now: &Timestamp, clock: ClockStatus) -> Ga
 
 /// Terminal `failed` response.
 #[must_use]
-pub fn failed(cmd_id: CanonicalUuid, code: &str, message: &str, now: &Timestamp) -> CommandResponse {
+pub fn failed(
+    cmd_id: CanonicalUuid,
+    code: &str,
+    message: &str,
+    now: &Timestamp,
+) -> CommandResponse {
     CommandResponse::terminal(
         cmd_id,
         CommandResponseStatus::Failed,
@@ -306,9 +319,7 @@ mod tests {
         );
         memory.record(None, &succeeded(id, "done", &now)).unwrap();
         // A late or repeated `accepted` never overrides the terminal response.
-        memory
-            .record(None, &CommandResponse::accepted(id))
-            .unwrap();
+        memory.record(None, &CommandResponse::accepted(id)).unwrap();
         assert_eq!(
             memory.lookup(&id).unwrap().status,
             CommandResponseStatus::Succeeded

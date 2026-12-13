@@ -52,6 +52,7 @@ validan con `Validate` y con `contracts/jsonschema/gesture-event.schema.json`.
 | `tests/arming.rs` | Herramientas destructivas sin armar no actúan; pulsación corta y larga exactamente en el umbral; todas las causas de desarme |
 | `tests/engine.rs` | Sin embrague no hay acciones; soltar el embrague termina el agarre; la parada cancela; palma abierta pide parada; pinza a dos manos reproduce escala y rotación; geometría de resección y de barrido; escalado de movimiento exacto; medida con ajuste a superficie y métricas; pérdida de seguimiento sin reanudación |
 | `tests/robustness.rs` | Determinismo; tramas hostiles (NaN, cero, tres o manos repetidas, tiempo hacia atrás, ticks hacia atrás, coordenadas enormes, confianza fuera de rango, tramas del futuro o viejas, identificadores fuera de 53 bits) sin pánico y con eventos válidos y emparejados |
+| `tests/safety.rs` | Seguridad de la interacción: una pinza sostenida floja (en la banda de histéresis) no vuelve a empezar tras `cancel_all` ni tras readquirir la mano; un neutro visto antes de una pérdida no cuenta después; desarme por pérdida de seguimiento; compuerta del supervisor; riesgo pendiente; `set_tool` con la misma herramienta; estado inicial del periférico; secuencias aleatorias (12 semillas) con órdenes, compuerta, periférico y poses que comprueban los invariantes (ninguna acción sin `acting`, ninguna destructiva sin armar o con riesgo pendiente, nada abierto tras desarmar, determinismo) |
 | `tests/timing.rs` | Coste de un paso (ignorada por defecto) |
 
 ## API pública (resumen)
@@ -62,9 +63,11 @@ validan con `Validate` y con `contracts/jsonschema/gesture-event.schema.json`.
   `StepInput { tick, frames: &[TimedFrame { frame, t_ingress_ns }], peripheral, gate:
   RuntimeGate { session_active, supervisor_allows, risk_pending }, proximity:
   Option<&dyn ProximityQuery> }`. `StepOutput { gesture_events, actions, targeting }`.
-- Órdenes aceptadas por el runtime (devuelven `StepOutput`): `set_tool`, `arm(tool, cause)`
-  (`Result`, con `ArmError::NotActiveTool` y `ArmError::PeripheralNotReady`), `disarm(cause)`,
-  `cancel_all`. Ajustes: `set_tools_enabled`, `set_rehearsal_motion_scale`, `set_target`.
+- Órdenes aceptadas por el runtime (devuelven `StepOutput`): `set_tool` (termina las acciones
+  con `tool_changed` y desarma, también si la herramienta es la misma, como pide la tabla de
+  órdenes de `ws-protocol`), `arm(tool, cause)` (`Result`, con `ArmError::NotActiveTool` y
+  `ArmError::PeripheralNotReady`; antes del primer `step` el periférico se considera perdido y
+  `arm` se rechaza), `disarm(cause)`, `cancel_all`. Ajustes: `set_tools_enabled`, `set_rehearsal_motion_scale`, `set_target`.
 - Consultas: `tool`, `armed`, `interaction_enabled`, `tracking_state`, `tracker` (estado y
   contadores de rechazos), `features`, `filtered_hands`, `active_gestures`, `cursor`,
   `metrics`, `active_action_count`, `last_tick`.
@@ -78,9 +81,10 @@ validan con `Validate` y con `contracts/jsonschema/gesture-event.schema.json`.
 - `ProximityQuery` (lo implementa el runtime sobre la escena):
   `fn closest_point(&self, p: Vec3) -> Option<SurfaceHit { point, distance_m }>`. Se incluyen
   implementaciones para `Plane3` y `SphereSurface` (pruebas y calibración).
-- `TargetingRecord::to_metric_samples()` produce `metric_sample` válidos: `pointing.time_to_confirm`
-  (s), `pointing.cancellations` (count), `pointing.surface_distance`, `pointing.error_norm`,
-  `pointing.tremor_rms`, `pointing.confirm_jitter` (mm).
+- `TargetingRecord::to_metric_samples()` produce `metric_sample` válidos con los nombres de
+  `docs/07` 7.5 y `docs/12`: `pointing.time_to_confirm` (s), `pointing.cancellations` (count),
+  `pointing.snap_distance`, `pointing.error_norm`, `pointing.tremor_rms` y
+  `pointing.confirm_jitter` (m).
 - Piezas sueltas: `OneEuroFilter` (escalar y vectorial), `HandFeatures::compute`,
   `RecognizerConfig::{enters, holds}`, `AuxPressDetector`, `next_tool`.
 
@@ -121,12 +125,18 @@ validan con `Validate` y con `contracts/jsonschema/gesture-event.schema.json`.
 7. **Inicio deliberado** (RC-54 y regla de `docs/07` 7.5): una acción solo empieza en el `start`
    de un gesto observado con la interacción habilitada y formado por un movimiento observado. Un
    gesto ya sostenido al (re)adquirir la mano, al pulsar el embrague o tras `cancel_all` no actúa
-   hasta que se suelta y se vuelve a formar. Recuperar el seguimiento nunca reanuda nada.
+   hasta que se suelta y se vuelve a formar. «Soltar» significa salir de la condición de
+   mantenimiento (pasar el umbral de salida), no solo de la de entrada: una pose sostenida floja
+   dentro de la banda de histéresis sigue siendo la misma pose. Recuperar el seguimiento nunca
+   reanuda nada.
 8. **Midas touch**: `acting` = sesión activa ∧ supervisor en `active`/`degraded` ∧ periférico
    conectado ∧ embrague ∧ ¬parada (igual que el campo `acting` del contrato). Los gestos se
    reconocen siempre; las acciones no. Cada tick sin `acting` termina todas las acciones en curso
    con la causa de mayor prioridad: `peripheral_lost` > `stop_asserted` > `clutch_released` >
-   `gate_closed`. La parada y la pérdida del periférico emiten además `CancelAll`.
+   `gate_closed`. La parada y la pérdida del periférico emiten además `CancelAll`. Hasta el
+   primer `step` el motor toma como estado del periférico el de pérdida
+   (`PeripheralInputs::DISCONNECTED`), como pide `pedal-protocol` 9.2 para el estado anterior
+   al primer `STATUS`.
 9. **Resultado al terminar**: `released` confirma; `clutch_released` confirma salvo el trazo de
    resección (se descarta); `superseded` confirma la navegación; cualquier otra causa descarta.
    «Descartar» se refiere al efecto pendiente (el trazo de resección no se aplica, el objetivo de
@@ -150,7 +160,8 @@ validan con `Validate` y con `contracts/jsonschema/gesture-event.schema.json`.
 12. **Armado repartido con el runtime**: el contrato (`pedal-protocol` 9.3 y `ws-protocol` 6.1)
     dice que las órdenes del pedal tienen origen `pedal` y que el runtime las evalúa con las mismas
     precondiciones que las de los clientes. Por eso el motor solo pide (`NextTool`,
-    `ArmActiveTool`) y el runtime confirma con `set_tool` y `arm`. Los desarmes que detecta el
+    `ArmActiveTool`) y el runtime confirma con `set_tool` y `arm`. `set_tool` siempre cancela
+    y desarma, aunque la herramienta pedida sea la activa. Los desarmes que detecta el
     propio motor (parada, periférico perdido, pérdida de seguimiento, embrague suelto durante
     `disarm_after_clutch_released_ms`) y los que causa una orden (`set_tool`, `disarm`) salen como
     `Action::Arming`. El temporizador del embrague cuenta desde el más tardío de soltar el
@@ -226,9 +237,17 @@ Medido en este contenedor: 4 CPU (`nproc`), «Intel(R) Xeon(R) Processor» (`/pr
 - Con ruido gaussiano de 1 mm por eje sobre una posición fija, la varianza filtrada es menor del
   10 % de la de entrada (umbral comprobado en `tests/filter.rs`).
 - Coste de un paso con dos manos (filtrado de 52 articulaciones, rasgos, reconocedores e
-  interacción), compilación `release`, 20 000 pasos: 1,91 a 1,99 µs por paso en tres ejecuciones
-  (`cargo test -p starkpel-gesture --release --test timing -- --ignored --nocapture`). Es una
-  cifra de este contenedor, no del hardware objetivo.
+  interacción), compilación `release`, 20 000 pasos: 1,83 µs por paso en las tres ejecuciones
+  de la revisión del 2026-12-12 (`cargo test -p starkpel-gesture --release --test timing --
+  --ignored --nocapture`; la construcción anterior midió de 1,91 a 1,99 µs). Es una cifra de
+  este contenedor, compartido con otros procesos, no del hardware objetivo.
+- Pruebas de mutación manuales (revisión del 2026-12-12, en una copia del crate): 8 mutaciones
+  de las comprobaciones de seguridad (quitar `acting` al empezar, quitar `supervisor_allows`,
+  desarmar por pérdida de seguimiento solo con acción en curso, no reiniciar el inicio
+  deliberado al readquirir, quitar el riesgo pendiente del armado, invertir la regla del
+  embrague, cambiar `>=` por `>` en el pedal auxiliar, no terminar acciones con riesgo
+  pendiente). Las pruebas anteriores detectaban 4 de 8; con `tests/safety.rs` se detectan las
+  8, y también la reversión de cada una de las tres correcciones de seguridad de la revisión.
 
 ## Límites / no implementado
 
@@ -251,3 +270,12 @@ Medido en este contenedor: 4 CPU (`nproc`), «Intel(R) Xeon(R) Processor» (`/pr
   interpretado así.
 - La orientación usada para rotar el modelo con una mano es la base palma/dedos de los rasgos;
   no se ha comparado con manos reales.
+- El inicio deliberado exige salir de la condición de mantenimiento. Una mano abierta relajada
+  puede quedar dentro de la banda de mantenimiento de `flat_hand` (en la mano sintética, la
+  mezcla al 50 % entre mano abierta y mano plana ya la cumple). Tras `cancel_all`, al pulsar el
+  embrague o al readquirir la mano, hay que salir de esa banda (abrir el pulgar o cerrar algún
+  dedo) antes de que una mano plana cuente como nueva. Es más estricto a propósito; la
+  comodidad está por medir con usuarios.
+- El motor no conoce el estado del periférico hasta el primer `step`; el runtime debe dar al
+  menos un paso antes de armar, y llamar a `set_tool` también cuando la herramienta no cambia
+  si quiere cancelar y desarmar.

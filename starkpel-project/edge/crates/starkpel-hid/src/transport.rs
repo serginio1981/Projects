@@ -131,6 +131,14 @@ impl MemoryTransport {
     }
 }
 
+impl Drop for MemoryTransport {
+    /// Dropping an end is unplugging it: the other end reads what is left and then gets
+    /// [`TransportError::Closed`], as with [`MemoryTransport::close`].
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 impl Transport for MemoryTransport {
     fn read(&mut self, buf: &mut [u8]) -> Result<usize, TransportError> {
         let mut pipe = lock(&self.incoming);
@@ -277,6 +285,24 @@ mod tests {
         );
         assert!(matches!(b.read(&mut buf), Err(TransportError::Closed)));
         assert!(matches!(b.write(&[1]), Err(TransportError::Closed)));
+    }
+
+    #[test]
+    fn dropping_an_end_closes_the_pair() {
+        let (mut a, b) = MemoryTransport::pair(8);
+        assert_eq!(a.write(&[1, 2]).unwrap(), 2);
+        let (c, mut d) = MemoryTransport::pair(8);
+        drop(b);
+        let mut buf = [0u8; 4];
+        assert!(matches!(a.read(&mut buf), Err(TransportError::Closed)));
+        assert!(matches!(a.write(&[1]), Err(TransportError::Closed)));
+        // What was written before the drop is still delivered to the end that stays.
+        let mut c = c;
+        assert_eq!(c.write(&[7]).unwrap(), 1);
+        drop(c);
+        assert_eq!(d.read(&mut buf).unwrap(), 1);
+        assert_eq!(buf[0], 7);
+        assert!(matches!(d.read(&mut buf), Err(TransportError::Closed)));
     }
 
     #[test]

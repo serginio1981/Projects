@@ -171,9 +171,11 @@ pub async fn enroll(
             body: excerpt,
         });
     }
-    let answer: EnrollResponse = serde_json::from_slice(&body)
-        .map_err(|e| EnrollError::InvalidResponse(e.to_string()))?;
-    if !answer.certificate_pem.contains("-----BEGIN CERTIFICATE-----")
+    let answer: EnrollResponse =
+        serde_json::from_slice(&body).map_err(|e| EnrollError::InvalidResponse(e.to_string()))?;
+    if !answer
+        .certificate_pem
+        .contains("-----BEGIN CERTIFICATE-----")
         || !answer.ca_pem.contains("-----BEGIN CERTIFICATE-----")
     {
         return Err(EnrollError::InvalidResponse(
@@ -194,16 +196,9 @@ pub async fn enroll(
     Ok(identity)
 }
 
-/// Writes a secret file readable only by the service user (Unix mode 0600).
+/// Writes a secret file readable only by the service user (Unix mode 0600 from creation).
 fn write_secret(path: &Path, bytes: &[u8]) -> Result<(), PersistError> {
-    persist::write_atomic(path, bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(PersistError::io("restrict key permissions", path))?;
-    }
-    Ok(())
+    persist::write_atomic_private(path, bytes)
 }
 
 #[cfg(test)]
@@ -229,7 +224,9 @@ mod tests {
         assert_eq!(
             parsed.params.subject_alt_names,
             vec![SanType::URI(
-                "urn:starkpel:tenant:acme:device:table-01".try_into().unwrap()
+                "urn:starkpel:tenant:acme:device:table-01"
+                    .try_into()
+                    .unwrap()
             )]
         );
         assert_eq!(

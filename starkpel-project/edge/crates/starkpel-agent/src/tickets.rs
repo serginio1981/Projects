@@ -385,7 +385,10 @@ pub(crate) mod tests {
     }
 
     fn book() -> TicketBook {
-        TicketBook::new(TenantId::new(TENANT).unwrap(), DeviceId::new(DEVICE).unwrap())
+        TicketBook::new(
+            TenantId::new(TENANT).unwrap(),
+            DeviceId::new(DEVICE).unwrap(),
+        )
     }
 
     fn load(
@@ -578,12 +581,7 @@ pub(crate) mod tests {
             .all(|s| s.status == TicketVerdict::Rejected && s.error.is_some()));
         assert_eq!(b.accepted().count(), 0);
         assert_eq!(
-            b.authorize_session(
-                &case(),
-                &user("surgeon-a"),
-                &ts(NOW),
-                ClockStatus::Reliable
-            ),
+            b.authorize_session(&case(), &user("surgeon-a"), &ts(NOW), ClockStatus::Reliable),
             Err(SessionDenial::NoTicketForCase)
         );
     }
@@ -603,18 +601,18 @@ pub(crate) mod tests {
         );
         // The later ticket is selected, and it does not list surgeon-a.
         assert_eq!(
-            b.authorize_session(
-                &case(),
-                &user("surgeon-a"),
-                &ts(NOW),
-                ClockStatus::Reliable
-            ),
+            b.authorize_session(&case(), &user("surgeon-a"), &ts(NOW), ClockStatus::Reliable),
             Err(SessionDenial::UserNotAuthorized {
                 ticket_id: TicketId::parse(T2).unwrap()
             })
         );
         let tie = ticket_doc(T1, "2026-03-02T08:00:00Z", "2026-03-02T18:00:00Z");
-        let (b, _) = load(&[seal(&signer, &late), seal(&signer, &tie)], &[], &[], &ring);
+        let (b, _) = load(
+            &[seal(&signer, &late), seal(&signer, &tie)],
+            &[],
+            &[],
+            &ring,
+        );
         let permit = b.permit(&case(), &ts(NOW), ClockStatus::Reliable).unwrap();
         assert_eq!(permit.ticket_id.to_string(), T1);
     }

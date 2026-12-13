@@ -26,6 +26,7 @@ fn without_clutch_gestures_are_recognized_but_nothing_acts() {
     for tool in Tool::ALL.iter().copied() {
         let mut s = Session::with_defaults();
         s.set_tool(tool);
+        s.absent(1);
         if let Some(destructive) = tool.as_destructive() {
             let out = s.engine.arm(destructive, ArmingCause::Command).unwrap();
             s.command(out);
@@ -286,6 +287,7 @@ fn two_hand_pinch_reproduces_scale_and_rotation() {
 fn armed_session(tool: Tool) -> Session {
     let mut s = Session::with_defaults();
     s.set_tool(tool);
+    s.absent(1);
     let destructive = tool.as_destructive().unwrap();
     let out = s.engine.arm(destructive, ArmingCause::Command).unwrap();
     s.command(out);

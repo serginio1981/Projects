@@ -87,7 +87,7 @@ async fn put(
         .await
         .map_err(|e| TransferError::Network {
             route: route.to_owned(),
-            message: e.to_string(),
+            message: error_chain(&e),
         })?;
     if response.status().is_success() {
         Ok(())
@@ -149,6 +149,19 @@ pub async fn upload_diagnostics(
     .await
 }
 
+/// `error: source: source…`: reqwest's own message ("error sending request for url") hides
+/// the cause, which is what an operator needs.
+pub(crate) fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
 /// Downloads `url` into `path` (replacing it), refusing bodies above `max` bytes.
 pub async fn download(
     http: &reqwest::Client,
@@ -162,7 +175,7 @@ pub async fn download(
         .await
         .map_err(|e| TransferError::Network {
             route: url.to_owned(),
-            message: e.to_string(),
+            message: error_chain(&e),
         })?;
     if !response.status().is_success() {
         return Err(TransferError::Status {
@@ -179,7 +192,7 @@ pub async fn download(
     let mut written = 0u64;
     while let Some(chunk) = response.chunk().await.map_err(|e| TransferError::Network {
         route: url.to_owned(),
-        message: e.to_string(),
+        message: error_chain(&e),
     })? {
         written += chunk.len() as u64;
         if written > max {
@@ -195,6 +208,10 @@ pub async fn download(
                 source,
             })?;
     }
+    file.flush().await.map_err(|source| TransferError::Io {
+        op: "flush download file",
+        source,
+    })?;
     file.sync_all().await.map_err(|source| TransferError::Io {
         op: "sync download file",
         source,

@@ -69,6 +69,16 @@ pub fn sync_dir(dir: &Path) -> Result<(), PersistError> {
 
 /// Replaces `path` with `bytes` atomically (temporary file, `fsync`, rename, directory sync).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), PersistError> {
+    write_atomic_inner(path, bytes, false)
+}
+
+/// Like [`write_atomic`] for a secret: on Unix the temporary file is created with mode 0600,
+/// so the content is never readable by other users, not even for an instant.
+pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<(), PersistError> {
+    write_atomic_inner(path, bytes, true)
+}
+
+fn write_atomic_inner(path: &Path, bytes: &[u8], private: bool) -> Result<(), PersistError> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     ensure_dir(dir)?;
     let name = path
@@ -81,9 +91,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), PersistError> {
         UNIQUE.fetch_add(1, Ordering::Relaxed)
     ));
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if private {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        let mut file = options
             .open(&tmp)
             .map_err(PersistError::io("create", &tmp))?;
         file.write_all(bytes)
@@ -125,12 +142,14 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), PersistErro
 pub fn load_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, PersistError> {
     match read_optional(path)? {
         None => Ok(None),
-        Some(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| PersistError::Corrupt {
-                path: path.to_path_buf(),
-                message: e.to_string(),
-            }),
+        Some(bytes) => {
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| PersistError::Corrupt {
+                    path: path.to_path_buf(),
+                    message: e.to_string(),
+                })
+        }
     }
 }
 

@@ -228,11 +228,8 @@ impl Shadow {
         ) {
             Ok(prepared) => prepared,
             Err(e) => {
-                let error = DesiredError::new(
-                    version,
-                    DesiredErrorCode::InvalidMessage,
-                    &e.to_string(),
-                );
+                let error =
+                    DesiredError::new(version, DesiredErrorCode::InvalidMessage, &e.to_string());
                 self.set_error(error.clone())?;
                 return Ok(DesiredOutcome::Invalid(error));
             }
@@ -354,7 +351,10 @@ pub(crate) mod tests {
     use starkpel_scene::test_support::TestSigner;
 
     pub(crate) fn topics() -> Topics {
-        Topics::new(TenantId::new(TENANT).unwrap(), DeviceId::new(DEVICE).unwrap())
+        Topics::new(
+            TenantId::new(TENANT).unwrap(),
+            DeviceId::new(DEVICE).unwrap(),
+        )
     }
 
     pub(crate) fn desired_payload(data: &serde_json::Value) -> Vec<u8> {
@@ -521,17 +521,26 @@ pub(crate) mod tests {
         data["tickets"] = json!([seal(&signer, &ticket)]);
         let mut used = Vec::new();
         {
-            let (mut shadow, warnings) =
-                Shadow::open(Some(dir.path()), &topics(), ShadowDefaults::default(), &ring)
-                    .unwrap();
+            let (mut shadow, warnings) = Shadow::open(
+                Some(dir.path()),
+                &topics(),
+                ShadowDefaults::default(),
+                &ring,
+            )
+            .unwrap();
             assert!(warnings.is_empty());
             shadow.handle(input(&data), &ring, &rt).unwrap();
             for _ in 0..3 {
                 used.push(shadow.next_reported_version().unwrap());
             }
         }
-        let (mut shadow, warnings) =
-            Shadow::open(Some(dir.path()), &topics(), ShadowDefaults::default(), &ring).unwrap();
+        let (mut shadow, warnings) = Shadow::open(
+            Some(dir.path()),
+            &topics(),
+            ShadowDefaults::default(),
+            &ring,
+        )
+        .unwrap();
         assert!(warnings.is_empty());
         assert_eq!(shadow.desired_version_applied(), 7);
         assert_eq!(shadow.telemetry().period_s, 20);

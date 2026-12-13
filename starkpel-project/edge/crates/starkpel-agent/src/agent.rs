@@ -17,17 +17,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rumqttc::{
-    AsyncClient, ConnectReturnCode, Event, EventLoop, LastWill, MqttOptions, Outgoing, Packet,
-    QoS, SubscribeFilter, Transport,
+    AsyncClient, ConnectReturnCode, Event, EventLoop, LastWill, MqttOptions, Outgoing, Packet, QoS,
+    SubscribeFilter, SubscribeReasonCode, Transport,
 };
 use serde_json::{json, Map, Value};
 use starkpel_core::common::{CaseRef, RaisedCleared, Severity};
 use starkpel_core::crypto::{OtaComponent, OtaContext, OtaManifest};
 use starkpel_core::ids::{CanonicalUuid, UserId};
 use starkpel_core::mqtt::{
-    clip_message, detail_code, AlarmCode, CaseSync, CommandRequest, CommandResponse,
-    DeviceCommand, DeviceEvent, MqttBody, MqttMessage, MqttMetrics, OtaState, Presence,
-    QueueMetrics, Received, Rejection, ReportedStorage, ShadowReported, TelemetryMetrics, Topics,
+    clip_message, detail_code, AlarmCode, CaseSync, CommandRequest, CommandResponse, DeviceCommand,
+    DeviceEvent, MqttBody, MqttMessage, MqttMetrics, OtaState, Presence, QueueMetrics, Received,
+    Rejection, ReportedPeripheral, ReportedRuntime, ReportedStorage, ShadowReported,
+    TelemetryMetrics, Topics,
 };
 use starkpel_core::time::{Timestamp, WallClock};
 use thiserror::Error;
@@ -41,12 +42,14 @@ use crate::casesync::{CaseBoard, CaseEvent, CaseSyncer, PassSummary};
 use crate::clock::{ClockGuard, ClockStatus};
 use crate::commands::{self, CommandMemory, Gate};
 use crate::config::{build_http_client, AgentConfig, HttpConfig, HttpSetupError};
-use crate::ota::{verify_artifacts, artifact_path, Installer, OtaFinal, OtaMachine, Recovery};
+use crate::ota::{artifact_path, verify_artifacts, Installer, OtaFinal, OtaMachine, Recovery};
 use crate::persist::{self, PersistError};
 use crate::queue::{DiskQueue, QueueError, RecordKind};
 use crate::shadow::{DesiredInput, DesiredOutcome, Shadow};
 use crate::tickets::{SessionDenial, SessionPermit};
-use crate::traits::{CommandHandler, SessionSource, ShadowApplier, TelemetrySource};
+use crate::traits::{
+    CommandHandler, HealthSnapshot, SessionSource, ShadowApplier, TelemetrySource,
+};
 use crate::transfer;
 
 /// The runtime integrations the agent calls.
@@ -93,7 +96,14 @@ pub enum AgentError {
     /// The agent task is not running any more.
     #[error("the agent has stopped")]
     Stopped,
+    /// [`AgentHandle::emit_event_nowait`] found its buffer full: the agent loop is not
+    /// keeping up. The event was not taken.
+    #[error("the agent is not taking events right now")]
+    Busy,
 }
+
+/// Events [`AgentHandle::emit_event_nowait`] can hold before the agent loop takes them.
+pub const NOWAIT_EVENT_CAPACITY: usize = 1024;
 
 /// Snapshot of the agent, published after every step of the loop.
 #[derive(Debug, Clone, PartialEq)]
@@ -135,10 +145,14 @@ enum Request {
         user: UserId,
         reply: oneshot::Sender<Result<SessionPermit, SessionDenial>>,
     },
+    Permit {
+        case: CaseRef,
+        reply: oneshot::Sender<Result<SessionPermit, SessionDenial>>,
+    },
     ClockSynchronised(oneshot::Sender<ClockStatus>),
-    SessionEnded,
-    TelemetryNow,
-    UploadNow,
+    SessionEnded(oneshot::Sender<()>),
+    TelemetryNow(oneshot::Sender<()>),
+    UploadNow(oneshot::Sender<()>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -146,6 +160,7 @@ enum Request {
 #[derive(Debug)]
 pub struct AgentHandle {
     requests: mpsc::Sender<Request>,
+    events: mpsc::Sender<DeviceEvent>,
     status: watch::Receiver<AgentStatus>,
     task: JoinHandle<()>,
 }
@@ -163,14 +178,40 @@ impl AgentHandle {
         rx.await.map_err(|_| AgentError::Stopped)
     }
 
-    /// Queues a device event (session started or ended, alarm). Events are never dropped by
-    /// the queue policy.
+    /// Queues a device event (session started or ended, alarm) and returns once it is in the
+    /// persistent queue. Events are never dropped by the queue policy.
+    ///
+    /// This waits for the agent loop, which may be writing to disk or asking the integrations
+    /// for their state: never await it from the real-time loop; use
+    /// [`AgentHandle::emit_event_nowait`] there.
     pub async fn emit_event(&self, event: DeviceEvent) -> Result<(), AgentError> {
         self.ask(|tx| Request::Event(event, tx)).await?
     }
 
+    /// Hands a device event to the agent without waiting: it never blocks and never awaits,
+    /// so the real-time loop can call it. The agent queues it as [`AgentHandle::emit_event`]
+    /// would, after the events handed before it and before any later request of the same
+    /// caller. [`AgentError::Busy`] when [`NOWAIT_EVENT_CAPACITY`] events are already waiting
+    /// (the event was not taken), [`AgentError::Stopped`] when the agent is gone.
+    pub fn emit_event_nowait(&self, event: DeviceEvent) -> Result<(), AgentError> {
+        self.events.try_send(event).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => AgentError::Busy,
+            mpsc::error::TrySendError::Closed(_) => AgentError::Stopped,
+        })
+    }
+
+    /// Whether a session on `case` would be allowed now (`signed-documents.md`, section 6.2,
+    /// without the user check), with the agent's clock. For the console to show which cases
+    /// can be rehearsed; it raises no alarm, so it can be asked as often as needed.
+    pub async fn session_permit(
+        &self,
+        case: CaseRef,
+    ) -> Result<Result<SessionPermit, SessionDenial>, AgentError> {
+        self.ask(|reply| Request::Permit { case, reply }).await
+    }
+
     /// Offline session authorization (`signed-documents.md`, section 6.2) with the agent's
-    /// clock. A denial also raises the `session_denied` alarm.
+    /// clock, for `start_session`. A denial also raises the `session_denied` alarm.
     pub async fn authorize_session(
         &self,
         case: CaseRef,
@@ -188,29 +229,22 @@ impl AgentHandle {
     /// A rehearsal session ended: deferred case removals, a staged update and session uploads
     /// are reconsidered.
     pub async fn session_ended(&self) -> Result<(), AgentError> {
-        self.requests
-            .send(Request::SessionEnded)
-            .await
-            .map_err(|_| AgentError::Stopped)
+        self.ask(Request::SessionEnded).await
     }
 
-    /// Builds and queues telemetry now (tests and tools).
+    /// Builds and queues telemetry now (tests and tools). When this returns, the messages are
+    /// in the queue and [`AgentHandle::status`] reflects them.
     pub async fn telemetry_now(&self) -> Result<(), AgentError> {
-        self.requests
-            .send(Request::TelemetryNow)
-            .await
-            .map_err(|_| AgentError::Stopped)
+        self.ask(Request::TelemetryNow).await
     }
 
-    /// Looks for pending session logs now.
+    /// Looks for pending session logs now (the upload itself runs in the background).
     pub async fn upload_now(&self) -> Result<(), AgentError> {
-        self.requests
-            .send(Request::UploadNow)
-            .await
-            .map_err(|_| AgentError::Stopped)
+        self.ask(Request::UploadNow).await
     }
 
-    /// Latest status.
+    /// Latest status. It is refreshed after every step of the agent loop and before the agent
+    /// answers a request, so it already reflects a request that returned.
     #[must_use]
     pub fn status(&self) -> AgentStatus {
         self.status.borrow().clone()
@@ -242,7 +276,10 @@ impl AgentHandle {
 
 /// Starts the agent: opens the persistent state, resolves what a previous run left
 /// unfinished, and spawns the loop. Must be called inside a Tokio runtime.
-pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<AgentHandle, AgentError> {
+pub async fn start(
+    config: AgentConfig,
+    integrations: Integrations,
+) -> Result<AgentHandle, AgentError> {
     let data = config.data_dir.clone();
     persist::ensure_dir(&data)?;
     // Fail early on an unusable trust store.
@@ -251,8 +288,11 @@ pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<Ag
         .ring()
         .map_err(|e| AgentError::Trust(e.to_string()))?;
     let topics = Topics::new(config.tenant_id.clone(), config.device_id.clone());
-    let (queue, recovery) = DiskQueue::open(&data.join("queue"), config.queue.clone())?;
-    if recovery.truncated_segments > 0 || recovery.ignored_ack_entries > 0 {
+    let (queue, recovery) = DiskQueue::open(&data.join("queue"), config.queue)?;
+    if recovery.truncated_segments > 0
+        || recovery.ignored_ack_entries > 0
+        || recovery.orphan_ack_files > 0
+    {
         warn!(?recovery, "queue recovered after an interrupted write");
     }
     let (shadow, warnings) = Shadow::open(
@@ -262,10 +302,8 @@ pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<Ag
         &ring,
     )?;
     for w in warnings {
-        eprintln!("DEBUG shadow warning {w}");
         warn!("{w}");
     }
-    eprintln!("DEBUG start data={} applied={}", data.display(), shadow.desired_version_applied());
     if let Err(e) = shadow.reapply(integrations.applier.as_ref()) {
         warn!(error = %e, "runtime refused the persisted shadow settings");
     }
@@ -273,7 +311,6 @@ pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<Ag
         Ok(m) => m,
         Err(e) => {
             // Losing the idempotency record must not stop the table; it is logged loudly.
-            eprintln!("DEBUG memory unreadable {e}");
             warn!(error = %e, "command memory unreadable; starting empty");
             persist::remove_dir_if_exists(&data.join("commands"))?;
             CommandMemory::open(&data.join("commands"), config.command_memory)?
@@ -298,6 +335,7 @@ pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<Ag
 
     let boot_id = CanonicalUuid::random();
     let (requests_tx, requests_rx) = mpsc::channel(64);
+    let (events_tx, events_rx) = mpsc::channel(NOWAIT_EVENT_CAPACITY);
     let (jobs_tx, jobs_rx) = mpsc::unbounded_channel();
     let initial_status = AgentStatus {
         boot_id,
@@ -316,7 +354,13 @@ pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<Ag
         sessions_uploaded: 0,
     };
     let (status_tx, status_rx) = watch::channel(initial_status);
-    let backoff = Backoff::new(config.mqtt.backoff, config.mqtt.backoff_seed);
+    // Without an injected seed the jitter is seeded from the boot id, so a fleet that loses
+    // the broker at the same instant does not reconnect in lockstep.
+    let seed = config.mqtt.backoff_seed.unwrap_or_else(|| {
+        let (high, low) = boot_id.as_uuid().as_u64_pair();
+        high ^ low
+    });
+    let backoff = Backoff::new(config.mqtt.backoff, seed);
     let started = Instant::now();
     let mut agent = Agent {
         topics,
@@ -339,6 +383,7 @@ pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<Ag
         discarded_total: 0,
         reported_dirty: true,
         last_reported: None,
+        reported_health: None,
         reported_published: 0,
         reported_version: 0,
         next_telemetry: started,
@@ -359,9 +404,10 @@ pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<Ag
     };
     agent.resolve_previous_run()?;
     agent.request_sync(false, None);
-    let task = tokio::spawn(agent.run(requests_rx, jobs_rx));
+    let task = tokio::spawn(agent.run(requests_rx, events_rx, jobs_rx));
     Ok(AgentHandle {
         requests: requests_tx,
+        events: events_tx,
         status: status_rx,
         task,
     })
@@ -372,6 +418,46 @@ pub async fn start(config: AgentConfig, integrations: Integrations) -> Result<Ag
 enum Tag {
     Queue(u64),
     Other,
+}
+
+/// Matches PUBACKs to the publishes they acknowledge.
+///
+/// rumqttc reports each QoS 1 publish as `Outgoing::Publish(pkid)` in request order. When a
+/// request gets a packet id still in flight (a broker that acknowledges out of order), rumqttc
+/// holds it and, on the PUBACK of that id, reports `Outgoing::Publish(pkid)` for the held
+/// packet *before* `Incoming::PubAck(pkid)` for the old one. A plain map from packet id to
+/// publish would then credit the new publish with the old one's acknowledgement (a queue
+/// record removed before the broker has it). Hence a FIFO per packet id.
+#[derive(Debug, Default)]
+struct PubackTracker {
+    /// Tags of publish requests not yet written, in request order.
+    unsent: VecDeque<Tag>,
+    /// Packet id → tags of written publishes waiting for PUBACK, oldest first.
+    by_pkid: HashMap<u16, VecDeque<Tag>>,
+}
+
+impl PubackTracker {
+    /// A publish request was accepted by the client.
+    fn requested(&mut self, tag: Tag) {
+        self.unsent.push_back(tag);
+    }
+
+    /// The client wrote the next requested publish with `pkid`.
+    fn written(&mut self, pkid: u16) {
+        if let Some(tag) = self.unsent.pop_front() {
+            self.by_pkid.entry(pkid).or_default().push_back(tag);
+        }
+    }
+
+    /// The broker acknowledged `pkid`: the oldest publish written with that id.
+    fn acked(&mut self, pkid: u16) -> Option<Tag> {
+        let tags = self.by_pkid.get_mut(&pkid)?;
+        let tag = tags.pop_front();
+        if tags.is_empty() {
+            self.by_pkid.remove(&pkid);
+        }
+        tag
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -385,10 +471,8 @@ struct Link {
     client: AsyncClient,
     pump: JoinHandle<()>,
     phase: Phase,
-    /// Tags of publish requests not yet written, in request order.
-    unsent: VecDeque<Tag>,
-    /// Packet id → tag of publishes waiting for PUBACK.
-    by_pkid: HashMap<u16, Tag>,
+    /// Which publish each PUBACK acknowledges.
+    acks: PubackTracker,
     /// Queue ids in flight.
     inflight: BTreeSet<u64>,
     /// Highest queue id sent on this connection.
@@ -436,6 +520,7 @@ struct SyncControl {
 
 enum Step {
     Request(Option<Request>),
+    NowaitEvent(Option<DeviceEvent>),
     Conn(Option<ConnEvent>),
     Job(Option<Job>),
     Retry,
@@ -467,6 +552,8 @@ struct Agent {
     discarded_total: u64,
     reported_dirty: bool,
     last_reported: Option<Instant>,
+    /// `peripheral` and `runtime` as last published, to republish when they change.
+    reported_health: Option<(ReportedPeripheral, ReportedRuntime)>,
     reported_published: u64,
     reported_version: u64,
     next_telemetry: Instant,
@@ -489,6 +576,14 @@ async fn recv_opt<T>(rx: &mut Option<mpsc::UnboundedReceiver<T>>) -> Option<T> {
         Some(rx) => rx.recv().await,
         None => std::future::pending().await,
     }
+}
+
+/// `now + delay`, saturating at a year from now for absurd configured durations (an `Instant`
+/// overflow would panic the agent task).
+fn later(delay: Duration) -> Instant {
+    const YEAR: Duration = Duration::from_secs(365 * 24 * 3600);
+    let now = Instant::now();
+    now.checked_add(delay.min(YEAR)).unwrap_or(now)
 }
 
 async fn sleep_opt(at: Option<Instant>) {
@@ -550,11 +645,11 @@ impl Agent {
     fn resolve_previous_run(&mut self) -> Result<(), AgentError> {
         let ota_cmd = self.ota.cmd_id();
         let now = self.now();
-        for (cmd_id, name) in self.memory.interrupted() {
+        for (cmd_id, _) in self.memory.interrupted() {
             if Some(cmd_id) == ota_cmd && self.ota.is_busy() {
                 continue;
             }
-            let _ = name;
+            // The entry already holds the command name; `record` keeps it.
             self.respond(
                 None,
                 commands::failed(
@@ -579,13 +674,19 @@ impl Agent {
     async fn run(
         mut self,
         mut requests: mpsc::Receiver<Request>,
+        mut events: mpsc::Receiver<DeviceEvent>,
         mut jobs: mpsc::UnboundedReceiver<Job>,
     ) {
+        let mut events_open = true;
         let mut conn_rx: Option<mpsc::UnboundedReceiver<ConnEvent>> = None;
         info!(boot_id = %self.boot_id, device = %self.config.device_id, "agent started");
         loop {
             self.publish_status();
-            let retry_at = if self.link.is_none() { self.retry_at } else { None };
+            let retry_at = if self.link.is_none() {
+                self.retry_at
+            } else {
+                None
+            };
             let reported_at = self.reported_due();
             let telemetry_at = self.next_telemetry;
             let upload_at = if self.http.is_some() && !self.uploading {
@@ -595,6 +696,7 @@ impl Agent {
             };
             let step = tokio::select! {
                 r = requests.recv() => Step::Request(r),
+                e = events.recv(), if events_open => Step::NowaitEvent(e),
                 e = recv_opt(&mut conn_rx) => Step::Conn(e),
                 j = jobs.recv() => Step::Job(j),
                 () = sleep_opt(retry_at) => Step::Retry,
@@ -602,6 +704,13 @@ impl Agent {
                 () = tokio::time::sleep_until(telemetry_at) => Step::Telemetry,
                 () = sleep_opt(upload_at) => Step::Upload,
             };
+            // Events handed without waiting go first, so that they keep their place before any
+            // later request of the same caller.
+            if matches!(step, Step::Request(_)) {
+                while let Ok(event) = events.try_recv() {
+                    self.on_nowait_event(event);
+                }
+            }
             match step {
                 Step::Request(None) => {
                     // Every handle was dropped: stop as a graceful shutdown would.
@@ -614,6 +723,8 @@ impl Agent {
                     break;
                 }
                 Step::Request(Some(request)) => self.on_request(request),
+                Step::NowaitEvent(Some(event)) => self.on_nowait_event(event),
+                Step::NowaitEvent(None) => events_open = false,
                 Step::Conn(Some(ConnEvent::Event(event))) => {
                     if !self.on_mqtt_event(event) {
                         self.drop_link(&mut conn_rx, "connection refused");
@@ -665,7 +776,16 @@ impl Agent {
         match request {
             Request::Event(event, reply) => {
                 self.enqueue(RecordKind::Event, MqttBody::DeviceEvent(event));
+                self.observe_health(None);
+                self.publish_status();
                 let _ = reply.send(Ok(()));
+            }
+            Request::Permit { case, reply } => {
+                let clock = self.clock_status();
+                let now = self.now();
+                let verdict = self.shadow.tickets().permit(&case, &now, clock);
+                self.publish_status();
+                let _ = reply.send(verdict);
             }
             Request::Authorize { case, user, reply } => {
                 let clock = self.clock_status();
@@ -675,8 +795,13 @@ impl Agent {
                     .tickets()
                     .authorize_session(&case, &user, &now, clock);
                 if let Err(denial) = &verdict {
-                    self.raise(AlarmCode::SessionDenied, Severity::Warning, &denial.to_string());
+                    self.raise(
+                        AlarmCode::SessionDenied,
+                        Severity::Warning,
+                        &denial.to_string(),
+                    );
                 }
+                self.publish_status();
                 let _ = reply.send(verdict);
             }
             Request::ClockSynchronised(reply) => {
@@ -689,21 +814,31 @@ impl Agent {
                     }
                 };
                 self.clock_status();
+                self.publish_status();
                 let _ = reply.send(status);
             }
-            Request::SessionEnded => {
+            Request::SessionEnded(reply) => {
                 if self.board.has_removing() {
                     self.request_sync(false, None);
                 }
                 self.try_install();
                 self.next_upload = Instant::now();
                 self.mark_reported();
+                self.observe_health(None);
+                self.publish_status();
+                let _ = reply.send(());
             }
-            Request::TelemetryNow => self.on_telemetry_tick(),
-            Request::UploadNow => {
+            Request::TelemetryNow(reply) => {
+                self.on_telemetry_tick();
+                self.publish_status();
+                let _ = reply.send(());
+            }
+            Request::UploadNow(reply) => {
                 if !self.uploading {
                     self.start_uploads();
                 }
+                self.publish_status();
+                let _ = reply.send(());
             }
             Request::Shutdown(_) => {}
         }
@@ -714,7 +849,8 @@ impl Agent {
     fn connect(&mut self) -> Option<mpsc::UnboundedReceiver<ConnEvent>> {
         self.retry_at = None;
         let mqtt = self.config.mqtt.clone();
-        let mut options = MqttOptions::new(self.config.device_id.as_str(), mqtt.host.clone(), mqtt.port);
+        let mut options =
+            MqttOptions::new(self.config.device_id.as_str(), mqtt.host.clone(), mqtt.port);
         options
             .set_keep_alive(mqtt.keep_alive)
             .set_clean_session(true)
@@ -758,8 +894,7 @@ impl Agent {
             client,
             pump,
             phase: Phase::Connecting,
-            unsent: VecDeque::new(),
-            by_pkid: HashMap::new(),
+            acks: PubackTracker::default(),
             inflight: BTreeSet::new(),
             cursor: None,
         });
@@ -770,7 +905,7 @@ impl Agent {
 
     fn schedule_retry(&mut self) {
         let delay = self.backoff.next_delay();
-        self.retry_at = Some(Instant::now() + delay);
+        self.retry_at = Some(later(delay));
         debug!(?delay, "reconnect scheduled");
     }
 
@@ -832,12 +967,22 @@ impl Agent {
                     }
                 }
             }
-            Event::Incoming(Packet::SubAck(_)) => {
+            Event::Incoming(Packet::SubAck(ack)) => {
                 let Some(link) = &mut self.link else {
                     return true;
                 };
                 if link.phase != Phase::Subscribing {
                     return true;
+                }
+                if ack
+                    .return_codes
+                    .iter()
+                    .any(|c| matches!(c, SubscribeReasonCode::Failure))
+                {
+                    // The broker (its ACL) refused a subscription: the table could not receive
+                    // its desired state or commands. Telemetry and events still flow, so the
+                    // connection is kept and the refusal is logged loudly.
+                    warn!(codes = ?ack.return_codes, "broker refused a subscription");
                 }
                 link.phase = Phase::Ready;
                 self.backoff.reset();
@@ -866,7 +1011,7 @@ impl Agent {
                 self.on_incoming(&p.topic, &p.payload);
             }
             Event::Incoming(Packet::PubAck(ack)) => {
-                let tag = self.link.as_mut().and_then(|l| l.by_pkid.remove(&ack.pkid));
+                let tag = self.link.as_mut().and_then(|l| l.acks.acked(ack.pkid));
                 if let Some(Tag::Queue(id)) = tag {
                     if let Some(link) = &mut self.link {
                         link.inflight.remove(&id);
@@ -882,9 +1027,7 @@ impl Agent {
             }
             Event::Outgoing(Outgoing::Publish(pkid)) => {
                 if let Some(link) = &mut self.link {
-                    if let Some(tag) = link.unsent.pop_front() {
-                        link.by_pkid.insert(pkid, tag);
-                    }
+                    link.acks.written(pkid);
                 }
             }
             _ => {}
@@ -901,11 +1044,10 @@ impl Agent {
             .try_publish(topic, QoS::AtLeastOnce, retain, payload)
         {
             Ok(()) => {
-                link.unsent.push_back(tag);
+                link.acks.requested(tag);
                 true
             }
             Err(e) => {
-                eprintln!("DEBUG publish refused {e}");
                 debug!(error = %e, "publish request not accepted");
                 false
             }
@@ -924,7 +1066,6 @@ impl Agent {
             let Some(record) = self.queue.next_after(cursor, 1).into_iter().next() else {
                 return;
             };
-            eprintln!("DEBUG drain sends {} {}", record.id, record.topic);
             if !self.publish(&record.topic, false, record.payload, Tag::Queue(record.id)) {
                 return;
             }
@@ -957,7 +1098,6 @@ impl Agent {
             Ok(p) => p,
             Err(e) => {
                 warn!(error = %e, %topic, "message not conforming; not sent");
-                eprintln!("DEBUG not conforming {topic}: {e}");
                 return;
             }
         };
@@ -976,11 +1116,18 @@ impl Agent {
         self.drain();
     }
 
-    fn respond(&mut self, name: Option<starkpel_core::mqtt::DeviceCommandName>, response: CommandResponse) {
+    fn respond(
+        &mut self,
+        name: Option<starkpel_core::mqtt::DeviceCommandName>,
+        response: CommandResponse,
+    ) {
         if let Err(e) = self.memory.record(name, &response) {
             warn!(error = %e, "command memory not persisted");
         }
-        self.enqueue(RecordKind::CommandResponse, MqttBody::CommandResponse(response));
+        self.enqueue(
+            RecordKind::CommandResponse,
+            MqttBody::CommandResponse(response),
+        );
     }
 
     fn raise(&mut self, code: AlarmCode, severity: Severity, message: &str) {
@@ -1034,13 +1181,44 @@ impl Agent {
         self.reported_dirty = true;
     }
 
+    fn on_nowait_event(&mut self, event: DeviceEvent) {
+        self.enqueue(RecordKind::Event, MqttBody::DeviceEvent(event));
+        self.observe_health(None);
+    }
+
+    /// `reported` is republished when `peripheral` or `runtime` differ from what was last
+    /// published (contract mqtt-topics §6.3: on every change, at most once per
+    /// `reported_min_interval`). Storage figures are refreshed by every publication but do not
+    /// cause one by themselves (they change with every queued message).
+    fn observe_health(&mut self, health: Option<&HealthSnapshot>) {
+        let fetched;
+        let health = match health {
+            Some(h) => h,
+            None => {
+                fetched = self.integrations.telemetry.health();
+                &fetched
+            }
+        };
+        let changed = self
+            .reported_health
+            .as_ref()
+            .is_some_and(|(peripheral, runtime)| {
+                peripheral != &health.reported_peripheral || runtime != &health.reported_runtime
+            });
+        if changed {
+            self.mark_reported();
+        }
+    }
+
     fn reported_due(&self) -> Option<Instant> {
         let ready = self.link.as_ref().is_some_and(|l| l.phase == Phase::Ready);
         if !ready || !self.reported_dirty {
             return None;
         }
         Some(match self.last_reported {
-            Some(at) => at + self.config.reported_min_interval,
+            Some(at) => at
+                .checked_add(self.config.reported_min_interval)
+                .unwrap_or_else(|| later(self.config.reported_min_interval)),
             None => Instant::now(),
         })
     }
@@ -1058,6 +1236,10 @@ impl Agent {
             }
         };
         let health = self.integrations.telemetry.health();
+        let published_health = (
+            health.reported_peripheral.clone(),
+            health.reported_runtime.clone(),
+        );
         let mut tickets = self.shadow.tickets().statuses();
         tickets.truncate(32);
         let reported = ShadowReported {
@@ -1092,6 +1274,7 @@ impl Agent {
             Ok(payload) => {
                 if self.publish(&topic, true, payload, Tag::Other) {
                     self.reported_dirty = false;
+                    self.reported_health = Some(published_health);
                     self.last_reported = Some(Instant::now());
                     self.reported_published += 1;
                     self.reported_version = version;
@@ -1106,6 +1289,7 @@ impl Agent {
         self.next_telemetry = Instant::now() + Duration::from_secs(period);
         self.clock_status();
         let health = self.integrations.telemetry.health();
+        self.observe_health(Some(&health));
         let metrics = TelemetryMetrics {
             period_s: self.shadow.telemetry().period_s,
             uptime_s: self.started.elapsed().as_secs(),
@@ -1137,6 +1321,11 @@ impl Agent {
 
     fn on_incoming(&mut self, topic: &str, payload: &[u8]) {
         let result = self.topics.receive(topic, payload);
+        if matches!(&result, Err(r @ Rejection::DesiredInvalid { .. }) if r.is_counted()) {
+            // An invalid desired is reported (`desired_error`) *and* counted as discarded
+            // (contract mqtt-topics §6.1, exceptions).
+            self.discarded_total += 1;
+        }
         if let Some(input) = DesiredInput::from_received(result.clone(), payload) {
             self.on_desired(input);
             return;
@@ -1201,7 +1390,10 @@ impl Agent {
                     self.raise(
                         AlarmCode::TicketRejected,
                         Severity::Warning,
-                        &format!("ticket {} rejected: {}", rejected.payload_sha256, rejected.code),
+                        &format!(
+                            "ticket {} rejected: {}",
+                            rejected.payload_sha256, rejected.code
+                        ),
                     );
                 }
                 self.next_telemetry = self.next_telemetry.min(
@@ -1238,7 +1430,12 @@ impl Agent {
                 if self.syncer.is_none() {
                     self.respond(
                         name,
-                        commands::rejected(cmd_id, detail_code::INTERNAL_ERROR, "no control-plane HTTP configured", &now),
+                        commands::rejected(
+                            cmd_id,
+                            detail_code::INTERNAL_ERROR,
+                            "no control-plane HTTP configured",
+                            &now,
+                        ),
                     );
                     return;
                 }
@@ -1261,7 +1458,12 @@ impl Agent {
                 let Some((client, http_config)) = self.http.clone() else {
                     self.respond(
                         name,
-                        commands::rejected(cmd_id, detail_code::INTERNAL_ERROR, "no control-plane HTTP configured", &now),
+                        commands::rejected(
+                            cmd_id,
+                            detail_code::INTERNAL_ERROR,
+                            "no control-plane HTTP configured",
+                            &now,
+                        ),
                     );
                     return;
                 };
@@ -1293,7 +1495,15 @@ impl Agent {
                 let ring = match self.config.trust.ring() {
                     Ok(r) => r,
                     Err(e) => {
-                        self.respond(name, commands::rejected(cmd_id, detail_code::INTERNAL_ERROR, &e.to_string(), &now));
+                        self.respond(
+                            name,
+                            commands::rejected(
+                                cmd_id,
+                                detail_code::INTERNAL_ERROR,
+                                &e.to_string(),
+                                &now,
+                            ),
+                        );
                         return;
                     }
                 };
@@ -1313,11 +1523,22 @@ impl Agent {
                 };
                 match self.ota.admit(&manifest, &ring, &ctx, session_active) {
                     Err(rejected) => {
-                        self.respond(name, commands::rejected(cmd_id, rejected.code, &rejected.message, &now));
+                        self.respond(
+                            name,
+                            commands::rejected(cmd_id, rejected.code, &rejected.message, &now),
+                        );
                     }
                     Ok(verified) => {
                         if let Err(e) = self.ota.begin(cmd_id, verified.document.version.clone()) {
-                            self.respond(name, commands::rejected(cmd_id, detail_code::INTERNAL_ERROR, &e.to_string(), &now));
+                            self.respond(
+                                name,
+                                commands::rejected(
+                                    cmd_id,
+                                    detail_code::INTERNAL_ERROR,
+                                    &e.to_string(),
+                                    &now,
+                                ),
+                            );
                             return;
                         }
                         self.respond(name, CommandResponse::accepted(cmd_id));
@@ -1354,7 +1575,12 @@ impl Agent {
         let Some(syncer) = self.syncer.clone() else {
             let now = self.now();
             for cmd in cmds {
-                self.command_done(commands::failed(cmd, detail_code::INTERNAL_ERROR, "no control-plane HTTP configured", &now));
+                self.command_done(commands::failed(
+                    cmd,
+                    detail_code::INTERNAL_ERROR,
+                    "no control-plane HTTP configured",
+                    &now,
+                ));
             }
             return;
         };
@@ -1522,7 +1748,7 @@ impl Agent {
     // ------------------------------------------------------------------------- uploads
 
     fn start_uploads(&mut self) {
-        self.next_upload = Instant::now() + self.config.session_upload_interval;
+        self.next_upload = later(self.config.session_upload_interval);
         let Some((client, http_config)) = self.http.clone() else {
             return;
         };
@@ -1536,9 +1762,13 @@ impl Agent {
                 .unwrap_or_default();
             let mut uploaded = 0u64;
             for log in &pending {
-                match transfer::upload_session_log(&client, &http_config, source.as_ref(), log).await {
+                match transfer::upload_session_log(&client, &http_config, source.as_ref(), log)
+                    .await
+                {
                     Ok(()) => uploaded += 1,
-                    Err(e) => warn!(session = %log.session_id, error = %e, "session upload failed; will retry"),
+                    Err(e) => {
+                        warn!(session = %log.session_id, error = %e, "session upload failed; will retry")
+                    }
                 }
             }
             let pending_after = pending.len() as u64 - uploaded;
@@ -1552,7 +1782,6 @@ impl Agent {
     // ---------------------------------------------------------------------------- jobs
 
     fn on_job(&mut self, job: Job) {
-        eprintln!("DEBUG job {job:?}");
         match job {
             Job::Case(event) => {
                 if let CaseEvent::Failed { case, failure } = &event {
@@ -1562,7 +1791,11 @@ impl Agent {
                             "case {} v{} rejected: {} ({})",
                             case.case_id, case.case_version, failure.code, failure.message
                         );
-                        self.raise(AlarmCode::CaseVerificationFailed, Severity::Warning, &message);
+                        self.raise(
+                            AlarmCode::CaseVerificationFailed,
+                            Severity::Warning,
+                            &message,
+                        );
                     }
                 }
                 self.board.apply(&event);
@@ -1665,4 +1898,45 @@ fn load_tls(tls: &crate::config::TlsFiles) -> Result<Transport, String> {
         _ => return Err("client certificate and key must be given together".into()),
     };
     Ok(Transport::tls(ca, client_auth, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn puback_tracker_follows_request_order() {
+        let mut t = PubackTracker::default();
+        t.requested(Tag::Queue(1));
+        t.requested(Tag::Other);
+        t.requested(Tag::Queue(2));
+        t.written(1);
+        t.written(2);
+        t.written(3);
+        assert_eq!(t.acked(2), Some(Tag::Other));
+        assert_eq!(t.acked(3), Some(Tag::Queue(2)));
+        assert_eq!(t.acked(1), Some(Tag::Queue(1)));
+        assert_eq!(t.acked(1), None, "a duplicate PUBACK acknowledges nothing");
+    }
+
+    #[test]
+    fn puback_tracker_survives_a_packet_id_collision() {
+        // rumqttc event order on a collision: request C gets pkid 1 while A (pkid 1) is in
+        // flight; on PUBACK(1) it reports Outgoing::Publish(1) for C, then Incoming PubAck(1).
+        let mut t = PubackTracker::default();
+        t.requested(Tag::Queue(10)); // A
+        t.requested(Tag::Queue(11)); // B
+        t.written(1);
+        t.written(2);
+        assert_eq!(t.acked(2), Some(Tag::Queue(11)));
+        t.requested(Tag::Queue(12)); // C, held by rumqttc (AwaitAck)
+        t.written(1); // reported before the PUBACK below
+        assert_eq!(
+            t.acked(1),
+            Some(Tag::Queue(10)),
+            "the PUBACK is A's, not C's"
+        );
+        assert_eq!(t.acked(1), Some(Tag::Queue(12)));
+        assert!(t.by_pkid.is_empty() && t.unsent.is_empty());
+    }
 }

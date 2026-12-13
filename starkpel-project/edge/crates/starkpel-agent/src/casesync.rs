@@ -168,9 +168,10 @@ impl CaseSyncer {
         let wanted: BTreeSet<Sha256Hex> = desired.iter().map(|c| c.manifest_sha256).collect();
         let this = Arc::clone(&self);
         let in_use_sha = in_use.map(|c| c.manifest_sha256);
-        let removal = tokio::task::spawn_blocking(move || this.remove_undesired(&wanted, in_use_sha))
-            .await
-            .unwrap_or_default();
+        let removal =
+            tokio::task::spawn_blocking(move || this.remove_undesired(&wanted, in_use_sha))
+                .await
+                .unwrap_or_default();
         for (sha, removed) in removal {
             if removed {
                 let _ = events.send(CaseEvent::Removed(sha));
@@ -264,7 +265,13 @@ impl CaseSyncer {
         .await
         .map_err(|e| CaseFailure::download(format!("task failed: {e}")))??;
         if present {
-            let _ = events.send(CaseEvent::State(state(&case, SyncState::Synced, 0, None, None)));
+            let _ = events.send(CaseEvent::State(state(
+                &case,
+                SyncState::Synced,
+                0,
+                None,
+                None,
+            )));
             return Ok(());
         }
 
@@ -273,13 +280,29 @@ impl CaseSyncer {
         tokio::fs::create_dir_all(staging.join("blobs"))
             .await
             .map_err(|e| CaseFailure::io("create download directory", &e))?;
-        let _ = events.send(CaseEvent::State(state(&case, SyncState::Downloading, 0, None, None)));
+        let _ = events.send(CaseEvent::State(state(
+            &case,
+            SyncState::Downloading,
+            0,
+            None,
+            None,
+        )));
 
         let manifest_path = staging.join("manifest.json");
-        self.fetch(&format!("{base}/manifest.json"), &manifest_path, None, MAX_MANIFEST_BYTES)
-            .await?;
-        self.fetch(&format!("{base}/manifest.sig"), &staging.join("manifest.sig"), Some(64), 64)
-            .await?;
+        self.fetch(
+            &format!("{base}/manifest.json"),
+            &manifest_path,
+            None,
+            MAX_MANIFEST_BYTES,
+        )
+        .await?;
+        self.fetch(
+            &format!("{base}/manifest.sig"),
+            &staging.join("manifest.sig"),
+            Some(64),
+            64,
+        )
+        .await?;
 
         // Steps 1 to 7 before any blob: an unsigned or unexpected manifest stops here.
         let blobs = match self.verify(&staging, sha).await {
@@ -294,8 +317,13 @@ impl CaseSyncer {
                 // The verifier rejects such a manifest in step 7; never write outside.
                 continue;
             };
-            self.fetch(&format!("{base}/blobs/{name}.bin"), &path, Some(*length), *length)
-                .await?;
+            self.fetch(
+                &format!("{base}/blobs/{name}.bin"),
+                &path,
+                Some(*length),
+                *length,
+            )
+            .await?;
             done += length;
             let _ = events.send(CaseEvent::State(state(
                 &case,
@@ -373,7 +401,10 @@ impl CaseSyncer {
         max: u64,
     ) -> Result<(), CaseFailure> {
         let url = self.config.url(route);
-        let existing = tokio::fs::metadata(path).await.map(|m| m.len()).unwrap_or(0);
+        let existing = tokio::fs::metadata(path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
         if expected.is_some_and(|len| existing == len) {
             return Ok(());
         }
@@ -404,11 +435,19 @@ impl CaseSyncer {
             .await
             .map_err(|e| CaseFailure::io("open download file", &e))?;
         let mut written = if append { resume_from } else { 0 };
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| CaseFailure::download(format!("GET {route}: {e}")))?
-        {
+        loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(e) => {
+                    // Keep what arrived for the next pass: a `tokio::fs::File` write may still
+                    // be in flight, so wait for it before returning (otherwise the next pass
+                    // could read a stale length and resume from the wrong offset).
+                    let _ = file.flush().await;
+                    let _ = file.sync_all().await;
+                    return Err(CaseFailure::download(format!("GET {route}: {e}")));
+                }
+            };
             written += chunk.len() as u64;
             if written > max {
                 drop(file);
@@ -423,6 +462,9 @@ impl CaseSyncer {
                 .await
                 .map_err(|e| CaseFailure::io("write download file", &e))?;
         }
+        file.flush()
+            .await
+            .map_err(|e| CaseFailure::io("flush download file", &e))?;
         file.sync_all()
             .await
             .map_err(|e| CaseFailure::io("sync download file", &e))?;
@@ -496,7 +538,7 @@ impl CaseBoard {
     pub fn apply(&mut self, event: &CaseEvent) {
         match event {
             CaseEvent::State(s) => {
-                self.states.insert(s.manifest_sha256, s.clone());
+                self.states.insert(s.manifest_sha256, *s);
             }
             CaseEvent::Failed { .. } => {}
             CaseEvent::Removing(case) => {
@@ -566,7 +608,13 @@ mod tests {
         };
         let mut board = CaseBoard::default();
         let (a, b, old) = (case(1, 1), case(2, 2), case(0x7fff_ffff, 3));
-        board.apply(&CaseEvent::State(state(&b, SyncState::Synced, 10, Some(10), None)));
+        board.apply(&CaseEvent::State(state(
+            &b,
+            SyncState::Synced,
+            10,
+            Some(10),
+            None,
+        )));
         board.apply(&CaseEvent::Removing(old));
         let reported = board.reported(&[a, b]);
         let states: Vec<SyncState> = reported.iter().map(|c| c.sync_state).collect();

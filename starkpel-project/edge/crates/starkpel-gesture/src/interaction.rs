@@ -609,7 +609,9 @@ impl InteractionEngine {
             metrics: TargetingMetrics::default(),
             next_action_id: 1,
             last_tick: None,
-            prev_peripheral: PeripheralInputs::INITIAL,
+            // Before the first step the peripheral state is unknown: the fail-safe state of the
+            // pedal protocol (section 9.2), as before the first STATUS of a real link.
+            prev_peripheral: PeripheralInputs::DISCONNECTED,
             clutch_released_since: None,
             acting: false,
             all_lost_reported: false,
@@ -741,12 +743,10 @@ impl InteractionEngine {
     }
 
     /// Changes the tool (after the runtime accepted `set_tool`). Ends the actions in progress
-    /// and disarms (cause `tool_changed`).
+    /// and disarms (cause `tool_changed`), also when `tool` is already the active tool
+    /// (ws-protocol, `set_tool`: "the tool is left disarmed, also if it is the same one").
     pub fn set_tool(&mut self, tool: Tool) -> StepOutput {
         let mut out = StepOutput::default();
-        if tool == self.tool {
-            return out;
-        }
         let tick = self.command_tick();
         self.end_actions(|_| true, ActionEndReason::ToolChanged, tick, None, &mut out);
         self.disarm_internal(ArmingCause::ToolChanged, tick, &mut out);
@@ -756,7 +756,8 @@ impl InteractionEngine {
     }
 
     /// Arms the active destructive tool (after the runtime accepted `arm_tool`). Arming an
-    /// armed tool changes nothing (empty output).
+    /// armed tool changes nothing (empty output). Refused before the first step and while the
+    /// last step saw the peripheral disconnected or the stop asserted.
     pub fn arm(
         &mut self,
         tool: DestructiveTool,

@@ -71,15 +71,29 @@ pub fn schema_errors(validator: &jsonschema::Validator, doc: &Value) -> Vec<Stri
 // ------------------------------------------------------------------------------- broker
 
 /// A free port: bind port 0, read it, release it. rumqttd binds the configured address
-/// itself, so a small race with other processes remains (documented in the README).
+/// itself, so another socket may take the port in between; [`start_broker`] detects that.
 pub fn free_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap().port()
 }
 
 /// Starts an embedded rumqttd (MQTT 3.1.1) on 127.0.0.1 and returns its port.
+///
+/// The port comes from [`free_port`], so the listener found there could belong to someone
+/// else (another test's proxy or broker took the port first). Each attempt therefore checks
+/// that a message published over TCP reaches this broker's own local link, and retries on a
+/// fresh port otherwise.
 pub async fn start_broker() -> u16 {
-    use rumqttd::{Config, ConnectionSettings, RouterConfig, ServerSettings};
+    for _ in 0..5 {
+        if let Some(port) = try_start_broker().await {
+            return port;
+        }
+    }
+    panic!("no embedded broker could be started");
+}
+
+async fn try_start_broker() -> Option<u16> {
+    use rumqttd::{Config, ConnectionSettings, Notification, RouterConfig, ServerSettings};
     let port = free_port();
     let mut v4 = HashMap::new();
     v4.insert(
@@ -111,26 +125,80 @@ pub async fn start_broker() -> u16 {
         v4: Some(v4),
         ..Config::default()
     };
+    let mut broker = rumqttd::Broker::new(config);
+    let probe_topic = format!("harness/probe/{}/{port}", std::process::id());
+    let (mut probe_tx, mut probe_rx) = broker.link("harness-probe").ok()?;
+    probe_tx.subscribe(probe_topic.clone()).ok()?;
     std::thread::spawn(move || {
-        let mut broker = rumqttd::Broker::new(config);
         let _ = broker.start();
     });
+    let mut listening = false;
     for _ in 0..200 {
         if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-            return port;
+            listening = true;
+            break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("broker did not start on port {port}");
+    if !listening {
+        return None;
+    }
+
+    // Publish the probe over TCP and wait for it on this broker's local link.
+    let (client, mut eventloop) = AsyncClient::new(
+        MqttOptions::new(format!("harness-probe-{port}"), "127.0.0.1", port),
+        10,
+    );
+    client
+        .publish(
+            probe_topic.clone(),
+            QoS::AtLeastOnce,
+            false,
+            b"probe".to_vec(),
+        )
+        .await
+        .ok()?;
+    let pump = tokio::spawn(async move {
+        loop {
+            if eventloop.poll().await.is_err() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    });
+    let (reached, probe_rx) = tokio::task::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            match probe_rx.recv_deadline(deadline) {
+                Ok(Some(Notification::Forward(forward)))
+                    if forward.publish.topic.as_ref() == probe_topic.as_bytes() =>
+                {
+                    return (true, probe_rx);
+                }
+                Ok(_) if std::time::Instant::now() < deadline => {}
+                _ => return (false, probe_rx),
+            }
+        }
+    })
+    .await
+    .ok()?;
+    let _ = client.try_disconnect();
+    pump.abort();
+    // The local link lives as long as the broker; dropping it would make the router log a
+    // disconnected link for nothing.
+    std::mem::forget((probe_tx, probe_rx));
+    reached.then_some(port)
 }
 
 // -------------------------------------------------------------------------------- proxy
 
 /// TCP proxy (true ephemeral port) in front of the broker. `cut` closes every connection
-/// abruptly and refuses new ones until `restore`.
+/// abruptly and refuses new ones until `restore`. `blackhole` keeps the connections open but
+/// silently discards everything in both directions (a link that died without a FIN): the
+/// agent's writes succeed and no PUBACK ever comes back.
 pub struct Proxy {
     pub port: u16,
     up: Arc<AtomicBool>,
+    hole: Arc<AtomicBool>,
     conns: Arc<Mutex<Vec<JoinHandle<()>>>>,
     accept: JoinHandle<()>,
 }
@@ -140,20 +208,27 @@ impl Proxy {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let up = Arc::new(AtomicBool::new(true));
+        let hole = Arc::new(AtomicBool::new(false));
         let conns: Arc<Mutex<Vec<JoinHandle<()>>>> = Arc::default();
-        let (up2, conns2) = (Arc::clone(&up), Arc::clone(&conns));
+        let (up2, conns2, hole2) = (Arc::clone(&up), Arc::clone(&conns), Arc::clone(&hole));
         let accept = tokio::spawn(async move {
             loop {
-                let Ok((mut inbound, _)) = listener.accept().await else {
+                let Ok((inbound, _)) = listener.accept().await else {
                     return;
                 };
                 if !up2.load(Ordering::SeqCst) {
                     drop(inbound);
                     continue;
                 }
+                let hole = Arc::clone(&hole2);
                 let task = tokio::spawn(async move {
-                    if let Ok(mut outbound) = TcpStream::connect(("127.0.0.1", target)).await {
-                        let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+                    if let Ok(outbound) = TcpStream::connect(("127.0.0.1", target)).await {
+                        let (in_read, in_write) = inbound.into_split();
+                        let (out_read, out_write) = outbound.into_split();
+                        tokio::select! {
+                            () = pipe(in_read, out_write, Arc::clone(&hole)) => {}
+                            () = pipe(out_read, in_write, hole) => {}
+                        }
                     }
                 });
                 conns2.lock().unwrap().push(task);
@@ -162,6 +237,7 @@ impl Proxy {
         Proxy {
             port,
             up,
+            hole,
             conns,
             accept,
         }
@@ -175,7 +251,34 @@ impl Proxy {
     }
 
     pub fn restore(&self) {
+        self.hole.store(false, Ordering::SeqCst);
         self.up.store(true, Ordering::SeqCst);
+    }
+
+    /// Starts discarding the traffic of the open connections (see the type).
+    pub fn blackhole(&self) {
+        self.hole.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Copies `from` to `to` until either side closes; while `hole` is set, reads and discards.
+async fn pipe(
+    mut from: tokio::net::tcp::OwnedReadHalf,
+    mut to: tokio::net::tcp::OwnedWriteHalf,
+    hole: Arc<AtomicBool>,
+) {
+    let mut buf = vec![0u8; 16 * 1024];
+    loop {
+        let n = match from.read(&mut buf).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        if hole.load(Ordering::SeqCst) {
+            continue;
+        }
+        if to.write_all(&buf[..n]).await.is_err() {
+            return;
+        }
     }
 }
 
@@ -220,6 +323,7 @@ impl Observer {
         let seen2 = Arc::clone(&seen);
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let mut ready_tx = Some(ready_tx);
+        let subscriber = client.clone();
         let task = tokio::spawn(async move {
             loop {
                 match eventloop.poll().await {
@@ -228,6 +332,11 @@ impl Observer {
                         payload: p.payload.to_vec(),
                         retain: p.retain,
                     }),
+                    // (Re)subscribe on every connection: a SUBSCRIBE in flight when a
+                    // connection drops is not replayed by rumqttc.
+                    Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                        let _ = subscriber.try_subscribe(format!("{PREFIX}/#"), QoS::AtLeastOnce);
+                    }
                     Ok(Event::Incoming(Packet::SubAck(_))) => {
                         if let Some(tx) = ready_tx.take() {
                             let _ = tx.send(());
@@ -238,13 +347,9 @@ impl Observer {
                 }
             }
         });
-        client
-            .subscribe(format!("{PREFIX}/#"), QoS::AtLeastOnce)
+        tokio::time::timeout(Duration::from_secs(10), ready_rx)
             .await
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(5), ready_rx)
-            .await
-            .expect("observer subscribed")
+            .unwrap_or_else(|_| panic!("observer {id} not subscribed on port {port}"))
             .unwrap();
         Observer {
             client,
@@ -319,7 +424,12 @@ impl Observer {
     pub async fn publish_desired(&self, data: Value) {
         let payload = self.envelope("shadow-desired/1", data);
         self.client
-            .publish(format!("{PREFIX}/state/desired"), QoS::AtLeastOnce, true, payload)
+            .publish(
+                format!("{PREFIX}/state/desired"),
+                QoS::AtLeastOnce,
+                true,
+                payload,
+            )
             .await
             .unwrap();
     }
@@ -332,16 +442,39 @@ impl Observer {
     }
 
     pub async fn command(&self, cmd_id: &str, name: &str, params: Value) {
+        self.command_at(
+            cmd_id,
+            name,
+            params,
+            "2026-03-02T09:59:00Z",
+            "2026-03-02T11:00:00Z",
+        )
+        .await;
+    }
+
+    pub async fn command_at(
+        &self,
+        cmd_id: &str,
+        name: &str,
+        params: Value,
+        issued_at: &str,
+        expires_at: &str,
+    ) {
         let data = json!({
             "cmd_id": cmd_id,
             "name": name,
             "params": params,
-            "issued_at": "2026-03-02T09:59:00Z",
-            "expires_at": "2026-03-02T11:00:00Z"
+            "issued_at": issued_at,
+            "expires_at": expires_at
         });
         let payload = self.envelope("command-request/1", data);
         self.client
-            .publish(format!("{PREFIX}/cmd/req/{cmd_id}"), QoS::AtLeastOnce, false, payload)
+            .publish(
+                format!("{PREFIX}/cmd/req/{cmd_id}"),
+                QoS::AtLeastOnce,
+                false,
+                payload,
+            )
             .await
             .unwrap();
     }
@@ -421,7 +554,7 @@ pub fn config(port: u16, data: &Path, trust: TrustStore) -> AgentConfig {
         multiplier: 2.0,
         jitter: 0.5,
     };
-    mqtt.backoff_seed = 7;
+    mqtt.backoff_seed = Some(7);
     let mut config = AgentConfig::new(
         TenantId::new(TENANT).unwrap(),
         DeviceId::new(DEVICE).unwrap(),
@@ -465,7 +598,10 @@ pub async fn start_agent(config: AgentConfig, rig: &Rig) -> AgentHandle {
 pub async fn wait_until(secs: u64, mut check: impl FnMut() -> bool, what: &str) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
     while !check() {
-        assert!(tokio::time::Instant::now() < deadline, "timed out waiting for {what}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
@@ -482,6 +618,35 @@ pub struct Recorded {
 
 type Handler = Box<dyn Fn(&Recorded) -> (u16, Vec<u8>) + Send + Sync>;
 
+/// Holds the answer to every request for one path until [`Hold::release`], without blocking a
+/// runtime thread (a blocked worker starves the other tasks of the test runtime).
+#[derive(Clone)]
+pub struct Hold {
+    entered: Arc<AtomicBool>,
+    gate: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for Hold {
+    fn default() -> Self {
+        Self {
+            entered: Arc::new(AtomicBool::new(false)),
+            gate: Arc::new(tokio::sync::Semaphore::new(0)),
+        }
+    }
+}
+
+impl Hold {
+    /// Whether a request for the path has arrived.
+    pub fn entered(&self) -> bool {
+        self.entered.load(Ordering::SeqCst)
+    }
+
+    /// Lets the held requests (and all later ones) be answered.
+    pub fn release(&self) {
+        self.gate.add_permits(1);
+    }
+}
+
 #[derive(Default)]
 pub struct HttpState {
     pub files: HashMap<String, Vec<u8>>,
@@ -491,6 +656,8 @@ pub struct HttpState {
     pub handlers: HashMap<String, Handler>,
     /// Remaining PUT requests answered with 500.
     pub fail_puts: usize,
+    /// Paths whose answers wait for a release.
+    pub holds: HashMap<String, Hold>,
 }
 
 /// Minimal HTTP/1.1 server (one request per connection, `Connection: close`), with `Range:
@@ -526,7 +693,11 @@ impl HttpServer {
     }
 
     pub fn put_file(&self, path: &str, bytes: Vec<u8>) {
-        self.state.lock().unwrap().files.insert(path.to_owned(), bytes);
+        self.state
+            .lock()
+            .unwrap()
+            .files
+            .insert(path.to_owned(), bytes);
     }
 
     pub fn requests(&self) -> Vec<Recorded> {
@@ -582,6 +753,12 @@ async fn serve(mut stream: TcpStream, state: Arc<Mutex<HttpState>>) -> std::io::
         headers: headers.clone(),
         body,
     };
+    let hold = state.lock().unwrap().holds.get(&path).cloned();
+    if let Some(hold) = hold {
+        hold.entered.store(true, Ordering::SeqCst);
+        // The permit goes back when dropped: once released, every request passes.
+        let _ = hold.gate.acquire().await;
+    }
     let (status, response_headers, payload, cut) = {
         let mut s = state.lock().unwrap();
         s.requests.push(request.clone());

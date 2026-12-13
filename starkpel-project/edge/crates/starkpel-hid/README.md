@@ -49,19 +49,44 @@ obtiene así:
 
 Como `libtest` no permite decidir en tiempo de ejecución que una prueba se ignora, este
 archivo usa un arnés propio (`harness = false`) que imprime el mismo formato de resumen y
-acepta `--list` y filtros por nombre. Para ver sus mensajes:
+entiende los argumentos habituales: filtros por nombre, `--exact`, `--skip`, `--list`,
+`--ignored` (no ejecuta ninguna, porque ninguna está marcada como ignorada) y las opciones con
+valor como `--test-threads 1`, que se aceptan y no filtran nada. Las cinco pruebas se ejecutan
+una tras otra, cada una con su propio simulador. Para ver sus mensajes:
 
 ```sh
 cargo test -p starkpel-hid --test firmware_sim -- --nocapture
 PEDAL_NODE_SIM=/ruta/a/pedal-node-sim cargo test -p starkpel-hid --test firmware_sim
 ```
 
-Comprueba: identidad de `HELLO` (número de serie y revisión pasados por línea de órdenes),
-conexión, liberación de la parada tras el antirrebote del nodo, `host_timeout` borrado por los
-latidos, cadencia de `STATUS`, eventos de embrague, parada y auxiliar inyectados por la
-entrada estándar del simulador, LED, aparición de `host_timeout` al dejar de enviar latidos,
-contadores de rechazo a cero y, al terminar el simulador, `TransportError::Closed` con el
-estado seguro.
+Pruebas:
+
+- `pedal_node_sim_end_to_end`: identidad de `HELLO` (número de serie y revisión pasados por
+  línea de órdenes), secuencia de arranque (`HELLO`, `EVENT boot` con la parada activa
+  informado y no aplicado, después el primer `STATUS`), liberación de la parada tras el
+  antirrebote del nodo, `host_timeout` borrado por los latidos, cadencia de `STATUS`, eventos
+  de embrague, parada y auxiliar inyectados por la entrada estándar del simulador, pestillos,
+  LED, aparición de `host_timeout` (y LED de parada) al dejar de enviar latidos, contadores de
+  rechazo a cero y, al terminar el simulador, `TransportError::Closed` con el estado seguro.
+- `silent_node_is_lost_after_100_ms_and_recovers`: el bucle del firmware se detiene 300 ms
+  (`stall`) con el embrague pisado. El enlace declara la pérdida con más de 100 ms y como
+  mucho 160 ms de silencio desde el último `STATUS`, con las entradas de `DISCONNECTED`
+  aunque el pedal sigue pisado; al reanudarse, el primer `STATUS` llega con la parada activa
+  (intervalo ciego del nodo) y la parada se libera después. Una sola pérdida, sin tramas
+  perdidas ni anomalías de `seq`.
+- `watchdog_reset_is_seen_as_a_node_restart`: el bucle se detiene 1500 ms, más que el
+  watchdog simulado (1000 ms). El nodo se reinicia; el enlace ve la pérdida, `HELLO`,
+  `EVENT boot` con `watchdog_reset` y `STATUS` con la bandera, sin contar anomalías de `seq`.
+- `reconnection_after_the_host_closes_the_line`: el borde cierra la línea
+  (`LinkDriver::into_parts`) y vuelve a conectar con el mismo enlace; el nodo arranca de nuevo,
+  el enlace vuelve a pedir `HELLO`, reconecta y conserva sus contadores.
+- `garbage_and_lost_frames_on_the_line`: el sentido nodo → borde pierde tramas enteras (una de
+  cada siete) y lleva basura aleatoria entre tramas (antes de una de cada tres). Cada trama
+  perdida se cuenta por `seq` (`frames_lost` igual a las descartadas), la basura se rechaza y
+  se cuenta exactamente como la cuenta un `StreamDecoder` independiente, no hay pérdida del
+  enlace ni anomalías de `seq` y las entradas inyectadas llegan.
+
+Los tiempos se miden con el reloj del sistema; los márgenes están en «Límites».
 
 ## Módulos
 
@@ -112,29 +137,50 @@ en un `LinkOutput { tx, events }` reutilizable los bytes a enviar y los eventos.
   fn write(&mut self, &[u8]) -> Result<usize, TransportError>; }`. Contrato: ninguna de las dos
   bloquea; `Ok(0)` significa «nada ahora»; `Err(TransportError::Closed)` es definitivo.
 - `MemoryTransport::pair(capacity)`: dos extremos conectados con colas acotadas; `close()`.
+  Soltar (`drop`) un extremo equivale a desenchufarlo: el otro recibe `Closed`.
 - `TcpTransport::connect(addr, timeout)` y `TcpTransport::from_stream(stream)`: `std::net`, no
   bloqueante, `TCP_NODELAY`; fin de flujo o desconexión → `Closed`.
 - `SimNodeTransport<C: Clock>`: el nodo simulado visto como transporte.
 
 ### `LinkDriver<T: Transport>`
 
-- `LinkDriver::new(transport, link, now)` abre el enlace.
-- `pump(now) -> Result<PeripheralState, TransportError>`: lee (hasta 4096 bytes por llamada),
-  avanza el enlace, escribe y guarda lo que el transporte no aceptó. Ante un error del
-  transporte cierra el enlace (estado seguro) y devuelve el error una vez; las llamadas
-  siguientes devuelven el estado seguro sin tocar el transporte. Para reconectar se crea otro
-  `LinkDriver` con un transporte nuevo.
+- `LinkDriver::new(transport, link, now)` abre el enlace. Los eventos de la apertura (por
+  ejemplo `Lost(TransportClosed)` si el enlace recibido seguía conectado) quedan en `events()`
+  hasta el primer `pump`.
+- `pump(now) -> Result<PeripheralState, TransportError>`: lee por bloques de `READ_CHUNK`
+  (4096 bytes) hasta que el transporte no tiene más o se alcanzan `MAX_READ_PER_PUMP`
+  (64 KiB, unos 5,7 s de línea a 115200 baudios), pasa cada bloque por el enlace con el mismo
+  `now`, escribe y guarda lo que el transporte no aceptó. El estado devuelto corresponde a los
+  bytes más recientes leídos, no a los primeros 4096. Si se alcanza el límite con el
+  transporte aún entregando, se cuenta en `stats().read_budget_hits` y el resto queda para la
+  siguiente llamada. Un transporte que informa más bytes de los que caben en el búfer no
+  provoca pánico: se ignora el exceso. Ante un error del transporte cierra el enlace (estado
+  seguro) y devuelve el error una vez; las llamadas siguientes devuelven el estado seguro sin
+  tocar el transporte.
+- `into_parts(now, &mut out) -> (T, PeripheralLink)`: cierra el enlace (si estaba conectado,
+  `Lost(TransportClosed)` en `out`) y devuelve el transporte y el enlace. Para reconectar se
+  crea otro `LinkDriver` con un transporte nuevo y ese enlace: los contadores se conservan y el
+  enlace vuelve a pedir `HELLO`.
 - `events()` (los de la última llamada), `set_host_state`, `take_latches`, `next_deadline`,
-  `link()`, `transport()`, `transport_mut()`, `is_closed()`, `tx_backlog_len()`, `stats()`.
+  `link()`, `transport()`, `transport_mut()`, `is_closed()`, `tx_backlog_len()`, `stats()`
+  (`DriverStats`: bytes leídos y escritos, tramas descartadas de la cola, `read_budget_hits`).
 
 Uso previsto en el hilo `hid-io` del *runtime*:
 
 ```rust
 let link = PeripheralLink::new(LinkConfig::new(PeripheralSource::Serial))?;
-let mut driver = LinkDriver::new(transport, link, clock.now());
+let mut driver = LinkDriver::new(open_serial()?, link, clock.now());
 loop {
     driver.set_host_state(HostState::from_supervisor(supervisor_state));
-    let state = driver.pump(clock.now())?; // publicar `state` y `driver.take_latches()`
+    match driver.pump(clock.now()) {
+        Ok(state) => { /* publicar `state` y `driver.take_latches()` */ }
+        Err(_) => {
+            // Estado seguro ya publicado por el enlace; reconectar con el mismo enlace.
+            let mut out = LinkOutput::new();
+            let (_old, link) = driver.into_parts(clock.now(), &mut out);
+            driver = LinkDriver::new(open_serial()?, link, clock.now());
+        }
+    }
     // dormir hasta `driver.next_deadline()` o unos pocos milisegundos
 }
 ```
@@ -184,6 +230,11 @@ loop {
 - **Pestillos**: `take_latches()` devuelve si la parada estuvo activa o el auxiliar pulsado
   desde la lectura anterior y reinicia ambos con los niveles actuales. Al crear el enlace el
   pestillo de parada empieza activo, porque el estado inicial es el seguro.
+- **Lectura del `LinkDriver`**: cada `pump` vacía el transporte (hasta 64 KiB) antes de
+  devolver el estado. Con una sola lectura de 4096 bytes, tras una parada del hilo que
+  llama el estado devuelto era el de bytes de hace segundos (por ejemplo, embrague pisado y
+  parada suelta cuando la última trama ya decía parada activa) y se tardaba varias llamadas
+  en alcanzar el presente. Todos los bloques de una llamada se marcan con el mismo `now`.
 - **Cola de salida del `LinkDriver`**: hasta 256 bytes. Si el transporte no acepta y una trama
   nueva no cabe, se descartan las tramas que aún no empezaron a salir (y se cuentan en
   `tx_frames_dropped`); nunca se corta una trama a medias. Un latido viejo vale menos que uno
@@ -214,17 +265,24 @@ Objetivos de diseño provisionales (del contrato y de RNF-09): pérdida del enla
 
 Medido en este contenedor (nproc = 4, CPU «Intel(R) Xeon(R) Processor», rustc 1.97.0,
 cmake 3.28.3, cc 13.3.0) con
-`cargo test -p starkpel-hid --test firmware_sim -- --nocapture` contra el firmware real
-compilado para el *host*, reloj del sistema, cuatro ejecuciones:
+`cargo test -p starkpel-hid --test firmware_sim -- --nocapture` (dentro de
+`cargo test -p starkpel-hid -- --nocapture` en tres de ellas) contra el firmware real
+compilado para el *host*, reloj del sistema, cinco ejecuciones:
 
 | Medida | Valor |
 |---|---|
-| `STATUS` recibidos en 1 s de tiempo real | 50 en las cuatro |
-| De la conexión a la parada liberada (antirrebote del nodo) | 50,1 a 50,6 ms |
-| Del último latido a ver `host_timeout` en un `STATUS` | 512,9 a 514,7 ms (nominal 500 ms; incluye hasta 20 ms hasta el siguiente `STATUS`) |
-| Tramas aceptadas en la prueba / rechazadas / perdidas | 97 / 0 / 0 en cada una |
+| `STATUS` recibidos en 1 s de tiempo real | 50 en las cinco |
+| Del primer `STATUS` a la parada liberada (el antirrebote de 50 ms empieza en el arranque del nodo, antes del primer `STATUS`) | 30,0 a 30,2 ms |
+| Del último latido a ver `host_timeout` en un `STATUS` | 512,8 a 514,2 ms (nominal 500 ms; incluye hasta 20 ms hasta el siguiente `STATUS`) |
+| Nodo en silencio (`stall 300`): del último `STATUS` a la pérdida declarada | 100,03 a 100,59 ms (regla: más de 100 ms) |
+| Nodo en silencio: de la pérdida a la reconexión | 214,5 a 216,1 ms |
+| Watchdog (`stall 1500`): de la orden a la reconexión tras el reinicio | 1019,9 a 1020,9 ms (watchdog de 1000 ms) |
+| Prueba de extremo a extremo: tramas aceptadas / rechazadas / perdidas | 97 / 0 / 0 en cada una |
+| Línea sucia: tramas del nodo / descartadas / rachas de basura | 74 / 9 / 18 en cada una; contadores `frames_ok` 65, `cobs_errors` 41, `length_errors` 4, `frames_lost` 9, `seq_anomalies` 0, `link_losses` 0 |
 
-Son medidas de cuatro ejecuciones en un contenedor compartido, no garantías de tiempo real.
+Son medidas de cinco ejecuciones en un contenedor compartido, no garantías de tiempo real.
+Las cifras de la línea sucia se repiten porque la alteración usa una semilla fija y se
+aplica trama a trama.
 
 ## Límites / no implementado
 
@@ -235,10 +293,25 @@ Son medidas de cuatro ejecuciones en un contenedor compartido, no garantías de 
 - **El nodo simulado en Rust no tiene cola de transmisión ni watchdog**: el «puerto» acepta
   todos los bytes al instante, así que la regla de frescura de la cola del firmware y la de «no
   liberar la parada antes de haberla informado» no se ejercitan con él. El firmware real sí las
-  tiene, pero la prueba de integración no las provoca a propósito (no satura la línea).
-- **La prueba con el firmware real depende del reloj del sistema** y de la planificación del
-  contenedor; sus márgenes (por ejemplo, 45 a 55 `STATUS` por segundo, `host_timeout` entre
-  480 y 800 ms) son anchos a propósito.
+  tiene; las pruebas de integración ejercitan su watchdog y su intervalo ciego (`stall`), pero
+  no saturan la línea, así que su cola de transmisión no descarta nada (se comprueba que
+  `tx_frames_dropped` y `tx_frames_stale` del simulador quedan a 0 con la línea sucia).
+- **Las pruebas con el firmware real dependen del reloj del sistema** y de la planificación del
+  contenedor; sus márgenes son anchos a propósito: 45 a 55 `STATUS` por segundo,
+  `host_timeout` entre 480 y 800 ms, pérdida declarada con más de 100 ms y como mucho 160 ms
+  de silencio, reconexión tras el watchdog no antes de 900 ms. En una máquina muy cargada el
+  límite de 160 ms podría fallar sin que el enlace tenga un defecto: el enlace declara la
+  pérdida en la primera llamada posterior a los 100 ms, y la prueba llama a `pump` en bucle
+  con pausas de 1 ms.
+- **Límite de lectura por llamada**: si el transporte acumula más de 64 KiB (más de 5 s de
+  línea a 115200 baudios) entre dos llamadas, el estado devuelto por esa llamada no es el de
+  los bytes más recientes; queda contado en `read_budget_hits` y la siguiente llamada sigue
+  leyendo. Con `TcpTransport` el límite real lo pone también el búfer del sistema operativo.
+- **Pérdida de tramas en la línea**: las tramas perdidas se cuentan por saltos de `seq`; una
+  racha de 32767 o más tramas perdidas seguidas se ve como anomalía de `seq`, no como
+  pérdida (regla del contrato). Las pruebas cubren pérdidas sueltas y basura entre tramas, no
+  bytes cambiados dentro de una trama en la línea real (eso lo cubren las pruebas de robustez
+  con inversiones de bits, sin el firmware).
 - **Antigüedad del estado**: el enlace solo sabe el tiempo cuando lo llaman. Si el hilo que lo
   ejecuta se detiene, el último `PeripheralState` publicado sigue diciendo «conectado». El
   *runtime* debe juzgar la antigüedad por `t_ns` o llamar a `step` en `next_deadline()`.
