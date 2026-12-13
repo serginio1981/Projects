@@ -143,7 +143,10 @@ impl Reference {
         let direction = world - eye;
         let t = (center - eye).dot(self.back) / direction.dot(self.back);
         let hit = eye + direction * t - center;
-        (hit.dot(self.right) / self.half_w, hit.dot(self.up) / self.half_h)
+        (
+            hit.dot(self.right) / self.half_w,
+            hit.dot(self.up) / self.half_h,
+        )
     }
 }
 

@@ -153,12 +153,24 @@ fn starting_corner_is_explicit_in_image_coordinates() {
     // Bottom-left order: views 0..2 on the lower row (y = 4), 3..4 above.
     assert_eq!(
         bottom_left,
-        vec![rect(0, 4), rect(10, 4), rect(20, 4), rect(0, 0), rect(10, 0)]
+        vec![
+            rect(0, 4),
+            rect(10, 4),
+            rect(20, 4),
+            rect(0, 0),
+            rect(10, 0)
+        ]
     );
     // Top-left order: views 0..2 on the upper row (y = 0), 3..4 below.
     assert_eq!(
         top_left,
-        vec![rect(0, 0), rect(10, 0), rect(20, 0), rect(0, 4), rect(10, 4)]
+        vec![
+            rect(0, 0),
+            rect(10, 0),
+            rect(20, 0),
+            rect(0, 4),
+            rect(10, 4)
+        ]
     );
 }
 
@@ -166,8 +178,7 @@ fn starting_corner_is_explicit_in_image_coordinates() {
 fn unused_cells_are_the_last_ones_of_the_last_row() {
     for order in ORDERS {
         // 45 views in an 8 x 6 grid: the sixth row holds 5 views and 3 empty cells.
-        let layout =
-            QuiltLayout::new(params(8, 6, (4, 4), 45, order)).expect("valid layout");
+        let layout = QuiltLayout::new(params(8, 6, (4, 4), 45, order)).expect("valid layout");
         assert_eq!(layout.unused_cell_count(), 3);
         let natural = match order {
             QuiltOrder::BottomLeft => PixelOrigin::BottomLeft,
@@ -195,11 +206,17 @@ fn invalid_layouts_are_rejected() {
 
     assert_eq!(
         rejected(|p| p.columns = 0),
-        QuiltError::EmptyGrid { columns: 0, rows: 2 }
+        QuiltError::EmptyGrid {
+            columns: 0,
+            rows: 2
+        }
     );
     assert_eq!(
         rejected(|p| p.rows = 0),
-        QuiltError::EmptyGrid { columns: 4, rows: 0 }
+        QuiltError::EmptyGrid {
+            columns: 4,
+            rows: 0
+        }
     );
     assert_eq!(
         rejected(|p| {
@@ -306,7 +323,10 @@ fn large_quilts_do_not_overflow() {
         order: QuiltOrder::BottomLeft,
     })
     .expect("valid layout");
-    assert_eq!((layout.tile_width_px(), layout.tile_height_px()), (512, 512));
+    assert_eq!(
+        (layout.tile_width_px(), layout.tile_height_px()),
+        (512, 512)
+    );
     let last = layout
         .view_rect(47, PixelOrigin::BottomLeft)
         .expect("view in range");

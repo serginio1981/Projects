@@ -248,8 +248,7 @@
     {
       "t_ms": 9200,
       "action": "peripheral",
-      "stop": true,
-      "clutch": false
+      "stop": true
     },
     {
       "t_ms": 9800,
@@ -279,6 +278,11 @@
       "t_ms": 10400,
       "action": "peripheral",
       "stop": false
+    },
+    {
+      "t_ms": 10500,
+      "action": "peripheral",
+      "clutch": false
     },
     {
       "t_ms": 10700,

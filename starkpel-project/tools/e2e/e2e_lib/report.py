@@ -93,6 +93,13 @@ class Report:
         suffix = f": {result.error}" if result.error else ""
         print(f"[e2e] {name}: {mark} ({result.duration_s:.1f} s){suffix}", flush=True)
 
+    def skip(self, name: str, reason: str) -> StepResult:
+        """Record a step that was not run, with the reason (it is never counted as passed)."""
+        result = StepResult(name, status="skipped", error=reason)
+        self.steps.append(result)
+        print(f"[e2e] {name}: SKIPPED: {reason}", flush=True)
+        return result
+
     def counts(self) -> dict[str, int]:
         out = {"passed": 0, "failed": 0, "skipped": 0}
         for s in self.steps:

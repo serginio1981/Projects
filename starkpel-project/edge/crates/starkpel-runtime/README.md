@@ -705,6 +705,10 @@ agente reintenta en segundo plano. La parte B implementa los cuatro traits de in
   `peripheral` y `runtime`; diagnóstico en JSON con versiones, contadores y adaptadores, sin
   datos del caso.
 - **SessionSource**: los registros cerrados pendientes de subir (nunca el de la sesión activa).
+- **Fin de sesión** (corrección de la integración extremo a extremo): al cerrarse una sesión, el
+  puente lee el registro cerrado y emite el evento `session_ended` con `record_count` y
+  `last_record_sha256`, el ancla con la que el plano de control verifica la subida. Después avisa
+  al agente para que suba el registro. `session_started` no se emite.
 
 Billetes de ensayo. Con `runtime.session.ticket_required = true` y agente, cada `start_session`
 espera (como mucho 3 s) a `authorize_session` del agente con el operador nombrado por
@@ -732,6 +736,10 @@ la orden. Además, una tarea refresca el permiso cada `agent.permit_refresh_ms`.
 - `[case]`: `bundle_dir`, `pubkey`.
 - `[display]`: rig de vistas y quilt anunciados en `hello`.
 - `[agent]`: inquilino, dispositivo, broker, TLS, claves de confianza, `clock_rtc_backed`.
+- `[agent.http]` (opcional; corrección de la integración extremo a extremo): `base_url` de la
+  API del plano de control (`https://`, o `http://` solo con `allow_http = true`), `ca_pem`,
+  `bearer_token_file` (token de dispositivo en un archivo) y `request_timeout_s` (1 a 600; 60 por
+  defecto). Sin esta sección el agente no sincroniza casos ni sube registros de sesión.
 
 Las rutas relativas se resuelven contra el directorio del archivo.
 
