@@ -95,14 +95,17 @@ fn parallax_is_opposite_in_front_and_behind_and_monotonic_with_index() {
             let depth = depth_factor * reference.d;
             assert!(depth > reference.near && depth < reference.far);
             for (fx, fy) in [(0.0, 0.0), (0.6, -0.5), (-0.9, 0.8)] {
-                let world = reference.rig_point(fx * reference.half_w, fy * reference.half_h, depth);
+                let world =
+                    reference.rig_point(fx * reference.half_w, fy * reference.half_h, depth);
                 let first_y = ndc(&views[0], world).y;
                 for pair in views.windows(2) {
                     let (a, b) = (&pair[0], &pair[1]);
                     let (sa, sb) = (offsets[a.index as usize], offsets[b.index as usize]);
                     let (na, nb) = (ndc(a, world), ndc(b, world));
-                    let bound_a = ndc_bound(&reference, world, sa, ClipDepthRange::NegativeOneToOne);
-                    let bound_b = ndc_bound(&reference, world, sb, ClipDepthRange::NegativeOneToOne);
+                    let bound_a =
+                        ndc_bound(&reference, world, sa, ClipDepthRange::NegativeOneToOne);
+                    let bound_b =
+                        ndc_bound(&reference, world, sb, ClipDepthRange::NegativeOneToOne);
                     let tolerance = SAFETY * (bound_a.x + bound_b.x);
                     let step = nb.x - na.x;
                     let what = format!(
@@ -223,7 +226,13 @@ fn central_view_of_an_odd_count_is_a_conventional_symmetric_camera() {
             assert_eq!(view_gl.offset_m, 0.0);
             assert_eq!(view_gl.angle_rad, 0.0);
             assert_matrix_close(view_gl.projection, gl, relative, 0.0, "projection [-1, 1]");
-            assert_matrix_close(view_zo.projection, zero_to_one, relative, 0.0, "projection [0, 1]");
+            assert_matrix_close(
+                view_zo.projection,
+                zero_to_one,
+                relative,
+                0.0,
+                "projection [0, 1]",
+            );
             // The shear entry is exactly zero and the matrix has the sparsity
             // of a symmetric perspective (absolute tolerance 0 above).
             assert_eq!(view_gl.projection.z_axis.x, 0.0);
@@ -326,7 +335,8 @@ fn frustum_corners_on_the_focal_plane_coincide_between_views() {
             let mut tolerance_of_first = 0.0;
             for (view, &offset) in views.iter().zip(&offsets) {
                 // Depth of the focal plane in this view's own NDC.
-                let on_axis = view.projection.as_dmat4() * DVec3::new(0.0, 0.0, -reference.d).extend(1.0);
+                let on_axis =
+                    view.projection.as_dmat4() * DVec3::new(0.0, 0.0, -reference.d).extend(1.0);
                 let focal_z = on_axis.z / on_axis.w;
                 let inverse = view_projection(view).inverse();
                 // Tolerance. `inverse` undoes the stored (f32-rounded)
@@ -352,8 +362,11 @@ fn frustum_corners_on_the_focal_plane_coincide_between_views() {
                 let mut corners = Vec::new();
                 for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                     let world = inverse.project_point3(DVec3::new(sx, sy, focal_z));
-                    let expected =
-                        reference.rig_point(sx * reference.half_w, sy * reference.half_h, reference.d);
+                    let expected = reference.rig_point(
+                        sx * reference.half_w,
+                        sy * reference.half_h,
+                        reference.d,
+                    );
                     assert!(
                         (world - expected).length() <= tolerance,
                         "view {} corner ({sx}, {sy}): {world:?} vs {expected:?} (tolerance {tolerance:e})",
@@ -377,9 +390,21 @@ fn frustum_corners_on_the_focal_plane_coincide_between_views() {
             // The accessors describe the same window.
             let center = rig.focal_plane_center().as_dvec3();
             let half = rig.focal_plane_half_size_m();
-            assert!((center - reference.focal_center()).length() <= 4.0 * U * (1.0 + center.length()));
-            assert_close(f64::from(half.x), reference.half_w, 2.0 * U * reference.half_w, "half width");
-            assert_close(f64::from(half.y), reference.half_h, 2.0 * U * reference.half_h, "half height");
+            assert!(
+                (center - reference.focal_center()).length() <= 4.0 * U * (1.0 + center.length())
+            );
+            assert_close(
+                f64::from(half.x),
+                reference.half_w,
+                2.0 * U * reference.half_w,
+                "half width",
+            );
+            assert_close(
+                f64::from(half.y),
+                reference.half_h,
+                2.0 * U * reference.half_h,
+                "half height",
+            );
         }
     }
 }
@@ -470,7 +495,8 @@ fn offsets_follow_the_documented_distribution() {
                     ViewPlacement::ZoneCentered => 2.0 * cone_edge / n as f64,
                 };
                 for pair in views.windows(2) {
-                    let got = coordinate(f64::from(pair[1].offset_m)) - coordinate(f64::from(pair[0].offset_m));
+                    let got = coordinate(f64::from(pair[1].offset_m))
+                        - coordinate(f64::from(pair[0].offset_m));
                     assert_close(got, step, tolerance, "step between consecutive views");
                 }
             }
@@ -660,8 +686,18 @@ fn points_worked_out_by_hand() {
     // plane): the ray from the left eye reaches z = -1 at x = -1 + 2 = +1.
     let in_front = DVec3::new(0.0, 0.0, -0.5);
     assert_close(ndc(left, in_front).x, 1.0, tolerance, "in front, left eye");
-    assert_close(ndc(right, in_front).x, -1.0, tolerance, "in front, right eye");
-    assert_close(ndc(left, in_front).z, -1.0, tolerance, "depth at the near plane");
+    assert_close(
+        ndc(right, in_front).x,
+        -1.0,
+        tolerance,
+        "in front, right eye",
+    );
+    assert_close(
+        ndc(left, in_front).z,
+        -1.0,
+        tolerance,
+        "depth at the near plane",
+    );
     // On the focal plane, off the axis: the same place in both views.
     let on_plane = DVec3::new(0.25, -0.5, -1.0);
     for view in [left, right] {
@@ -671,7 +707,12 @@ fn points_worked_out_by_hand() {
     // Depth in [0, 1] at depth 2: f / (f - n) - f n / ((f - n) D)
     // = 4 / 3.5 - 2 / 7 = 6 / 7; at the far plane, 1.
     let zero_to_one = rig.views(ClipDepthRange::ZeroToOne);
-    assert_close(ndc(&zero_to_one[1], behind).z, 6.0 / 7.0, tolerance, "[0, 1] depth at 2 m");
+    assert_close(
+        ndc(&zero_to_one[1], behind).z,
+        6.0 / 7.0,
+        tolerance,
+        "[0, 1] depth at 2 m",
+    );
     assert_close(
         ndc(&zero_to_one[0], DVec3::new(0.0, 0.0, -4.0)).z,
         1.0,
@@ -689,8 +730,18 @@ fn points_worked_out_by_hand() {
     let projection = right.projection.to_cols_array();
     assert_close(f64::from(projection[0]), 1.0, tolerance, "d / w");
     assert_close(f64::from(projection[5]), 1.0, tolerance, "d / h");
-    assert_close(f64::from(projection[8]), -1.0, tolerance, "shear of the right eye");
-    assert_close(f64::from(left.projection.to_cols_array()[8]), 1.0, tolerance, "shear of the left eye");
+    assert_close(
+        f64::from(projection[8]),
+        -1.0,
+        tolerance,
+        "shear of the right eye",
+    );
+    assert_close(
+        f64::from(left.projection.to_cols_array()[8]),
+        1.0,
+        tolerance,
+        "shear of the left eye",
+    );
     assert_close(f64::from(projection[10]), -4.5 / 3.5, tolerance, "A");
     assert_close(f64::from(projection[14]), -4.0 / 3.5, tolerance, "B");
     assert_eq!(projection[11], -1.0);
@@ -741,7 +792,10 @@ fn a_narrow_field_of_view_stays_within_the_rounding_bound() {
     }
     // The bound itself must stay small against the window, or the assertions
     // above would say nothing: 1e-2 is one hundredth of the half window.
-    assert!(largest_bound < 1.0e-2, "first-order bound {largest_bound:e}");
+    assert!(
+        largest_bound < 1.0e-2,
+        "first-order bound {largest_bound:e}"
+    );
     println!(
         "narrow field of view (1e-4 rad, cone 0.6 rad, 5 views): largest focal-plane error \
          {worst:.3e} of the half window; largest first-order bound {largest_bound:.3e}"

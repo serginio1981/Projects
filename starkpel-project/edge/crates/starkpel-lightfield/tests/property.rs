@@ -93,11 +93,17 @@ fn random_rigs_are_finite_and_keep_the_focal_plane_and_parallax_invariants() {
         // Rig-level outputs are finite and ordered.
         assert!(rig.focal_plane_center().is_finite(), "case {case}");
         let half_size = rig.focal_plane_half_size_m();
-        assert!(half_size.is_finite() && half_size.x > 0.0 && half_size.y > 0.0, "case {case}");
+        assert!(
+            half_size.is_finite() && half_size.x > 0.0 && half_size.y > 0.0,
+            "case {case}"
+        );
         let edges = rig.observer_zone_edges_rad();
         assert_eq!(edges.len(), params.view_count as usize + 1, "case {case}");
         assert!(edges.iter().all(|edge| edge.is_finite()), "case {case}");
-        assert!(edges.windows(2).all(|pair| pair[0] < pair[1]), "case {case}");
+        assert!(
+            edges.windows(2).all(|pair| pair[0] < pair[1]),
+            "case {case}"
+        );
         // What the rig describes passes the contract checks of `validate`.
         for clip_depth in CLIP_RANGES {
             assert_eq!(rig.describe(clip_depth).validate(), Ok(()), "case {case}");
@@ -115,7 +121,11 @@ fn random_rigs_are_finite_and_keep_the_focal_plane_and_parallax_invariants() {
                 } else {
                     rng.gen_range(1.2..2.4)
                 };
-                (rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0), depth_factor)
+                (
+                    rng.gen_range(-1.0..1.0),
+                    rng.gen_range(-1.0..1.0),
+                    depth_factor,
+                )
             })
             .collect();
 
@@ -127,7 +137,10 @@ fn random_rigs_are_finite_and_keep_the_focal_plane_and_parallax_invariants() {
                 assert!(view.offset_m.is_finite(), "case {case} view {i}: offset");
                 assert!(view.angle_rad.is_finite(), "case {case} view {i}: angle");
                 assert!(view.view.is_finite(), "case {case} view {i}: view matrix");
-                assert!(view.projection.is_finite(), "case {case} view {i}: projection");
+                assert!(
+                    view.projection.is_finite(),
+                    "case {case} view {i}: projection"
+                );
                 assert_eq!(rig.view(view.index, clip_depth), Some(*view));
                 assert_eq!(
                     rig.view_for_observer_angle(view.angle_rad),
@@ -136,13 +149,16 @@ fn random_rigs_are_finite_and_keep_the_focal_plane_and_parallax_invariants() {
                 );
             }
             assert!(
-                views.windows(2).all(|pair| pair[0].offset_m < pair[1].offset_m),
+                views
+                    .windows(2)
+                    .all(|pair| pair[0].offset_m < pair[1].offset_m),
                 "case {case}: offsets must increase with the index"
             );
 
             // Invariant 1: the focal plane is fixed on screen in every view.
             for &(fx, fy) in &focal_points {
-                let world = reference.rig_point(fx * reference.half_w, fy * reference.half_h, reference.d);
+                let world =
+                    reference.rig_point(fx * reference.half_w, fy * reference.half_h, reference.d);
                 let expected_z = exact_ndc_depth(&reference, reference.d, clip_depth);
                 let first = ndc(&views[0], world);
                 let first_bound = ndc_bound(&reference, world, offsets[0], clip_depth);
@@ -150,10 +166,18 @@ fn random_rigs_are_finite_and_keep_the_focal_plane_and_parallax_invariants() {
                     let got = ndc(view, world);
                     assert!(got.is_finite(), "case {case} view {}: ndc", view.index);
                     let bound = ndc_bound(&reference, world, offset, clip_depth);
-                    let what = format!("case {case} view {} focal point ({fx:.3}, {fy:.3})", view.index);
+                    let what = format!(
+                        "case {case} view {} focal point ({fx:.3}, {fy:.3})",
+                        view.index
+                    );
                     assert_close(got.x, fx, SAFETY * bound.x, &format!("{what}: ndc x"));
                     assert_close(got.y, fy, SAFETY * bound.y, &format!("{what}: ndc y"));
-                    assert_close(got.z, expected_z, SAFETY * bound.z, &format!("{what}: ndc z"));
+                    assert_close(
+                        got.z,
+                        expected_z,
+                        SAFETY * bound.z,
+                        &format!("{what}: ndc z"),
+                    );
                     assert_close(
                         got.x,
                         first.x,
@@ -175,7 +199,8 @@ fn random_rigs_are_finite_and_keep_the_focal_plane_and_parallax_invariants() {
             // Invariant 2: opposite, monotonic parallax off the focal plane.
             for &(fx, fy, depth_factor) in &parallax_points {
                 let depth = depth_factor * reference.d;
-                let world = reference.rig_point(fx * reference.half_w, fy * reference.half_h, depth);
+                let world =
+                    reference.rig_point(fx * reference.half_w, fy * reference.half_h, depth);
                 for pair in views.windows(2) {
                     let (a, b) = (&pair[0], &pair[1]);
                     let (sa, sb) = (offsets[a.index as usize], offsets[b.index as usize]);
@@ -204,8 +229,14 @@ fn random_rigs_are_finite_and_keep_the_focal_plane_and_parallax_invariants() {
     }
 
     // The generator must exercise both the degenerate and the general case.
-    assert!(single_view_cases >= 10, "only {single_view_cases} single-view cases");
-    assert!(multi_view_cases >= 400, "only {multi_view_cases} multi-view cases");
+    assert!(
+        single_view_cases >= 10,
+        "only {single_view_cases} single-view cases"
+    );
+    assert!(
+        multi_view_cases >= 400,
+        "only {multi_view_cases} multi-view cases"
+    );
     assert!(adjacent_pairs > 100_000);
     assert!(worst_focal_ratio < 1.0);
     assert!(smallest_step_ratio > 1.0);

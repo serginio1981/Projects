@@ -1,0 +1,23 @@
+# Kustomize base of the STARKPEL control plane (deploy/README.md).
+# PostgreSQL, the object store, the MQTT broker and the identity provider are external services:
+# this base only receives their connection parameters (configmap.yaml, secret.yaml).
+# Not applied to any cluster in the build environment.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: starkpel
+resources:
+  - namespace.yaml
+  - serviceaccounts.yaml
+  - configmap.yaml
+  - secret.yaml
+  - keys-pvc.yaml
+  - migrate-job.yaml
+  - api-deployment.yaml
+  - api-service.yaml
+  - api-pdb.yaml
+  - bridge-deployment.yaml
+  - networkpolicies.yaml
+images:
+  - name: starkpel-control-plane
+    newName: registry.example.invalid/starkpel/control-plane
+    newTag: "0.1.0"

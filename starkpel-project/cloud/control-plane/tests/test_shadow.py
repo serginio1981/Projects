@@ -209,6 +209,25 @@ def test_a_channel_change_cannot_keep_a_target_version_of_another_channel(world:
     assert r.status_code == 200 and r.json()["desired"]["software"] == {"channel": "stable", "target_version": None}
 
 
+def test_archiving_a_published_case_takes_it_off_the_devices_and_revokes_its_tickets(world: World) -> None:
+    """Review 2: a mutation that left an archived case on the devices (hook ``on_case_archived``
+    removed) went unnoticed."""
+    case_id = world.case_in_state("clinically_approved")
+    assert _assign(world, case_id).status_code == 201
+    ticket = world.client.post("/api/v1/tickets", headers=world.headers(ENG), json={
+        "device_id": "table-01", "case_id": case_id, "authorized_users": [{"user_id": "sur-1", "role": "surgeon"}]})
+    assert ticket.status_code == 201, ticket.text
+    ticket_id = ticket.json()["ticket_id"]
+    assert [c["case_id"] for c in _shadow(world)["desired"]["cases"]] == [case_id]
+    assert world.archive(case_id).status_code == 200
+    desired = _shadow(world)["desired"]
+    assert desired["cases"] == [] and desired["tickets"] == []
+    assert desired["revoked_ticket_ids"] == [ticket_id]
+    assert desired["withdrawn_cases"] == []  # archiving is not a withdrawal of the version
+    status = world.client.get(f"/api/v1/tickets/{ticket_id}", headers=world.headers(ENG)).json()
+    assert status["status"] == "revoked" and status["revoke_reason"] == "case_archived"
+
+
 def test_withdrawn_versions_are_pruned_from_desired_with_their_last_live_ticket(world: World) -> None:
     """``mqtt-topics.md`` 6.1: a withdrawn version stays in ``withdrawn_cases`` only while a ticket
     issued for it on this device has not expired (review: no test failed with the pruning removed)."""

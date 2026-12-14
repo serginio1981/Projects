@@ -311,8 +311,11 @@ def verify_envelope(envelope: dict[str, Any], trust_store: dict[str, tuple[bytes
             out[k] = v
         return out
 
+    def no_constants(name: str) -> Any:
+        raise EnvelopeRejectedError("payload_invalid")  # NaN and Infinity are not JSON (section 5, step 3)
+
     try:
-        document = json.loads(payload.decode("utf-8"), object_pairs_hook=no_duplicates)
+        document = json.loads(payload.decode("utf-8"), object_pairs_hook=no_duplicates, parse_constant=no_constants)
     except (UnicodeDecodeError, ValueError):
         raise EnvelopeRejectedError("payload_invalid") from None
     if not isinstance(document, dict):

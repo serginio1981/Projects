@@ -425,6 +425,14 @@ impl Reader {
             let flow = match next {
                 None | Some(Err(_)) => return End::Closed,
                 Some(Ok(Message::Text(text))) => self.on_text(text.as_bytes()),
+                Some(Ok(Message::Binary(_))) if self.hello.is_none() => {
+                    self.fatal(
+                        WsErrorCode::HelloRequired,
+                        "the first message must be hello (binary frame received)",
+                        None,
+                    );
+                    Flow::Stop
+                }
                 Some(Ok(Message::Binary(_))) => self.error(
                     WsErrorCode::InvalidMessage,
                     "binary frames are not accepted from clients",
@@ -459,8 +467,26 @@ impl Reader {
             command,
             done,
         };
-        if authorizer.send(request).await.is_ok() {
-            let _ = tokio::time::timeout(AUTHORIZE_TIMEOUT, wait).await;
+        match authorizer.send(request).await {
+            Ok(()) => {
+                let _ = tokio::time::timeout(AUTHORIZE_TIMEOUT, wait).await;
+            }
+            Err(mpsc::error::SendError(request)) => {
+                // The agent bridge is gone: queue the command anyway so that the engine
+                // answers it (with the permit it holds) and the client gets its
+                // `command_result` instead of silence.
+                warn!(
+                    conn = self.conn.id,
+                    "ticket check unavailable; start_session queued as is"
+                );
+                if self.state.commands.try_send(request.command).is_err() {
+                    self.fatal(
+                        WsErrorCode::Internal,
+                        "the loop is not taking commands",
+                        None,
+                    );
+                }
+            }
         }
     }
 
@@ -506,6 +532,14 @@ impl Reader {
             Err(e) => {
                 if e.code.is_fatal() {
                     self.fatal(e.code, &e.message, e.ref_seq);
+                    return Flow::Stop;
+                }
+                if self.hello.is_none() {
+                    // Before `hello` the server sends nothing but its own `hello` (seq 0) or a
+                    // fatal error (ws-protocol §4): a frame that is not a valid `hello` is
+                    // `hello_required`, whatever its defect.
+                    let message = format!("the first message must be a valid hello: {}", e.message);
+                    self.fatal(WsErrorCode::HelloRequired, &message, e.ref_seq);
                     return Flow::Stop;
                 }
                 return self.error(e.code, &e.message, e.ref_seq);

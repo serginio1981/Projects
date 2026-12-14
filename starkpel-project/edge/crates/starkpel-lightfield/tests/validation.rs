@@ -409,7 +409,12 @@ fn identity_pose_looks_down_negative_z() {
     assert_eq!(views[0].view.w_axis.x, -views[0].offset_m);
     // No negative zeros leak into the outputs.
     for view in &views {
-        for entry in view.view.to_cols_array().iter().chain(&view.projection.to_cols_array()) {
+        for entry in view
+            .view
+            .to_cols_array()
+            .iter()
+            .chain(&view.projection.to_cols_array())
+        {
             assert!(*entry != 0.0 || entry.is_sign_positive());
         }
         assert!(view.offset_m != 0.0 || view.offset_m.is_sign_positive());
@@ -476,12 +481,16 @@ fn cones_too_narrow_to_tell_the_views_apart_are_rejected() {
         params.view_cone_rad = view_cone_rad;
         let rig = ViewRig::new(params).expect("representable");
         let views = rig.views(ClipDepthRange::ZeroToOne);
-        assert!(views.windows(2).all(|pair| pair[0].offset_m < pair[1].offset_m));
+        assert!(views
+            .windows(2)
+            .all(|pair| pair[0].offset_m < pair[1].offset_m));
         let edges = rig.observer_zone_edges_rad();
         assert_eq!(edges[0], -view_cone_rad / 2.0);
         assert_eq!(edges[view_count as usize], view_cone_rad / 2.0);
         assert!(edges.windows(2).all(|pair| pair[0] <= pair[1]));
-        assert!(edges.iter().all(|edge| *edge != 0.0 || edge.is_sign_positive()));
+        assert!(edges
+            .iter()
+            .all(|edge| *edge != 0.0 || edge.is_sign_positive()));
     }
 }
 
@@ -517,7 +526,11 @@ fn positions_outside_the_coordinate_bound_are_rejected() {
     // On the bound is accepted.
     let mut params = base_params();
     params.center_pose = RigPose {
-        position: Vec3::new(MAX_COORDINATE_M, 0.0, -MAX_COORDINATE_M + params.focal_distance_m),
+        position: Vec3::new(
+            MAX_COORDINATE_M,
+            0.0,
+            -MAX_COORDINATE_M + params.focal_distance_m,
+        ),
         orientation: Quat::IDENTITY,
     };
     let rig = ViewRig::new(params).expect("on the bound");

@@ -1,0 +1,18 @@
+# Volume of the development key provider (LocalFileKeyProvider: one PEM file per key, 0600, in a
+# 0700 directory). Every API replica must see the same keys, hence ReadWriteMany. This is NOT the
+# production custody: a KeyProvider on a key-management service is not implemented in the control
+# plane (deploy/README.md, "Límites"). storageClassName is left to the cluster default.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: control-plane-keys
+  labels:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: starkpel
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 1Gi

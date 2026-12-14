@@ -1,0 +1,3 @@
+# Local values and material of a developer: never versioned.
+.env
+local/

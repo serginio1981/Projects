@@ -60,6 +60,18 @@ Organización de las pruebas:
   (`rumqttd`) en un puerto libre y el ejecutable del firmware si se puede compilar (véase
   «Pruebas de la parte B»).
 - Los ayudantes comunes están en `tests/common/mod.rs`.
+- Revisión independiente:
+  - Se aplicaron 11 mutaciones manuales en una copia (supervisor, gobernador, buzón del
+    periférico, reproducción, roles WebSocket, tabla S/F). Solo una pasó inadvertida
+    (`start_session` aceptada en `fault`), y ahora la detecta
+    `safety::start_session_in_fault_is_supervisor_blocked`.
+  - Después se deshizo por separado cada corrección de la revisión (10 mutaciones). Todas las
+    detecta alguna prueba, salvo la comprobación de un segundo `session_start` en `replay`, que
+    es redundante: `starkpel-core` ya rechaza ese registro al leerlo.
+  - Dos correcciones no tienen prueba propia. La primera es la vía de respaldo cuando falta el
+    puente del agente, porque exige simular su caída. La segunda es el orden de comprobaciones
+    en `acknowledge_risk`, que en sesión siempre tiene operador.
+  - La suite completa pasó dos veces con la CPU ocupada por cuatro bucles activos.
 - Las claves, los paquetes de prueba (malla de bloque de 12 × 12 × 2 celdas, 1728 tetraedros)
   y los archivos de registro se generan en tiempo de ejecución en directorios temporales.
 - No se usa la red ni hay puertos fijos.
@@ -121,7 +133,10 @@ Detalles de cada paso:
      herramienta, armado por pulsación larga). Se evalúan **al principio del tick siguiente**,
      para que la reproducción las vea en el mismo orden.
 3. **Calidad.** Un `SimConfigChange` externo (sombra o local) fija la calidad configurada y
-   reinicia el gobernador. El gobernador solo decide en sesión, en modo `Live` y con
+   reinicia el gobernador. Se registra como `sim_config` si cambia la calidad vigente **o** la
+   configurada. Un cambio solo de la configurada (la sombra pide la calidad a la que el
+   gobernador ya había bajado) también despeja `latency_budget_exceeded`, así que la
+   reproducción lo necesita. El gobernador solo decide en sesión, en modo `Live` y con
    `degrade.enabled`.
 4. **Supervisor previo.** Calcula el estado con las condiciones de entrada. De él sale la
    compuerta de interacción (`active` o `degraded`, con sesión y sin riesgos pendientes).
@@ -299,22 +314,55 @@ Reglas de cambio:
 - Un apagado abrupto deja un archivo cuya cadena verifica hasta el último registro completo
   (veredicto `incomplete`). Una prueba lo comprueba soltando el `Runner` sin cerrar.
 - Un error de escritura lo informa el `Runner` como `integrity_incident` en el tick siguiente,
-  y se mantiene hasta el fin de la sesión. Un registro con huecos no vuelve a ser fiable.
+  y se mantiene hasta el fin de la sesión.
+- Tras el primer `append` fallido, el grabador **deja de escribir** esa sesión
+  (`RecorderError::Stopped` en las llamadas siguientes). Si siguiera escribiendo, la línea
+  perdida rompería la cadena de todas las posteriores (veredicto `broken`, no reproducible). Al
+  parar, el archivo sigue siendo un prefijo que verifica (`incomplete`) y se puede reproducir.
+  Prueba: `records::file_recorder_survives_an_abrupt_stop_and_failures_raise_integrity`.
 
 **Reproducción**
 
 `replay(log, case, config)` sigue estos pasos:
 
 1. Verifica la cadena completa. Un registro roto no se reproduce.
-2. Comprueba el hash del manifiesto.
-3. Reconstruye el motor en modo `Replay`. En ese modo el detector del pedal auxiliar y el
+2. Comprueba las reglas de estructura de session-log §3 de las que depende (§6.1). Si alguna
+   falla, devuelve `ReplayError::NotReplayable`:
+   - un único `session_start` (registro 0);
+   - `input_peripheral` justo después;
+   - `session_end` el último, con `record_count` = `seq` + 1;
+   - un `end_session` aplicado va seguido de `session_end`, y un `session_end` de motivo
+     `completed` va precedido de él;
+   - los `tick` de los registros nunca bajan ni son menores que `start_tick`. Así, aplicar las
+     entradas tick a tick las aplica en el orden de los registros (regla 7);
+   - en un cierre fuera de banda (`shutdown`), ningún registro de entrada tiene el `tick` del
+     cierre o uno posterior.
+3. Comprueba el hash del manifiesto.
+4. Reconstruye el motor en modo `Replay`. En ese modo el detector del pedal auxiliar y el
    gobernador están apagados.
-4. Reinyecta por tick los registros `input_peripheral`, `input_hands`, `command` y
+5. Reinyecta por tick los registros `input_peripheral`, `input_hands`, `command` y
    `sim_config`.
-5. Compara cada `state_hash`, el resultado de cada orden y el hash final de `session_end`, y
-   da el primer tick divergente.
+6. Compara cada `state_hash` y el resultado de cada orden, y da el primer tick divergente.
+7. Compara el hash final de `session_end`:
+   - si la sesión se cerró con `end_session`, el motor reproducido evalúa la misma orden en el
+     mismo tick y escribe su propio `session_end`;
+   - si se cerró fuera de banda (`shutdown`, entre dos ticks), la reproducción se detiene en el
+     `tick` del cierre, sin ejecutar ese paso, y cierra la sesión allí con el mismo motivo;
+   - si el registro trae `session_end` y el motor reproducido no cierra la sesión,
+     `final_hash_matches` es `false`.
+8. Informa `config_matches`: si la huella de la configuración recibida coincide con la de la
+   métrica `runtime.config` del registro. Es solo informativo y no cuenta en `matches()`, porque
+   la huella cubre ajustes que no afectan al estado simulado (rutas, tasa de cuadros, objetivos
+   de latencia). Sirve para saber, ante una divergencia, si la configuración era otra.
 
 Un registro truncado a mitad de línea se reproduce hasta el último registro completo.
+
+Correcciones hechas en la revisión independiente: antes, la reproducción no comprobaba las
+reglas de estructura. Un registro reencadenado con un `tick` decreciente o con un segundo
+`session_start` se reproducía como válido. Además, en una sesión cerrada por `shutdown` se
+ejecutaba un tick de más y nunca se comparaba el hash final, así que un `final_state_sha256`
+falsificado pasaba. Pruebas: `records::replay_refuses_logs_that_break_the_structure_rules` y
+`records::replay_of_a_shutdown_session_checks_the_final_hash`.
 
 ## Sondas de latencia
 
@@ -402,6 +450,10 @@ Medido en este contenedor:
 | Cómputo de `Engine::tick`, máximo | 1,2–2,2 ms | medido en este contenedor |
 | Prueba de extremo a extremo completa (escenario + validación + reproducción) | 1,19 s | medido en este contenedor |
 
+Repetido en la revisión independiente con el mismo comando, dos ejecuciones y una carga media
+de la máquina de 1,5 a 2,5 por otros procesos: p50 405,5 µs, p95 430–438 µs, p99 463 µs y
+máximo 1,3–2,2 ms (medido en este contenedor).
+
 Estas cifras no dicen nada sobre el hardware de destino ni sobre la latencia de extremo a
 extremo, que en v0.1 no es medible.
 
@@ -423,6 +475,14 @@ extremo, que en v0.1 no es medible.
   arrancaba con el periférico perdido hasta el primer paso `peripheral`, y el ejemplo del
   contrato `pinch-and-retract.json` veía rechazados `set_mode` y `set_tool` con
   `supervisor_blocked`. Prueba: `end_to_end::script_without_an_initial_peripheral_step_starts_connected`.
+
+- **`fault` sin sesión.** Las condiciones de `fault` (`sim_unstable`, `integrity_incident`,
+  `internal_error`) solo se despejan con `reset` o al cerrar la sesión. Si aparecen sin sesión
+  (por ejemplo, un DTO no válido en `idle`, o una divergencia del tejido en modo ensayo después
+  de cerrar una sesión), el contrato no ofrece salida: `reset` exige sesión (`no_session`) y
+  `start_session` está bloqueada en `fault` (`supervisor_blocked`, que una prueba comprueba con
+  el ejemplo de ws-protocol §7.4). El motor se queda en `fault` hasta reiniciar el proceso. Se
+  informa como cuestión de contrato.
 
 ## Parte B: runtime de borde (`starkpel-edge`)
 
@@ -488,7 +548,7 @@ protocolo serie de `starkpel-hid`, el mismo camino que un pedal real (salvo el p
 | Orden | Qué hace | Salida y código |
 |---|---|---|
 | `starkpel-edge run --config <toml> [--bundle <dir>] [--pubkey <archivo>]` | Sirve HTTP y WebSocket y ejecuta el lazo de tiempo real hasta Ctrl-C o SIGTERM. `--bundle` y `--pubkey` sustituyen a `[case]`. | 0 tras un cierre limpio; 2 en error |
-| `starkpel-edge run --headless --script <json> --bundle <dir> [--pubkey <archivo>] --session-out <jsonl> [--config <toml>] [--max-ticks N]` | Ejecuta un `input-script` sobre un reloj simulado, tan rápido como se pueda, y escribe el registro de sesión (el archivo no debe existir). | Resumen JSON: `ticks`, `removed_volume_mm3`, `measurements`, `final_state_hash`, veredicto del registro…; 0 o 2 |
+| `starkpel-edge run --headless --script <json> --bundle <dir> [--pubkey <archivo>] --session-out <jsonl> [--config <toml>] [--max-ticks N]` | Ejecuta un `input-script` sobre un reloj simulado, tan rápido como se pueda, y escribe el registro de sesión (el archivo no debe existir). Si el guion deja la sesión abierta, la cierra con una orden `end_session` de origen `local` en un tick más (registro `command` seguido de `session_end` `completed`, session-log §3 regla 5). | Resumen JSON: `ticks`, `removed_volume_mm3`, `measurements`, `final_state_hash`, veredicto del registro…; 0 o 2 |
 | `starkpel-edge replay --session <jsonl> --bundle <dir> [--pubkey <archivo>] [--config <toml>]` | Reproduce el registro y compara cada `state_hash` y cada resultado de orden. | Resumen JSON; 0 si coincide, 1 si diverge, 2 en error |
 | `starkpel-edge verify-bundle --bundle <dir> --pubkey <archivo>` | Verifica la firma del manifiesto y cada blob. | Resumen JSON; 0 si es válido, 2 si no |
 | `starkpel-edge bench --bundle <dir> [--pubkey <archivo>] [--seconds N] [--config <toml>] [--markdown]` | Mide el lazo real con carga sintética durante N s (1 a 60; 10 por defecto). | JSON o tabla Markdown |
@@ -523,12 +583,22 @@ Comportamiento del WebSocket:
   `display.view_set` (descripción del conjunto de vistas de `starkpel-lightfield`, validada contra
   `view-set-description`).
 - Por cuadro (60 Hz): `SURFACE_TOPOLOGY` si cambió, `PARTICLE_POSITIONS` mientras
-  `sim.active`, y `scene_state`, todos con el mismo `tick`. Al conectar: la topología vigente y
-  unas posiciones, aunque la simulación aún no esté activa.
+  `sim.active`, y `scene_state`, todos con el mismo `tick`. Las tramas binarias se codifican con
+  el `tick` del `scene_state` al que acompañan, y `TickOutputs.tick` es el contador después del
+  tick, igual que `scene_state.tick`. Al conectar: la topología vigente y unas posiciones, aunque
+  la simulación aún no esté activa.
+  - Corrección hecha en la revisión: antes las tramas binarias llevaban siempre el `tick` del
+    `scene_state` menos uno. La prueba de extremo a extremo solo comparaba los pares con el
+    mismo `tick`, que nunca se daban, así que no lo detectaba. Ahora exige, en más de 300
+    cuadros, que cada binaria tenga el `tick` y la versión del `scene_state` siguiente.
 - `latency_report` a 1 Hz; `event` con cada evento del motor (el `command_result` lleva
   `ref_seq` solo para la conexión que mandó la orden); `pong`; `error`.
-- Validación de entrada: `hello` en 5 s; JSON inválido, tipo desconocido, binario o datos fuera
-  de contrato dan `error` no fatal; más de 16 errores en 10 s dan `rate_limited` y cierre 1008;
+- Validación de entrada: `hello` en 5 s. Antes del `hello`, cualquier trama que no sea un
+  `hello` válido (JSON inválido, tipo desconocido, binario, `hello` fuera de esquema) da
+  `hello_required` fatal y cierre 1008: el primer mensaje del servidor es siempre su `hello`
+  (`seq` 0) o un error fatal (ws-protocol §4). Después del `hello`, JSON inválido, tipo
+  desconocido, binario o datos fuera de contrato dan `error` no fatal; más de 16 errores en
+  10 s dan `rate_limited` y cierre 1008;
   texto de más de 256 KiB da `message_too_large` y cierre 1009; un `hand_frame` con
   `t_capture_ns` > `t_ns` se rechaza, y uno con `frame_id` no creciente se descarta en silencio
   y se cuenta.
@@ -635,11 +705,24 @@ agente reintenta en segundo plano. La parte B implementa los cuatro traits de in
   `peripheral` y `runtime`; diagnóstico en JSON con versiones, contadores y adaptadores, sin
   datos del caso.
 - **SessionSource**: los registros cerrados pendientes de subir (nunca el de la sesión activa).
+- **Fin de sesión** (corrección de la integración extremo a extremo): al cerrarse una sesión, el
+  puente lee el registro cerrado y emite el evento `session_ended` con `record_count` y
+  `last_record_sha256`, el ancla con la que el plano de control verifica la subida. Después avisa
+  al agente para que suba el registro. `session_started` no se emite.
 
 Billetes de ensayo. Con `runtime.session.ticket_required = true` y agente, cada `start_session`
 espera (como mucho 3 s) a `authorize_session` del agente con el operador nombrado por
 `set_operator`. El permiso resultante (o su ausencia) se fija en el motor justo antes de evaluar
-la orden. Además, una tarea refresca el permiso cada `agent.permit_refresh_ms`. Con
+la orden. Además, una tarea refresca el permiso cada `agent.permit_refresh_ms`.
+
+- Orden: el lector de la conexión espera a la comprobación antes de leer más mensajes, y el lazo
+  pone ese `start_session` detrás de las órdenes de Q3 que ya esperaban
+  (`rt::queue_control_command`). Así no adelanta a `confirm_case_identity` ni a `set_operator`
+  enviados antes. Corrección hecha en la revisión: antes, la decisión del agente se evaluaba
+  antes que las órdenes que aún estaban en Q3.
+- Si el puente del agente no está, el `start_session` pasa a Q3 tal cual y el motor lo responde
+  con el permiso que tenga, en vez de perderse sin `command_result`. Si el canal de decisiones
+  está lleno, el puente reintenta durante unos 250 ms. Con
 `ticket_required = false` el agente no autoriza nada y vale el permiso local de desarrollo.
 
 ### Configuración
@@ -653,6 +736,10 @@ la orden. Además, una tarea refresca el permiso cada `agent.permit_refresh_ms`.
 - `[case]`: `bundle_dir`, `pubkey`.
 - `[display]`: rig de vistas y quilt anunciados en `hello`.
 - `[agent]`: inquilino, dispositivo, broker, TLS, claves de confianza, `clock_rtc_backed`.
+- `[agent.http]` (opcional; corrección de la integración extremo a extremo): `base_url` de la
+  API del plano de control (`https://`, o `http://` solo con `allow_http = true`), `ca_pem`,
+  `bearer_token_file` (token de dispositivo en un archivo) y `request_timeout_s` (1 a 600; 60 por
+  defecto). Sin esta sección el agente no sincroniza casos ni sube registros de sesión.
 
 Las rutas relativas se resuelven contra el directorio del archivo.
 
@@ -670,20 +757,23 @@ Ejemplos en `edge/config/` (una prueba comprueba que se cargan):
 |---|---|
 | `edge_ws::websocket_end_to_end_grab_and_resection` | Puerto efímero y paquete de prueba; un observador y un controlador; **cada** mensaje de texto validado contra `ws-server-message`; cada binario decodificado con `starkpel_core::ws`; `display.view_set` validado contra `view-set-description`; topología inicial; guion de 7,3 s por WebSocket (manos, pedal, órdenes). El agarre mueve partículas (> 1 mm); la resección sube `removed_volume_mm3` y cambia la versión de topología; recuentos de posiciones coherentes con `particle_count`; `command_result` con `ref_seq` solo para el emisor; ≥ 5 `latency_report`; `ping` y `pong`; `/healthz`. |
 | `edge_ws::slow_client_loses_frames_without_delaying_the_loop` | Un cliente que no lee (búfer de recepción de 4 KiB): ticks ≥ 90 % de los esperados, ticks perdidos ≤ 1 %, cuadros descartados para él > 0, el cliente normal recibe ≥ 180 cuadros en 4 s y nadie se cierra. |
-| `edge_ws::hostile_clients_get_errors_and_are_disconnected` | Sin `hello` (1008), JSON inválido, tipo desconocido, `hello` duplicado, segundo controlador degradado a observador y `not_permitted` para `hand_frame` y órdenes, mensaje de 300 KB (`message_too_large`, 1009), basura persistente (`rate_limited`, 1008). |
+| `edge_ws::hostile_clients_get_errors_and_are_disconnected` | Sin `hello` (1008); JSON inválido o binario como primer mensaje (`hello_required`, 1008); tras el `hello`, JSON inválido, binario, tipo desconocido, `hello` duplicado, segundo controlador degradado a observador y `not_permitted` para `hand_frame` y órdenes, mensaje de 300 KB (`message_too_large`, 1009), basura persistente (`rate_limited`, 1008). |
 | `edge_ws::http_serves_the_manifest_and_blobs_and_refuses_traversal` | Manifiesto y blobs byte a byte; `..`, rutas codificadas y nombres ajenos al manifiesto dan 404. |
-| `edge_io::peripheral_rust_sim_node_clutch_stop_and_cut` y `..._websocket_mailbox_...` | Embrague: la sesión pasa a `active`; parada: `stopped` y ningún agarre aunque se pellizque; corte de la línea del nodo y, en los dos adaptadores, silencio del controlador: `connected` false, parada afirmada, motivo `peripheral_lost`. |
+| `edge_io::peripheral_rust_sim_node_clutch_stop_and_cut` y `..._websocket_mailbox_...` | Embrague: la sesión pasa a un estado interactivo (`active`, o `degraded` si la carga de la máquina hace bajar la calidad; antes la prueba exigía `active` y fallaba con la CPU cargada); parada: `stopped` y ningún agarre aunque se pellizque; corte de la línea del nodo y, en los dos adaptadores, silencio del controlador: `connected` false, parada afirmada, motivo `peripheral_lost`. |
 | `edge_io::peripheral_firmware_executable_over_tcp` | Lo mismo con el ejecutable `pedal-node-sim` del firmware por TCP: `PEDAL_NODE_SIM` o compilación con CMake de `firmware/pedal-node`. Sin CMake ni compilador, la prueba imprime `IGNORED …` con el motivo y no falla. |
 | `edge_io::agent_publishes_and_applies_the_shadow_with_an_embedded_broker` | Broker `rumqttd` embebido: presencia `online` y `offline`, sombra `reported`, telemetría de latencia y métricas válidas contra `mqtt-envelope`; la calidad deseada `low` llega al motor (`substeps` = 4); `start_session` rechazado sin billete; autopruebas y diagnóstico sin datos del caso. |
 | `edge_io::agent_without_broker_the_runtime_still_works` | Con el agente apuntando a un puerto sin broker, el runtime arranca, abre sesión y para. |
 | `edge_io::shutdown_ends_the_session_and_closes_a_valid_log` | Cierre ordenado: los clientes reciben 1001, el registro termina en `session_end` (`shutdown`), la cadena verifica (`complete`) y cada línea es válida contra `session-log-record`. |
 | `edge_cli::headless_run_produces_a_log_that_replay_accepts_and_tampering_fails` | `run --headless` y su resumen; una segunda ejecución al mismo archivo se rechaza; `replay` coincide; un `state_hash` alterado hace fallar `replay`. |
+| `edge_cli::headless_closes_an_open_session_with_an_end_session_command` | Un guion que deja la sesión abierta: el registro termina en `command` `end_session` (origen `local`, aplicada) y `session_end` `completed` del mismo tick, con el hash final del resumen; `replay` coincide y compara el hash final. |
 | `edge_cli::verify_bundle_accepts_a_valid_bundle_and_rejects_a_tampered_one` | Paquete válido aceptado; blob alterado, manifiesto modificado y clave equivocada rechazados. |
 | `edge_cli::selftest_and_bench_run_here` | `selftest` pasa; `bench --seconds 2` mide las etapas esperadas; `--seconds 0` falla. |
 | `edge_cli::run_with_config_stops_cleanly_on_sigterm` | El binario con `--config`: sesión por WebSocket, SIGTERM, código 0 y registro completo terminado en `session_end`. |
 | `edge_cli::example_configurations_parse_and_keep_the_loopback_default` | Los tres archivos de `edge/config/` se cargan y escuchan en la interfaz local. |
 | `edge_cli::keys_csr_writes_a_private_key_once` | `keys csr` crea la clave con modo 0600 y la CSR, y una segunda ejecución no sobrescribe nada (código 2). |
 | `edge::recorder_thread` (unitaria) | El hilo `recorder` escribe las líneas, y un fallo de creación llega al grabador en una llamada posterior. |
+| `edge::rt::tests` (unitaria) | Una orden del canal de decisiones (`start_session` tras el billete) queda detrás de las órdenes de Q3 enviadas antes. |
+| `edge::agent_bridge::tests` (unitaria) | El diagnóstico es siempre JSON completo dentro de `max_bytes` (con formato, compacto o error), nunca un documento cortado. |
 
 ### Medidas (`bench`)
 
@@ -708,22 +798,29 @@ Medido en este contenedor:
   - registro de sesión escrito por el hilo `recorder` en un directorio temporal.
 - `capture_to_ingress` es 0 por construcción: no hay sensor.
 
-Se hicieron tres ejecuciones; la tabla es la última, con el código final:
+Medida repetida en la revisión independiente, con el código corregido: dos ejecuciones
+seguidas. El paquete de referencia se generó en un directorio de trabajo temporal y se pasó con
+`--bundle` y `--pubkey`. Durante las medidas, otros procesos del contenedor mantenían una carga
+media de 1,5 a 2,5 (`uptime`). La tabla es la segunda ejecución:
 
 | etapa | n | p50 (µs) | p95 (µs) | p99 (µs) | máx (µs) |
 |---|---:|---:|---:|---:|---:|
 | capture_to_ingress | 554 | 0 | 0 | 0 | 0 |
-| ingress_to_gesture | 554 | 4390 | 7929 | 8323 | 8386 |
-| gesture_to_sim_step_end | 1119 | 1064 | 2015 | 2129 | 3286 |
-| sim_step_end_to_frame_emit | 1119 | 28 | 53 | 66 | 147 |
-| ingress_to_frame_emit | 554 | 5570 | 9306 | 9830 | 10356 |
-| capture_to_frame_emit | 554 | 5570 | 9306 | 9830 | 10356 |
-| sim_step | 1119 | 1064 | 2015 | 2129 | 3285 |
+| ingress_to_gesture | 554 | 4390 | 7929 | 8323 | 8373 |
+| gesture_to_sim_step_end | 1119 | 1064 | 1359 | 1916 | 2351 |
+| sim_step_end_to_frame_emit | 1119 | 32 | 61 | 97 | 269 |
+| ingress_to_frame_emit | 554 | 5439 | 9043 | 9568 | 10215 |
+| capture_to_frame_emit | 554 | 5439 | 9043 | 9568 | 10215 |
+| sim_step | 1119 | 1064 | 1359 | 1916 | 2349 |
 
-Resultado de esa ejecución: 1203 ticks de 1200 esperados; 0 ticks perdidos; 0 pasos de
-recuperación; 0 overruns; cómputo máximo de un tick 3639 µs; 601 cuadros; 1 degradación de
-calidad; estado final `degraded`. Las dos ejecuciones anteriores dieron cifras parecidas: p95 de
-`ingress_to_frame_emit` 9306 µs en ambas, 0 ticks perdidos, y 1 y 0 pasos de recuperación.
+Resultado de esa ejecución: 1202 ticks de 1200 esperados; 0 ticks perdidos; 0 pasos de
+recuperación; 0 overruns; cómputo máximo de un tick 2980 µs; 601 cuadros; 1 degradación de
+calidad; estado final `degraded`. La primera ejecución dio el mismo p95 de
+`ingress_to_frame_emit` (9043 µs), 0 ticks perdidos y un cómputo máximo de 5198 µs. Los p50
+coinciden entre ejecuciones porque el histograma devuelve el punto medio de la cubeta.
+
+La medida anterior de la construcción, con tres ejecuciones, dio un p95 de
+`ingress_to_frame_emit` de 9306 µs, 0 ticks perdidos y estado final `degraded`.
 
 Lectura de estas medidas:
 
@@ -736,6 +833,12 @@ Lectura de estas medidas:
 
 ### Decisiones e interpretaciones de la parte B
 
+- **Errores antes del `hello`.** El contrato dice que el `hello` del servidor es su primer
+  mensaje (`seq` 0) y que un primer mensaje de otro tipo da `hello_required` fatal, pero no dice
+  qué hacer con un primer mensaje que no es JSON, es binario o es un `hello` fuera de esquema.
+  Se tratan todos como `hello_required` fatal. Así, el servidor nunca envía un `error` no fatal
+  antes de su `hello`. Corrección hecha en la revisión: antes enviaba `invalid_json` con `seq` 0
+  y luego el `hello` con `seq` 1.
 - **Ritmo sostenido de `hand_frame`.** «Más de 240 por segundo de forma sostenida» se interpreta
   como más de 480 en una ventana de 2 s (valor provisional).
 - **Tamaño de mensaje.** Los textos de más de 262 144 bytes y hasta 1 MiB reciben
@@ -774,8 +877,15 @@ Lectura de estas medidas:
   las órdenes que recibe. El tope corresponde a quien vacía la cola (parte B).
 - **Pantalla de campo de luz.** `LightFieldDisplay` solo está definido, sin implementación.
 - **Sin pruebas de rendimiento con aserciones.** Las cifras se imprimen, no se comprueban.
-- **Fallo del grabador.** Un fallo de escritura del grabador deja el registro de esa sesión
-  inutilizable. No hay reintento ni registro alternativo.
+- **Fallo del grabador.** Tras un fallo de escritura, el registro de esa sesión se queda en el
+  prefijo escrito hasta entonces (`incomplete`, reproducible hasta ahí) y la sesión pasa a
+  `fault`. No hay reintento ni registro alternativo.
+- **`fault` sin sesión.** No tiene salida sin reiniciar el proceso (véase «Interpretaciones de
+  contrato»).
+- **`config_matches` es orientativo.** La huella de la configuración incluye ajustes que no
+  afectan al estado simulado. En particular, la parte B graba con `frame_rate_hz` =
+  `tick_rate_hz`, así que reproducir un registro del servidor con la configuración de origen da
+  `config_matches` = `false` aunque los `state_hash` coincidan.
 
 ### Parte B
 

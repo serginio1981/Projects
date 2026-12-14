@@ -7,8 +7,8 @@ mod common;
 use common::base_params;
 use serde_json::{json, Value};
 use starkpel_lightfield::{
-    ClipDepthRange, DescriptionError, PixelOrigin, QuiltError, QuiltLayout, QuiltOrder, QuiltParams,
-    RigError, ViewPlacement, ViewRig, ViewRigParams, ViewSetDescription, ViewSpacing,
+    ClipDepthRange, DescriptionError, PixelOrigin, QuiltError, QuiltLayout, QuiltOrder,
+    QuiltParams, RigError, ViewPlacement, ViewRig, ViewRigParams, ViewSetDescription, ViewSpacing,
     VIEW_SET_FORMAT_VERSION,
 };
 
@@ -35,8 +35,14 @@ fn description_carries_exactly_what_the_rig_reports() {
         assert_eq!(description.params, params);
         assert_eq!(description.views, rig.views(clip_depth));
         assert_eq!(description.focal_plane_center, rig.focal_plane_center());
-        assert_eq!(description.focal_plane_half_size_m, rig.focal_plane_half_size_m());
-        assert_eq!(description.observer_zone_edges_rad, rig.observer_zone_edges_rad());
+        assert_eq!(
+            description.focal_plane_half_size_m,
+            rig.focal_plane_half_size_m()
+        );
+        assert_eq!(
+            description.observer_zone_edges_rad,
+            rig.observer_zone_edges_rad()
+        );
         assert_eq!(description.quilt, None);
 
         let layout = quilt(params.view_count);
@@ -50,7 +56,10 @@ fn description_carries_exactly_what_the_rig_reports() {
             assert_eq!(quilt_description.pixel_origin, pixel_origin);
             assert_eq!(quilt_description.tile_width_px, 320);
             assert_eq!(quilt_description.tile_height_px, 180);
-            assert_eq!(quilt_description.view_rects, layout.view_rects(pixel_origin));
+            assert_eq!(
+                quilt_description.view_rects,
+                layout.view_rects(pixel_origin)
+            );
             assert_eq!(*quilt_description, layout.describe(pixel_origin));
             // Attaching the quilt changes nothing else.
             assert_eq!(
@@ -122,23 +131,46 @@ fn json_shape_is_the_documented_one() {
     assert_eq!(value["params"]["view_count"], json!(9));
     assert_eq!(value["params"]["spacing"], json!("equal_angle"));
     assert_eq!(value["params"]["placement"], json!("edge_aligned"));
-    assert_eq!(value["params"]["center_pose"]["position"].as_array().map(Vec::len), Some(3));
+    assert_eq!(
+        value["params"]["center_pose"]["position"]
+            .as_array()
+            .map(Vec::len),
+        Some(3)
+    );
     // Quaternion as [x, y, z, w].
     let orientation = value["params"]["center_pose"]["orientation"]
         .as_array()
         .expect("orientation array");
     assert_eq!(orientation.len(), 4);
-    assert_eq!(orientation[3].as_f64(), Some(f64::from(params.center_pose.orientation.w)));
-    assert_eq!(value["focal_plane_center"].as_array().map(Vec::len), Some(3));
-    assert_eq!(value["focal_plane_half_size_m"].as_array().map(Vec::len), Some(2));
-    assert_eq!(value["observer_zone_edges_rad"].as_array().map(Vec::len), Some(10));
+    assert_eq!(
+        orientation[3].as_f64(),
+        Some(f64::from(params.center_pose.orientation.w))
+    );
+    assert_eq!(
+        value["focal_plane_center"].as_array().map(Vec::len),
+        Some(3)
+    );
+    assert_eq!(
+        value["focal_plane_half_size_m"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(
+        value["observer_zone_edges_rad"].as_array().map(Vec::len),
+        Some(10)
+    );
 
     let views = value["views"].as_array().expect("views array");
     assert_eq!(views.len(), 9);
     for (json_view, view) in views.iter().zip(&description.views) {
         assert_eq!(json_view["index"], json!(view.index));
-        assert_eq!(json_view["offset_m"].as_f64(), Some(f64::from(view.offset_m)));
-        assert_eq!(json_view["angle_rad"].as_f64(), Some(f64::from(view.angle_rad)));
+        assert_eq!(
+            json_view["offset_m"].as_f64(),
+            Some(f64::from(view.offset_m))
+        );
+        assert_eq!(
+            json_view["angle_rad"].as_f64(),
+            Some(f64::from(view.angle_rad))
+        );
         // Matrices are flat arrays of 16 numbers in column-major order: the
         // translation of the view matrix is at positions 12..15 and the -1 of
         // the perspective divide at position 11 (column 2, row 3).
@@ -177,12 +209,20 @@ fn json_shape_is_the_documented_one() {
     // `Value` with a missing key also yields `Null`, hence the explicit
     // lookup.)
     let bare = serde_json::to_value(rig.describe(ClipDepthRange::ZeroToOne)).expect("serialises");
-    assert_eq!(bare.as_object().expect("object").get("quilt"), Some(&Value::Null));
+    assert_eq!(
+        bare.as_object().expect("object").get("quilt"),
+        Some(&Value::Null)
+    );
     let text = serde_json::to_string(&rig.describe(ClipDepthRange::ZeroToOne)).expect("serialises");
     assert!(text.ends_with(",\"quilt\":null}"), "{text}");
 
     // The top-level members are exactly the ones of the contract.
-    let mut keys: Vec<&str> = value.as_object().expect("object").keys().map(String::as_str).collect();
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("object")
+        .keys()
+        .map(String::as_str)
+        .collect();
     keys.sort_unstable();
     assert_eq!(
         keys,
@@ -227,7 +267,10 @@ fn parameters_require_every_member_and_reject_unknown_ones() {
     assert!(serde_json::from_value::<ViewRigParams>(value).is_err());
     for key in ["position", "orientation"] {
         let mut value = full.clone();
-        value["center_pose"].as_object_mut().expect("object").remove(key);
+        value["center_pose"]
+            .as_object_mut()
+            .expect("object")
+            .remove(key);
         assert!(serde_json::from_value::<ViewRigParams>(value).is_err());
     }
 
@@ -245,10 +288,20 @@ fn parameters_require_every_member_and_reject_unknown_ones() {
         serde_json::from_value(quilt_json.clone()).expect("deserialises");
     assert_eq!(quilt_params.order, QuiltOrder::TopLeft);
     assert!(QuiltLayout::new(quilt_params).is_ok());
-    for key in ["columns", "rows", "width_px", "height_px", "view_count", "order"] {
+    for key in [
+        "columns",
+        "rows",
+        "width_px",
+        "height_px",
+        "view_count",
+        "order",
+    ] {
         let mut value = quilt_json.clone();
         value.as_object_mut().expect("object").remove(key);
-        assert!(serde_json::from_value::<QuiltParams>(value).is_err(), "`{key}` must be required");
+        assert!(
+            serde_json::from_value::<QuiltParams>(value).is_err(),
+            "`{key}` must be required"
+        );
     }
     let mut value = quilt_json;
     value["padding_px"] = json!(0);
@@ -306,7 +359,10 @@ fn validate_accepts_what_the_crate_describes_and_rejects_edited_descriptions() {
     );
     assert_eq!(
         rejected(|d| d.quilt.as_mut().expect("quilt").params.columns = 0),
-        DescriptionError::InvalidQuiltParams(QuiltError::EmptyGrid { columns: 0, rows: 3 })
+        DescriptionError::InvalidQuiltParams(QuiltError::EmptyGrid {
+            columns: 0,
+            rows: 3
+        })
     );
     assert_eq!(
         rejected(|d| d.quilt = Some(quilt(8).describe(PixelOrigin::BottomLeft))),
@@ -320,27 +376,45 @@ fn validate_accepts_what_the_crate_describes_and_rejects_edited_descriptions() {
     let inconsistencies: [(&str, Edit); 22] = [
         ("focal_plane_center", |d| d.focal_plane_center.y = f32::NAN),
         ("focal_plane_center", |d| d.focal_plane_center.z = -1.5e6),
-        ("focal_plane_half_size_m", |d| d.focal_plane_half_size_m.x = 0.0),
-        ("focal_plane_half_size_m", |d| d.focal_plane_half_size_m.y = -0.2),
-        ("focal_plane_half_size_m", |d| d.focal_plane_half_size_m.y = f32::INFINITY),
+        ("focal_plane_half_size_m", |d| {
+            d.focal_plane_half_size_m.x = 0.0
+        }),
+        ("focal_plane_half_size_m", |d| {
+            d.focal_plane_half_size_m.y = -0.2
+        }),
+        ("focal_plane_half_size_m", |d| {
+            d.focal_plane_half_size_m.y = f32::INFINITY
+        }),
         ("observer_zone_edges_rad", |d| {
             d.observer_zone_edges_rad.pop();
         }),
-        ("observer_zone_edges_rad", |d| d.observer_zone_edges_rad.swap(3, 4)),
-        ("observer_zone_edges_rad", |d| d.observer_zone_edges_rad[4] = f32::NAN),
-        ("observer_zone_edges_rad", |d| d.observer_zone_edges_rad[0] *= 1.5),
-        ("observer_zone_edges_rad", |d| d.observer_zone_edges_rad[9] *= 0.999),
+        ("observer_zone_edges_rad", |d| {
+            d.observer_zone_edges_rad.swap(3, 4)
+        }),
+        ("observer_zone_edges_rad", |d| {
+            d.observer_zone_edges_rad[4] = f32::NAN
+        }),
+        ("observer_zone_edges_rad", |d| {
+            d.observer_zone_edges_rad[0] *= 1.5
+        }),
+        ("observer_zone_edges_rad", |d| {
+            d.observer_zone_edges_rad[9] *= 0.999
+        }),
         ("views", |d| {
             d.views.pop();
         }),
         ("views", |d| d.views.push(d.views[8])),
         ("views[].index", |d| d.views[4].index = 5),
         ("views[].index", |d| d.views.swap(1, 2)),
-        ("views[].offset_m", |d| d.views[0].offset_m = f32::NEG_INFINITY),
+        ("views[].offset_m", |d| {
+            d.views[0].offset_m = f32::NEG_INFINITY
+        }),
         ("views[].angle_rad", |d| d.views[8].angle_rad = 1.6),
         ("views[].angle_rad", |d| d.views[8].angle_rad = f32::NAN),
         ("views[].view", |d| d.views[3].view.w_axis.x = f32::INFINITY),
-        ("views[].projection", |d| d.views[3].projection.z_axis.x = f32::NAN),
+        ("views[].projection", |d| {
+            d.views[3].projection.z_axis.x = f32::NAN
+        }),
         ("quilt.tile_width_px / quilt.tile_height_px", |d| {
             d.quilt.as_mut().expect("quilt").tile_height_px = 181;
         }),
@@ -391,8 +465,10 @@ fn deserialising_a_description_validates_it() {
     assert!(rejected(|d| d["quilt"]["params"]["rows"] = json!(0)).contains("quilt"));
     // A number beyond the f32 range would otherwise become an infinity.
     assert!(rejected(|d| d["views"][2]["offset_m"] = json!(1.0e39)).contains("views[].offset_m"));
-    assert!(rejected(|d| d["views"][2]["projection"][0] = json!(-1.0e39))
-        .contains("views[].projection"));
+    assert!(
+        rejected(|d| d["views"][2]["projection"][0] = json!(-1.0e39))
+            .contains("views[].projection")
+    );
     // `quilt: null` is the description without a quilt.
     let mut bare = document.clone();
     bare["quilt"] = Value::Null;
@@ -412,8 +488,14 @@ fn a_member_written_twice_is_rejected() {
     let text = serde_json::to_string(&described()).expect("serialises");
     assert!(serde_json::from_str::<ViewSetDescription>(&text).is_ok());
     for (member, repeated) in [
-        ("\"format_version\":1,", "\"format_version\":1,\"format_version\":1,"),
-        ("\"clip_depth\":", "\"clip_depth\":\"zero_to_one\",\"clip_depth\":"),
+        (
+            "\"format_version\":1,",
+            "\"format_version\":1,\"format_version\":1,",
+        ),
+        (
+            "\"clip_depth\":",
+            "\"clip_depth\":\"zero_to_one\",\"clip_depth\":",
+        ),
         ("\"view_count\":", "\"view_count\":1,\"view_count\":"),
         ("\"index\":0,", "\"index\":0,\"index\":0,"),
         ("\"columns\":", "\"columns\":1,\"columns\":"),

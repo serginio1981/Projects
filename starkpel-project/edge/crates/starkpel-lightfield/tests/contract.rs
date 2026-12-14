@@ -39,7 +39,10 @@ fn read_json(relative: &str) -> Value {
 fn schema_validator() -> jsonschema::Validator {
     let schema = read_json(&format!("jsonschema/{SCHEMA_NAME}.schema.json"));
     let shared = read_json("jsonschema/common.schema.json");
-    let shared_id = shared["$id"].as_str().expect("common has an $id").to_owned();
+    let shared_id = shared["$id"]
+        .as_str()
+        .expect("common has an $id")
+        .to_owned();
     jsonschema::options()
         .with_resource(
             shared_id,
@@ -71,7 +74,13 @@ fn example_names(kind: &str) -> Vec<String> {
     let directory = format!("{CONTRACTS}/examples/{kind}/{SCHEMA_NAME}");
     let mut names: Vec<String> = std::fs::read_dir(&directory)
         .unwrap_or_else(|error| panic!("{directory}: {error}"))
-        .map(|entry| entry.expect("directory entry").file_name().into_string().expect("utf-8"))
+        .map(|entry| {
+            entry
+                .expect("directory entry")
+                .file_name()
+                .into_string()
+                .expect("utf-8")
+        })
         .filter(|name| name.ends_with(".json") && name != "expectations.json")
         .collect();
     names.sort();
@@ -88,15 +97,25 @@ fn table_top(view_count: u32) -> ViewRigParams {
 /// Asserts that the crate's output passes the schema (as text and through
 /// `to_value`), survives the strict round trip and passes `validate`.
 #[track_caller]
-fn assert_conforms(validator: &jsonschema::Validator, description: &ViewSetDescription, what: &str) {
+fn assert_conforms(
+    validator: &jsonschema::Validator,
+    description: &ViewSetDescription,
+    what: &str,
+) {
     let document = wire(description);
     let errors = schema_errors(validator, &document);
-    assert!(errors.is_empty(), "{what}: the schema rejects the crate's output: {errors:#?}");
+    assert!(
+        errors.is_empty(),
+        "{what}: the schema rejects the crate's output: {errors:#?}"
+    );
     // `to_value` widens each f32 to f64 instead of printing its shortest
     // decimal form; a consumer may see either.
     let widened = serde_json::to_value(description).expect("serialises");
     let errors = schema_errors(validator, &widened);
-    assert!(errors.is_empty(), "{what}: the schema rejects the widened output: {errors:#?}");
+    assert!(
+        errors.is_empty(),
+        "{what}: the schema rejects the widened output: {errors:#?}"
+    );
     description
         .validate()
         .unwrap_or_else(|error| panic!("{what}: validate() rejects the crate's output: {error}"));
@@ -154,7 +173,8 @@ fn everything_the_crate_describes_is_valid_against_the_schema() {
                 let rig = ViewRig::new(params).expect("valid parameters");
                 for clip_depth in CLIP_RANGES {
                     let bare = rig.describe(clip_depth);
-                    let what = format!("{spacing:?}/{placement:?}, {view_count} views, {clip_depth:?}");
+                    let what =
+                        format!("{spacing:?}/{placement:?}, {view_count} views, {clip_depth:?}");
                     assert_eq!(wire(&bare)["quilt"], Value::Null);
                     assert_conforms(&validator, &bare, &what);
                     documents += 1;
@@ -192,67 +212,115 @@ fn everything_the_crate_describes_is_valid_against_the_schema() {
     // Parameters at the edges of what `ViewRig::new` accepts.
     let below_pi = f32::from_bits(std::f32::consts::PI.to_bits() - 1);
     let boundary_rigs = [
-        ("widest cone and field of view", ViewRigParams {
-            view_cone_rad: below_pi,
-            vertical_fov_rad: below_pi,
-            ..table_top(MAX_VIEW_COUNT)
-        }),
-        ("widest cone, equal offsets", ViewRigParams {
-            view_cone_rad: below_pi,
-            spacing: ViewSpacing::EqualOffset,
-            ..table_top(MAX_VIEW_COUNT)
-        }),
-        ("narrow cone and field of view", ViewRigParams {
-            view_cone_rad: 1.0e-6,
-            vertical_fov_rad: 1.0e-4,
-            ..table_top(4)
-        }),
-        ("extreme aspect ratios", ViewRigParams { aspect_ratio: 1.0e-6, ..table_top(3) }),
-        ("extreme aspect ratios", ViewRigParams { aspect_ratio: 1.0e30, ..table_top(3) }),
-        ("tiny lengths", ViewRigParams {
-            focal_distance_m: 1.0e-30,
-            near_m: 1.0e-31,
-            far_m: 1.0e-29,
-            center_pose: RigPose::IDENTITY,
-            ..table_top(4)
-        }),
-        ("subnormal lengths", ViewRigParams {
-            focal_distance_m: 1.0e-40,
-            near_m: 1.0e-41,
-            far_m: 1.0e-39,
-            center_pose: RigPose::IDENTITY,
-            ..table_top(4)
-        }),
-        ("far plane at the largest f32", ViewRigParams { far_m: f32::MAX, ..table_top(3) }),
-        ("focal plane on the near plane", ViewRigParams {
-            near_m: base_params().focal_distance_m,
-            ..table_top(3)
-        }),
-        ("focal plane on the far plane", ViewRigParams {
-            far_m: base_params().focal_distance_m,
-            ..table_top(3)
-        }),
-        ("huge quaternion", ViewRigParams {
-            center_pose: RigPose {
-                position: Vec3::ZERO,
-                orientation: Quat::from_xyzw(3.0e38, -3.0e38, 3.0e38, 3.0e38),
+        (
+            "widest cone and field of view",
+            ViewRigParams {
+                view_cone_rad: below_pi,
+                vertical_fov_rad: below_pi,
+                ..table_top(MAX_VIEW_COUNT)
             },
-            ..table_top(3)
-        }),
-        ("rig on the coordinate bound", ViewRigParams {
-            center_pose: RigPose {
-                position: Vec3::new(MAX_COORDINATE_M, -MAX_COORDINATE_M, 0.0),
-                orientation: Quat::IDENTITY,
+        ),
+        (
+            "widest cone, equal offsets",
+            ViewRigParams {
+                view_cone_rad: below_pi,
+                spacing: ViewSpacing::EqualOffset,
+                ..table_top(MAX_VIEW_COUNT)
             },
-            ..table_top(3)
-        }),
-        ("focal plane centre on the coordinate bound", ViewRigParams {
-            focal_distance_m: MAX_COORDINATE_M,
-            near_m: 1.0,
-            far_m: 2.0e6,
-            center_pose: RigPose::IDENTITY,
-            ..table_top(3)
-        }),
+        ),
+        (
+            "narrow cone and field of view",
+            ViewRigParams {
+                view_cone_rad: 1.0e-6,
+                vertical_fov_rad: 1.0e-4,
+                ..table_top(4)
+            },
+        ),
+        (
+            "extreme aspect ratios",
+            ViewRigParams {
+                aspect_ratio: 1.0e-6,
+                ..table_top(3)
+            },
+        ),
+        (
+            "extreme aspect ratios",
+            ViewRigParams {
+                aspect_ratio: 1.0e30,
+                ..table_top(3)
+            },
+        ),
+        (
+            "tiny lengths",
+            ViewRigParams {
+                focal_distance_m: 1.0e-30,
+                near_m: 1.0e-31,
+                far_m: 1.0e-29,
+                center_pose: RigPose::IDENTITY,
+                ..table_top(4)
+            },
+        ),
+        (
+            "subnormal lengths",
+            ViewRigParams {
+                focal_distance_m: 1.0e-40,
+                near_m: 1.0e-41,
+                far_m: 1.0e-39,
+                center_pose: RigPose::IDENTITY,
+                ..table_top(4)
+            },
+        ),
+        (
+            "far plane at the largest f32",
+            ViewRigParams {
+                far_m: f32::MAX,
+                ..table_top(3)
+            },
+        ),
+        (
+            "focal plane on the near plane",
+            ViewRigParams {
+                near_m: base_params().focal_distance_m,
+                ..table_top(3)
+            },
+        ),
+        (
+            "focal plane on the far plane",
+            ViewRigParams {
+                far_m: base_params().focal_distance_m,
+                ..table_top(3)
+            },
+        ),
+        (
+            "huge quaternion",
+            ViewRigParams {
+                center_pose: RigPose {
+                    position: Vec3::ZERO,
+                    orientation: Quat::from_xyzw(3.0e38, -3.0e38, 3.0e38, 3.0e38),
+                },
+                ..table_top(3)
+            },
+        ),
+        (
+            "rig on the coordinate bound",
+            ViewRigParams {
+                center_pose: RigPose {
+                    position: Vec3::new(MAX_COORDINATE_M, -MAX_COORDINATE_M, 0.0),
+                    orientation: Quat::IDENTITY,
+                },
+                ..table_top(3)
+            },
+        ),
+        (
+            "focal plane centre on the coordinate bound",
+            ViewRigParams {
+                focal_distance_m: MAX_COORDINATE_M,
+                near_m: 1.0,
+                far_m: 2.0e6,
+                center_pose: RigPose::IDENTITY,
+                ..table_top(3)
+            },
+        ),
     ];
     for (what, params) in boundary_rigs {
         let rig = ViewRig::new(params).unwrap_or_else(|error| panic!("{what}: {error}"));
@@ -301,11 +369,17 @@ fn everything_the_crate_describes_is_valid_against_the_schema() {
         let rig = ViewRig::new(params)
             .unwrap_or_else(|error| panic!("case {case}: {params:?} rejected: {error}"));
         for clip_depth in CLIP_RANGES {
-            assert_conforms(&validator, &rig.describe(clip_depth), &format!("random case {case}"));
+            assert_conforms(
+                &validator,
+                &rig.describe(clip_depth),
+                &format!("random case {case}"),
+            );
             documents += 1;
         }
     }
-    println!("contract test: {documents} documents produced by the crate validated against the schema");
+    println!(
+        "contract test: {documents} documents produced by the crate validated against the schema"
+    );
     assert!(documents > 1000);
 }
 
@@ -381,7 +455,10 @@ fn rigs_the_contract_cannot_describe_are_rejected_at_construction() {
 fn the_crate_reproduces_the_valid_examples_of_the_contract() {
     let validator = schema_validator();
     let names = example_names("valid");
-    assert!(names.len() >= 3, "expected the contract examples, found {names:?}");
+    assert!(
+        names.len() >= 3,
+        "expected the contract examples, found {names:?}"
+    );
     let (mut with_quilt, mut without_quilt) = (0, 0);
     for name in names {
         let document = read_json(&format!("examples/valid/{SCHEMA_NAME}/{name}"));
@@ -390,7 +467,9 @@ fn the_crate_reproduces_the_valid_examples_of_the_contract() {
 
         // The strict deserialiser accepts it...
         let parsed = parse(&document).unwrap_or_else(|error| panic!("{name}: {error}"));
-        parsed.validate().unwrap_or_else(|error| panic!("{name}: {error}"));
+        parsed
+            .validate()
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
         // ...writes the same document back...
         assert_json_close(&wire(&parsed), &document, &name);
 
@@ -423,12 +502,21 @@ fn the_invalid_examples_of_the_contract_are_rejected() {
     let mut listed: Vec<&String> = expectations.as_object().expect("object").keys().collect();
     listed.sort();
     assert_eq!(listed, names.iter().collect::<Vec<_>>());
-    assert!(names.len() >= 6, "expected the contract examples, found {names:?}");
+    assert!(
+        names.len() >= 6,
+        "expected the contract examples, found {names:?}"
+    );
     for name in names {
         let document = read_json(&format!("examples/invalid/{SCHEMA_NAME}/{name}"));
-        assert!(!validator.is_valid(&document), "{name}: the schema accepts it");
+        assert!(
+            !validator.is_valid(&document),
+            "{name}: the schema accepts it"
+        );
         let result = parse(&document);
-        assert!(result.is_err(), "{name}: the crate accepts a document the contract rejects");
+        assert!(
+            result.is_err(),
+            "{name}: the crate accepts a document the contract rejects"
+        );
     }
 }
 
@@ -486,8 +574,14 @@ fn every_member_is_required_and_no_other_is_accepted() {
                 .and_then(Value::as_object_mut)
                 .expect("object")
                 .remove(&key);
-            assert!(!validator.is_valid(&document), "schema: `{pointer}/{key}` is required");
-            assert!(parse(&document).is_err(), "crate: `{pointer}/{key}` is required");
+            assert!(
+                !validator.is_valid(&document),
+                "schema: `{pointer}/{key}` is required"
+            );
+            assert!(
+                parse(&document).is_err(),
+                "crate: `{pointer}/{key}` is required"
+            );
             edits += 1;
         }
         let mut document = base.clone();
@@ -496,8 +590,14 @@ fn every_member_is_required_and_no_other_is_accepted() {
             .and_then(Value::as_object_mut)
             .expect("object")
             .insert("unexpected".to_owned(), json!(1));
-        assert!(!validator.is_valid(&document), "schema: unknown member at `{pointer}`");
-        assert!(parse(&document).is_err(), "crate: unknown member at `{pointer}`");
+        assert!(
+            !validator.is_valid(&document),
+            "schema: unknown member at `{pointer}`"
+        );
+        assert!(
+            parse(&document).is_err(),
+            "crate: unknown member at `{pointer}`"
+        );
         edits += 1;
     }
     // 8 + 10 + 2 + 5 + 5 + 6 + 4 members and one unknown member per object.
@@ -537,7 +637,10 @@ fn values_the_schema_rejects_are_rejected_by_the_crate() {
         ("/params/center_pose/position/1", json!(1.5e6)),
         ("/params/center_pose/position/1", json!("0")),
         ("/params/center_pose/orientation", json!([0.0, 0.0, 1.0])),
-        ("/params/center_pose/orientation", json!([0.0, 0.0, 0.0, 1.0, 0.0])),
+        (
+            "/params/center_pose/orientation",
+            json!([0.0, 0.0, 0.0, 1.0, 0.0]),
+        ),
         ("/params/center_pose/orientation/3", json!(1.0e39)),
         ("/focal_plane_center", json!([0.0, 0.0])),
         ("/focal_plane_center/2", json!(-1.5e6)),
@@ -557,7 +660,10 @@ fn values_the_schema_rejects_are_rejected_by_the_crate() {
         ("/views/1/offset_m", json!("0.1")),
         ("/views/1/angle_rad", json!(just_above_half_pi)),
         ("/views/1/angle_rad", json!(-2.0)),
-        ("/views/1/view", json!([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0])),
+        (
+            "/views/1/view",
+            json!([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]),
+        ),
         ("/views/1/view/12", json!(-1.0e39)),
         ("/views/1/view/3", json!(null)),
         ("/views/1/projection/0", json!(1.0e39)),
@@ -625,14 +731,23 @@ fn constraints_the_schema_cannot_express_are_enforced_by_the_crate() {
             d["views"].as_array_mut().expect("views").swap(0, 1);
         }),
         ("2. too few zone edges", |d| {
-            d["observer_zone_edges_rad"].as_array_mut().expect("edges").remove(2);
+            d["observer_zone_edges_rad"]
+                .as_array_mut()
+                .expect("edges")
+                .remove(2);
         }),
         ("2. too many zone edges", |d| {
             let last = d["observer_zone_edges_rad"][5].clone();
-            d["observer_zone_edges_rad"].as_array_mut().expect("edges").push(last);
+            d["observer_zone_edges_rad"]
+                .as_array_mut()
+                .expect("edges")
+                .push(last);
         }),
         ("2. decreasing zone edges", |d| {
-            d["observer_zone_edges_rad"].as_array_mut().expect("edges").swap(2, 3);
+            d["observer_zone_edges_rad"]
+                .as_array_mut()
+                .expect("edges")
+                .swap(2, 3);
         }),
         ("2. zone edges do not start at -cone / 2", |d| {
             d["observer_zone_edges_rad"][0] = json!(-0.4);
@@ -651,7 +766,10 @@ fn constraints_the_schema_cannot_express_are_enforced_by_the_crate() {
         }),
         ("4. quilt for another number of views", |d| {
             d["quilt"]["params"]["view_count"] = json!(4);
-            d["quilt"]["view_rects"].as_array_mut().expect("rects").pop();
+            d["quilt"]["view_rects"]
+                .as_array_mut()
+                .expect("rects")
+                .pop();
         }),
         ("4. more views than cells", |d| {
             d["quilt"]["params"]["rows"] = json!(1);
@@ -669,7 +787,10 @@ fn constraints_the_schema_cannot_express_are_enforced_by_the_crate() {
             d["quilt"]["tile_height_px"] = json!(90);
         }),
         ("4. one rectangle per view", |d| {
-            d["quilt"]["view_rects"].as_array_mut().expect("rects").pop();
+            d["quilt"]["view_rects"]
+                .as_array_mut()
+                .expect("rects")
+                .pop();
         }),
         ("4. rectangle of another size", |d| {
             d["quilt"]["view_rects"][1]["width"] = json!(160);
@@ -683,7 +804,10 @@ fn constraints_the_schema_cannot_express_are_enforced_by_the_crate() {
         edit(&mut document);
         assert_ne!(document, base, "{what}: the edit changed nothing");
         let errors = schema_errors(&validator, &document);
-        assert!(errors.is_empty(), "{what}: expected to be schema-valid: {errors:#?}");
+        assert!(
+            errors.is_empty(),
+            "{what}: expected to be schema-valid: {errors:#?}"
+        );
         assert!(parse(&document).is_err(), "{what}: accepted by the crate");
     }
     // The zero quaternion is excluded by the contract's prose only.
@@ -698,7 +822,12 @@ fn integers_written_as_floats_are_rejected_although_the_schema_accepts_them() {
     // Documented deviation: JSON Schema counts 1.0 as an integer; the typed
     // model does not. Nothing in this project writes integers that way.
     let validator = schema_validator();
-    for pointer in ["/format_version", "/params/view_count", "/views/0/index", "/quilt/tile_width_px"] {
+    for pointer in [
+        "/format_version",
+        "/params/view_count",
+        "/views/0/index",
+        "/quilt/tile_width_px",
+    ] {
         let mut document = valid_document();
         let slot = document.pointer_mut(pointer).expect("value");
         *slot = json!(slot.as_u64().expect("integer") as f64);
@@ -735,6 +864,8 @@ fn decimals_are_judged_after_rounding_to_f32() {
     document["params"]["view_cone_rad"] =
         serde_json::from_str("3.14159265").expect("a JSON number");
     assert!(validator.is_valid(&document));
-    let error = parse(&document).expect_err("judged as the f32 pi").to_string();
+    let error = parse(&document)
+        .expect_err("judged as the f32 pi")
+        .to_string();
     assert!(error.contains("view_cone_rad"), "{error}");
 }

@@ -437,14 +437,17 @@ impl Hub {
         let mut topology = None;
         let mut packet = None;
         if let Some(frame) = &t.frame {
+            // The binaries carry the tick of the `scene_state` they go with (ws-protocol §8:
+            // the three messages of a frame have the same tick).
+            let frame_tick = frame.scene_state.tick;
             if let Some((version, indices)) = &frame.topology {
-                match encode_surface_topology(t.tick, *version, indices) {
+                match encode_surface_topology(frame_tick, *version, indices) {
                     Ok(bytes) => topology = Some(Bytes::from(bytes)),
                     Err(e) => warn!(error = %e, "surface topology not encodable"),
                 }
             }
             let positions = frame.particles.as_ref().and_then(|p| {
-                encode_particle_positions(t.tick, frame.scene_state.sim.topology_version, p)
+                encode_particle_positions(frame_tick, frame.scene_state.sim.topology_version, p)
                     .map_err(|e| warn!(error = %e, "particle positions not encodable"))
                     .ok()
                     .map(Bytes::from)
@@ -452,7 +455,7 @@ impl Hub {
             match serde_json::to_string(&frame.scene_state) {
                 Ok(json) => {
                     packet = Some(Arc::new(FramePacket {
-                        tick: t.tick,
+                        tick: frame_tick,
                         positions,
                         scene_state: json.into(),
                     }));

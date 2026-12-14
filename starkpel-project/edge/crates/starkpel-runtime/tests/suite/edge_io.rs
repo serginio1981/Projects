@@ -59,6 +59,7 @@ async fn hold_until(
     mut pred: impl FnMut(&Value) -> bool,
 ) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
+    let mut last = Value::Null;
     while tokio::time::Instant::now() < deadline {
         *next_id += 1;
         ctl.send("hand_frame", 1, idle_hand(*next_id)).await;
@@ -66,15 +67,18 @@ async fn hold_until(
         for m in ctl.drain(Duration::from_millis(20)).await {
             match &m {
                 Msg::Text(v) if v["type"] == "error" => panic!("unexpected error: {v}"),
-                Msg::Text(v) if v["type"] == "scene_state" && pred(&v["data"]) => {
-                    return v["data"].clone();
+                Msg::Text(v) if v["type"] == "scene_state" => {
+                    if pred(&v["data"]) {
+                        return v["data"].clone();
+                    }
+                    last = v["data"]["supervisor"].clone();
                 }
                 Msg::Close(code) => panic!("the server closed the controller connection: {code:?}"),
                 _ => {}
             }
         }
     }
-    panic!("no scene_state satisfied the condition while holding {lv}");
+    panic!("no scene_state satisfied the condition while holding {lv}; last supervisor: {last}");
 }
 
 async fn peripheral_safety(adapter: PeripheralAdapter) {
@@ -87,15 +91,19 @@ async fn peripheral_safety(adapter: PeripheralAdapter) {
     open_session(&mut ctl, &fx).await;
     let mut ids = 10_000u64;
 
-    // Clutch held and a hand tracked: levels arrive, the session is active.
+    // Clutch held and a hand tracked: levels arrive, the session is interactive (`active`, or
+    // `degraded` when a loaded machine makes the latency policy lower the quality: both allow
+    // interaction, and the test must not depend on the machine's load).
+    let interactive =
+        |s: &Value| s["supervisor"]["state"] == "active" || s["supervisor"]["state"] == "degraded";
     let s = hold_until(&mut ctl, &levels(true, true, false), 5, &mut ids, |s| {
         s["peripheral"]["clutch_pressed"] == true
             && s["session"]["session_id"].is_string()
-            && s["supervisor"]["state"] == "active"
+            && interactive(s)
     })
     .await;
     assert_eq!(s["peripheral"]["connected"], true);
-    assert_eq!(s["supervisor"]["state"], "active", "{}", s["supervisor"]);
+    assert!(interactive(&s), "{}", s["supervisor"]);
 
     // Stop asserted: the supervisor stops, and a pinch on the tissue grabs nothing.
     let s = hold_until(&mut ctl, &levels(true, true, true), 5, &mut ids, |s| {
@@ -113,7 +121,7 @@ async fn peripheral_safety(adapter: PeripheralAdapter) {
         ctl.send("peripheral_state", 1, levels(true, true, true))
             .await;
         for st in scene_states(&ctl.drain(Duration::from_millis(16)).await) {
-            assert_ne!(st["supervisor"]["state"], "active");
+            assert!(!interactive(&st), "{}", st["supervisor"]);
             grabbed |= st["sim"]["grab_count"].as_u64().unwrap_or(0) > 0;
         }
     }
@@ -126,7 +134,7 @@ async fn peripheral_safety(adapter: PeripheralAdapter) {
     let check_lost = |s: &Value| {
         assert_eq!(s["peripheral"]["stop_asserted"], true);
         assert_eq!(s["peripheral"]["clutch_pressed"], false);
-        assert_ne!(s["supervisor"]["state"], "active");
+        assert!(!interactive(s), "{}", s["supervisor"]);
         let reasons = s["supervisor"]["reasons"].to_string();
         assert!(reasons.contains("peripheral_lost"), "{reasons}");
     };
@@ -541,6 +549,7 @@ fn agent_section(port: u16, data: PathBuf) -> AgentSection {
         trusted_keys: Vec::new(),
         permit_refresh_ms: 300,
         clock_rtc_backed: true,
+        http: None,
     }
 }
 

@@ -138,6 +138,77 @@ fn headless_run_produces_a_log_that_replay_accepts_and_tampering_fails() {
     assert!(!out.status.success(), "a tampered log replayed");
 }
 
+/// A script that leaves the session open: `run --headless` closes it with an `end_session`
+/// command (session-log §3, rule 5: `end_session` as a `command` record followed by
+/// `session_end`), and `replay` re-evaluates that command and checks the final hash.
+#[test]
+fn headless_closes_an_open_session_with_an_end_session_command() {
+    let fx = Fixture::new("cli-headless-open");
+    let mut doc = serde_json::to_value(scenario_script()).unwrap();
+    let steps = doc["steps"].as_array_mut().unwrap();
+    let before = steps.len();
+    steps.retain(|s| s["command"]["name"] != "end_session");
+    assert_eq!(steps.len(), before - 1);
+    let script = fx.work.path().join("open.json");
+    std::fs::write(&script, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let log = fx.work.path().join("open.jsonl");
+    let out = edge(&[
+        "run",
+        "--headless",
+        "--script",
+        path(&script),
+        "--bundle",
+        path(fx.bundle()),
+        "--pubkey",
+        path(&fx.pubkey),
+        "--session-out",
+        path(&log),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let summary = stdout_json(&out);
+    assert_eq!(summary["log_verdict"], "complete", "{summary}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let records: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let [.., command, end] = records.as_slice() else {
+        panic!("log too short");
+    };
+    assert_eq!(command["kind"], "command", "{command}");
+    assert_eq!(command["data"]["command"]["name"], "end_session");
+    assert_eq!(command["data"]["status"], "applied");
+    assert_eq!(command["data"]["origin"], "local");
+    assert_eq!(end["kind"], "session_end", "{end}");
+    assert_eq!(end["data"]["reason"], "completed");
+    assert_eq!(end["data"]["tick"], command["data"]["tick"]);
+    assert_eq!(
+        end["data"]["final_state_sha256"],
+        summary["final_state_hash"]
+    );
+    let out = edge(&[
+        "replay",
+        "--session",
+        path(&log),
+        "--bundle",
+        path(fx.bundle()),
+        "--pubkey",
+        path(&fx.pubkey),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let replay = stdout_json(&out);
+    assert_eq!(replay["matches"], true, "{replay}");
+    assert_eq!(replay["final_hash_matches"], true, "{replay}");
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {

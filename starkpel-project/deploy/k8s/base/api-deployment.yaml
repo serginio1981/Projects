@@ -1,0 +1,140 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane-api
+  labels:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: starkpel
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: starkpel-control-plane
+      app.kubernetes.io/component: api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: starkpel-control-plane
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: starkpel
+    spec:
+      serviceAccountName: control-plane-api
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        # Only adjust ownership when the volume root does not match: a recursive pass would add
+        # group permissions to the key files, which the key provider then refuses to use.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: starkpel-control-plane
+              app.kubernetes.io/component: api
+      containers:
+        - name: api
+          image: starkpel-control-plane
+          imagePullPolicy: IfNotPresent
+          # Same command as the image default, written out so that the manifest shows it.
+          command:
+            - uvicorn
+            - --factory
+            - starkpel_cp.main:create_app
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8000"
+            - --no-access-log
+            - --no-server-header
+            - --log-config
+            - /app/uvicorn-logging.json
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: control-plane-config
+            - secretRef:
+                name: control-plane-secrets
+          env:
+            - name: STARKPEL_CP_KEY_PROVIDER_LOCAL_DIR
+              value: /var/lib/starkpel/keys/provider
+            - name: STARKPEL_CP_TEMP_DIR
+              value: /tmp
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # /readyz checks the database and the object store.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # Initial values, not measured: adjust after load tests. The bundle upload verifies
+          # blobs in memory (up to 256 MiB per bundle by default).
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: keys
+              mountPath: /var/lib/starkpel/keys
+            - name: idp-jwks
+              mountPath: /etc/starkpel/idp
+              readOnly: true
+            - name: database-ca
+              mountPath: /etc/starkpel/db-ca
+              readOnly: true
+      volumes:
+        # Staging area of bundle uploads (initial size limit, not measured).
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: keys
+          persistentVolumeClaim:
+            claimName: control-plane-keys
+        - name: idp-jwks
+          configMap:
+            name: idp-jwks
+        - name: database-ca
+          configMap:
+            name: database-ca

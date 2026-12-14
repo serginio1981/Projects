@@ -118,16 +118,40 @@ async fn websocket_end_to_end_grab_and_resection() {
         "positions frames: {}",
         positions.len()
     );
-    for s in &states {
-        let tick = s["tick"].as_u64().unwrap();
-        if let Some((_, version, _)) = positions.iter().find(|(t, _, _)| *t == tick) {
-            assert_eq!(
-                u64::from(*version),
-                s["sim"]["topology_version"].as_u64().unwrap(),
-                "positions and scene_state of tick {tick} disagree"
-            );
+    // ws-protocol §8: SURFACE_TOPOLOGY (if any), PARTICLE_POSITIONS and scene_state of a frame
+    // carry the same tick, in that order. The binaries sent on connecting (before the first
+    // scene_state) are the snapshot of the moment and are not part of a frame.
+    let mut pending: Vec<(&str, u64, u32)> = Vec::new();
+    let mut first_state_seen = false;
+    let mut frames_with_binaries = 0usize;
+    for m in &all {
+        match m {
+            Msg::Binary(BinaryFrame::ParticlePositions { tick, version, .. }) => {
+                pending.push(("positions", *tick, *version));
+            }
+            Msg::Binary(BinaryFrame::SurfaceTopology { tick, version, .. }) => {
+                pending.push(("topology", *tick, *version));
+            }
+            Msg::Text(v) if v["type"] == "scene_state" => {
+                let tick = v["data"]["tick"].as_u64().unwrap();
+                let version = v["data"]["sim"]["topology_version"].as_u64().unwrap();
+                if first_state_seen && !pending.is_empty() {
+                    frames_with_binaries += 1;
+                    for (kind, t, ver) in &pending {
+                        assert_eq!(*t, tick, "{kind} tick {t} before scene_state tick {tick}");
+                        assert_eq!(u64::from(*ver), version, "{kind} version at tick {tick}");
+                    }
+                }
+                first_state_seen = true;
+                pending.clear();
+            }
+            _ => {}
         }
     }
+    assert!(
+        frames_with_binaries > 300,
+        "frames whose binaries were checked: {frames_with_binaries}"
+    );
 
     // Commands: all applied; the controller sees its ref_seq, the observer sees null.
     let results: Vec<&Value> = all
@@ -305,11 +329,27 @@ async fn hostile_clients_get_errors_and_are_disconnected() {
     c.expect_error("hello_required").await;
     assert_eq!(c.expect_close().await, Some(1008));
 
-    // Invalid JSON, unknown type, binary frame: errors, the connection stays usable.
+    // Before hello the server sends only its hello (seq 0) or a fatal error: invalid JSON or
+    // a binary frame as the first message is hello_required, close 1008.
+    for first in [None, Some(vec![1u8, 2, 3])] {
+        let mut c = Client::connect(addr, v.clone()).await;
+        match &first {
+            None => c.send_raw("{not json".to_owned()).await,
+            Some(bytes) => c.send_binary(bytes.clone()).await,
+        }
+        let data = c.expect_error("hello_required").await;
+        assert_eq!(data["fatal"], true);
+        assert_eq!(c.expect_close().await, Some(1008));
+    }
+
+    // After hello: invalid JSON, unknown type, binary frame: errors, the connection stays
+    // usable.
     let mut c = Client::connect(addr, v.clone()).await;
+    c.hello("controller").await;
     c.send_raw("{not json".to_owned()).await;
     c.expect_error("invalid_json").await;
-    c.hello("controller").await;
+    c.send_binary(vec![1, 2, 3]).await;
+    c.expect_error("invalid_message").await;
     c.send("teleport", 1, json!({})).await;
     c.expect_error("unknown_type").await;
     c.send("hello", 1, json!({"protocol": "starkpel-ws", "protocol_versions": [1], "client": {"name": "x", "version": "0.1.0"}, "role": "controller", "binary": {"particle_positions": false, "surface_topology": false}})).await;

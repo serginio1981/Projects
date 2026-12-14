@@ -434,8 +434,9 @@ impl Engine {
                     .iter()
                     .position(|r| r.risk_id == *risk_id)
                     .ok_or(R::UnknownRisk)?;
-                let risk = self.pending_risks.remove(pos);
+                // Check before removing: a rejected acknowledgement leaves the risk pending.
                 let by = self.operator.clone().ok_or(R::NoOperator)?;
+                let risk = self.pending_risks.remove(pos);
                 self.log(
                     out,
                     LogBody::RiskAck(RiskAck {
@@ -747,6 +748,13 @@ impl Engine {
         self.internal_error = false;
         self.integrity_incident = false;
         self.quality = self.configured_quality;
+        // The model follows the quality in force (a degraded session must not leave the
+        // tissue at the lower quality while `quality()` reports the configured one).
+        let quality = self.quality;
+        if let Some(t) = self.loaded.as_mut().and_then(|l| l.tissue.as_mut()) {
+            t.model
+                .set_quality(super::supervisor::to_sim_quality(quality));
+        }
         data
     }
 

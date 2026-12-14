@@ -20,7 +20,7 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use starkpel_agent::agent::{self, AgentHandle, Integrations};
 use starkpel_agent::clock::ClockConfig;
-use starkpel_agent::config::{AgentConfig, MqttConfig, TlsFiles, TrustStore};
+use starkpel_agent::config::{AgentConfig, HttpAuth, HttpConfig, MqttConfig, TlsFiles, TrustStore};
 use starkpel_agent::ota::SimInstaller;
 use starkpel_agent::tickets;
 use starkpel_agent::traits::{
@@ -30,8 +30,8 @@ use starkpel_agent::traits::{
 use starkpel_core::common::{Quality, RuntimeState, SupervisorState};
 use starkpel_core::ids::{CanonicalUuid, DeviceId, Semver, SessionId, TargetTriple, TenantId};
 use starkpel_core::mqtt::{
-    PeripheralMetrics, ReportedPeripheral, ReportedRuntime, RuntimeMetrics, SelfTest, ShadowSim,
-    ShadowTelemetry, SystemMetrics, TelemetryLatency, TrackingMetrics,
+    DeviceEvent, PeripheralMetrics, ReportedPeripheral, ReportedRuntime, RuntimeMetrics, SelfTest,
+    ShadowSim, ShadowTelemetry, SystemMetrics, TelemetryLatency, TrackingMetrics,
 };
 use starkpel_core::session_log::SimConfigCause;
 use starkpel_core::time::{Clock, SystemWallClock};
@@ -43,7 +43,7 @@ use tracing::{info, warn};
 use crate::engine::SessionPermit;
 use crate::inputs::SimConfigChange;
 
-use super::config::{AgentSection, PeripheralAdapter};
+use super::config::{AgentHttpSection, AgentSection, PeripheralAdapter};
 use super::hub::Hub;
 use super::peripheral::HidStats;
 use super::queues::RtStats;
@@ -358,10 +358,26 @@ impl CommandHandler for EdgeIntegration {
                 "not requested"
             },
         });
-        let mut bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
-        bytes.truncate(usize::try_from(max_bytes).unwrap_or(usize::MAX));
-        Ok(bytes)
+        fit_diagnostics(&doc, max_bytes)
     }
+}
+
+/// The diagnostics document within `max_bytes`: pretty JSON if it fits, compact JSON if that
+/// fits, an error otherwise (a cut JSON document would not parse).
+fn fit_diagnostics(doc: &serde_json::Value, max_bytes: u32) -> Result<Vec<u8>, String> {
+    let limit = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+    let pretty = serde_json::to_vec_pretty(doc).map_err(|e| e.to_string())?;
+    if pretty.len() <= limit {
+        return Ok(pretty);
+    }
+    let compact = serde_json::to_vec(doc).map_err(|e| e.to_string())?;
+    if compact.len() <= limit {
+        return Ok(compact);
+    }
+    Err(format!(
+        "diagnostics need {} bytes, max_bytes is {max_bytes}",
+        compact.len()
+    ))
 }
 
 impl SessionSource for EdgeIntegration {
@@ -472,10 +488,15 @@ pub async fn start(section: &AgentSection, ctx: BridgeContext) -> Result<AgentBr
         rtc_backed: section.clock_rtc_backed,
         ..ClockConfig::default()
     };
+    config.http = section.http.as_ref().map(http_config).transpose()?;
+    if config.http.is_none() {
+        info!("no [agent.http] section: the agent neither syncs cases nor uploads session logs");
+    }
     let case = ctx.case.as_ref().map(|c| c.case_ref());
     let tickets = ctx.tickets;
     let control = ctx.control.clone();
     let hub = Arc::clone(&ctx.hub);
+    let sessions_dir = ctx.sessions_dir.clone();
     let integration = Arc::new(EdgeIntegration {
         sessions: DirSessionSource::new(ctx.sessions_dir.clone()),
         ctx,
@@ -503,6 +524,7 @@ pub async fn start(section: &AgentSection, ctx: BridgeContext) -> Result<AgentBr
     let mut tasks = vec![tokio::spawn(session_end_task(
         Arc::clone(&handle),
         hub,
+        sessions_dir,
         stop_rx.clone(),
     ))];
     if tickets {
@@ -532,6 +554,31 @@ pub async fn start(section: &AgentSection, ctx: BridgeContext) -> Result<AgentBr
         tasks,
         stop,
     })
+}
+
+/// The agent's control-plane HTTP settings from `[agent.http]`. The bearer token is read from
+/// its file here, once.
+///
+/// # Errors
+/// The token file cannot be read or holds no token.
+fn http_config(section: &AgentHttpSection) -> Result<HttpConfig, String> {
+    let mut http = HttpConfig::new(section.base_url.clone());
+    http.ca_pem.clone_from(&section.ca_pem);
+    http.allow_http = section.allow_http;
+    http.request_timeout = Duration::from_secs(u64::from(section.request_timeout_s));
+    if let Some(path) = &section.bearer_token_file {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("agent.http.bearer_token_file {}: {e}", path.display()))?;
+        let token = text.trim();
+        if token.is_empty() {
+            return Err(format!(
+                "agent.http.bearer_token_file {}: no token in the file",
+                path.display()
+            ));
+        }
+        http.auth = HttpAuth::Bearer(token.to_owned());
+    }
+    Ok(http)
 }
 
 /// The permit last sent to the loop (shared by the refresh and the ticket check).
@@ -635,17 +682,35 @@ async fn authorize_task(
             // No case or no operator named: the engine answers the command itself.
             _ => RtControl::Command(command),
         };
-        if control.try_send(item).is_err() {
-            warn!("start_session dropped: the loop is not taking decisions");
+        // The loop drains the control channel every tick; a full channel is a burst of
+        // decisions, so retry for a while (about 250 ms) instead of dropping the command.
+        let mut item = item;
+        let mut retries = 0u32;
+        loop {
+            match control.try_send(item) {
+                Ok(()) => break,
+                Err(std::sync::mpsc::TrySendError::Full(back)) if retries < 50 => {
+                    item = back;
+                    retries += 1;
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Err(_) => {
+                    warn!("start_session dropped: the loop is not taking decisions");
+                    break;
+                }
+            }
         }
         let _ = done.send(());
     }
 }
 
-/// Tells the agent when a session ends, so it uploads the finished log.
+/// Tells the agent when a session ends: first the `session_ended` event, the external anchor
+/// of the log (record count and hash of the last record, `contracts/specs/mqtt-topics.md`
+/// section 8), then `session_ended()` so it uploads the finished log.
 async fn session_end_task(
     handle: Arc<AgentHandle>,
     hub: Arc<Hub>,
+    sessions_dir: PathBuf,
     mut stop: watch::Receiver<bool>,
 ) {
     let mut active: Option<SessionId> = None;
@@ -656,9 +721,165 @@ async fn session_end_task(
             _ = stop.wait_for(|v| *v) => return,
         }
         let now = hub.latest_status().and_then(|s| s.session_id);
-        if active.is_some() && now != active {
+        if let Some(ended) = active.filter(|id| now != Some(*id)) {
+            let path = sessions_dir.join(format!("{ended}.jsonl"));
+            match closed_log_anchor(&path).await {
+                Some(event) => {
+                    if let Err(e) = handle.emit_event(event).await {
+                        warn!(error = %e, session = %ended, "session_ended event not queued");
+                    }
+                }
+                None => warn!(
+                    session = %ended,
+                    "session_ended event not sent: the log was not closed with session_end in time"
+                ),
+            }
             let _ = handle.session_ended().await;
         }
         active = now;
+    }
+}
+
+/// Waits (up to 5 s) for the recorder to close the log, then builds its anchor.
+async fn closed_log_anchor(path: &std::path::Path) -> Option<DeviceEvent> {
+    for _ in 0..50 {
+        if let Ok(bytes) = tokio::fs::read(path).await {
+            if let Some(event) = session_ended_event(&bytes) {
+                return Some(event);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
+}
+
+/// `session_ended` event of a closed session log: `None` unless the file ends with a complete
+/// `session_end` record. The chain itself is verified by the cloud on upload.
+fn session_ended_event(log: &[u8]) -> Option<DeviceEvent> {
+    let text = log.strip_suffix(b"\n")?;
+    let lines: Vec<&[u8]> = text.split(|b| *b == b'\n').collect();
+    let first: serde_json::Value = serde_json::from_slice(lines.first()?).ok()?;
+    let last_line = *lines.last()?;
+    let last: serde_json::Value = serde_json::from_slice(last_line).ok()?;
+    if last.get("kind")?.as_str()? != "session_end" {
+        return None;
+    }
+    let start_ns = first.get("t_ns")?.as_u64()?;
+    let end_ns = last.get("t_ns")?.as_u64()?;
+    let data = last.get("data")?;
+    #[allow(clippy::cast_precision_loss)] // nanoseconds of a session fit an f64 to the microsecond
+    let duration_s = (end_ns.saturating_sub(start_ns) as f64 / 1e9).min(604_800.0);
+    let event = serde_json::json!({
+        "event": "session_ended",
+        "event_id": CanonicalUuid::random().to_string(),
+        "occurred_at": data.get("ended_at")?,
+        "session_id": first.get("data")?.get("session_id")?,
+        "reason": data.get("reason")?,
+        "duration_s": duration_s,
+        "record_count": lines.len(),
+        "last_record_sha256": hex::encode(Sha256::digest(last_line)),
+    });
+    serde_json::from_value(event).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fit_diagnostics, http_config, session_ended_event};
+    use crate::edge::config::{AgentHttpSection, EdgeConfig};
+    use starkpel_agent::config::HttpAuth;
+
+    const AGENT: &str = "[agent]\nenabled = true\ntenant_id = \"tenant-a\"\ndevice_id = \"table-01\"\ndata_dir = \"agent\"\nmqtt_host = \"127.0.0.1\"\nmqtt_port = 1883\n";
+
+    /// `[agent.http]` parses, resolves its paths against the file's directory and maps to the
+    /// agent's HTTP settings with the bearer token read from its file.
+    #[test]
+    fn agent_http_section_maps_to_the_agent_http_settings() {
+        let dir = std::env::temp_dir().join(format!("starkpel-agent-http-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("token"), "  tok-123\n").unwrap();
+        let text = format!(
+            "{AGENT}[agent.http]\nbase_url = \"http://127.0.0.1:9/api/v1\"\nbearer_token_file = \"token\"\nallow_http = true\nrequest_timeout_s = 5\n"
+        );
+        let mut config = EdgeConfig::from_toml(&text).unwrap();
+        config.resolve_paths(&dir);
+        let section = config.agent.as_ref().unwrap().http.clone().unwrap();
+        assert_eq!(
+            section.bearer_token_file.as_deref(),
+            Some(dir.join("token").as_path())
+        );
+        let http = http_config(&section).unwrap();
+        assert_eq!(http.base_url, "http://127.0.0.1:9/api/v1");
+        assert!(http.allow_http);
+        assert_eq!(http.request_timeout, std::time::Duration::from_secs(5));
+        assert_eq!(http.auth, HttpAuth::Bearer("tok-123".to_owned()));
+
+        // An empty token file and a missing one are errors, not an anonymous client.
+        std::fs::write(dir.join("token"), " \n").unwrap();
+        assert!(http_config(&section).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(http_config(&section).is_err());
+        // Without a token file the client sends no credentials.
+        let anonymous = AgentHttpSection {
+            bearer_token_file: None,
+            ..section
+        };
+        assert_eq!(http_config(&anonymous).unwrap().auth, HttpAuth::None);
+    }
+
+    /// `http://` needs `allow_http`; the timeout is bounded.
+    #[test]
+    fn agent_http_section_is_validated() {
+        let http = |body: &str| EdgeConfig::from_toml(&format!("{AGENT}[agent.http]\n{body}"));
+        assert!(http("base_url = \"https://cp.example.invalid/api/v1\"\n").is_ok());
+        assert!(http("base_url = \"http://127.0.0.1:9/api/v1\"\n").is_err());
+        assert!(http("base_url = \"ftp://127.0.0.1/api\"\nallow_http = true\n").is_err());
+        assert!(
+            http("base_url = \"https://cp.example.invalid\"\nrequest_timeout_s = 0\n").is_err()
+        );
+        assert!(http("base_url = \"https://cp.example.invalid\"\nunknown = 1\n").is_err());
+        let none = EdgeConfig::from_toml(AGENT).unwrap();
+        assert!(none.agent.unwrap().http.is_none());
+    }
+
+    /// The diagnostics are always a complete JSON document: pretty, compact, or an error,
+    /// never a document cut at `max_bytes`.
+    #[test]
+    fn diagnostics_are_never_cut_into_invalid_json() {
+        let doc = serde_json::json!({"loop": {"ticks": 123_456, "running": true}, "ws": [1, 2, 3]});
+        let pretty = serde_json::to_vec_pretty(&doc).unwrap();
+        let compact = serde_json::to_vec(&doc).unwrap();
+        assert!(compact.len() < pretty.len());
+        let max = |n: usize| u32::try_from(n).unwrap();
+        assert_eq!(fit_diagnostics(&doc, max(pretty.len())).unwrap(), pretty);
+        assert_eq!(
+            fit_diagnostics(&doc, max(pretty.len() - 1)).unwrap(),
+            compact
+        );
+        assert!(fit_diagnostics(&doc, max(compact.len() - 1)).is_err());
+        for n in [compact.len(), pretty.len() + 10] {
+            let bytes = fit_diagnostics(&doc, max(n)).unwrap();
+            assert!(bytes.len() <= n);
+            let back: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(back, doc);
+        }
+    }
+
+    #[test]
+    fn session_ended_event_anchors_a_closed_log_only() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../contracts/vectors");
+        let complete = std::fs::read(dir.join("session-log-chain.jsonl")).unwrap();
+        let event = session_ended_event(&complete).expect("a closed log has an anchor");
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["event"], "session_ended");
+        assert_eq!(json["record_count"], 6);
+        assert_eq!(
+            json["last_record_sha256"],
+            "2e545919d9194e1ed9a4e5dc7961a24b7e5d5ba4489a4132436c89f4e4739d03"
+        );
+        let truncated = std::fs::read(dir.join("session-log-chain.truncated.jsonl")).unwrap();
+        assert!(session_ended_event(&truncated).is_none());
+        let open = &complete[..complete.len() - 1];
+        assert!(session_ended_event(open).is_none());
     }
 }

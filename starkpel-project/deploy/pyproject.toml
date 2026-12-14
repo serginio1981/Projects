@@ -1,0 +1,43 @@
+# Checks of the deployment files (deploy/tests) and the two helper scripts of deploy/compose/scripts.
+# Not an installable package: install the dependencies with
+#   uv venv .venv
+#   uv pip install --python .venv/bin/python -r pyproject.toml --extra dev
+#   uv pip install --python .venv/bin/python -e "../cloud/control-plane[server]"
+[project]
+name = "starkpel-deploy-checks"
+version = "0.1.0"
+description = "Checks of the STARKPEL reference deployment. Research prototype, not a medical device."
+requires-python = ">=3.13"
+dependencies = [
+    "boto3>=1.35",
+    "cryptography>=43",
+    "pyjwt[crypto]>=2.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",  # TestClient of the control plane in tests/test_postgres.py
+    "pyyaml>=6",
+    "paho-mqtt>=2.1,<3",
+    "moto[s3,server]>=5",
+    "kubernetes-validate>=1.33",
+    "ruff>=0.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -p no:cacheprovider"
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "RUF", "S"]
+ignore = [
+    "S101",  # assert is the pytest idiom
+    "S603",  # subprocess calls with fixed argument lists are the purpose of these checks
+    "S607",  # tools are looked up on PATH on purpose (uvicorn, alembic, python of the venv)
+    "S108",  # paths under /tmp and /app are container paths, not temporary files created here
+]

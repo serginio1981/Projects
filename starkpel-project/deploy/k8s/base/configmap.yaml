@@ -1,0 +1,43 @@
+# Non-secret settings of the control plane (variables of cloud/control-plane/src/starkpel_cp/config.py).
+# Values under example.invalid are markers to replace per installation.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: control-plane-config
+  labels:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/part-of: starkpel
+data:
+  STARKPEL_CP_JWT_ISSUER: "https://idp.example.invalid/realms/starkpel"
+  STARKPEL_CP_JWT_AUDIENCE: "starkpel-control-plane"
+  STARKPEL_CP_JWT_JWKS_FILE: "/etc/starkpel/idp/jwks.json"
+  STARKPEL_CP_STORAGE_BACKEND: "s3"
+  STARKPEL_CP_S3_BUCKET: "replace-with-bucket-name"
+  STARKPEL_CP_S3_ENDPOINT_URL: "https://objects.example.invalid"
+  STARKPEL_CP_S3_REGION: "replace-with-region"
+---
+# Public keys (JWKS) of the identity provider of people. Public material, hence a ConfigMap.
+# The marker below has no key: every token is refused until it is replaced.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: idp-jwks
+  labels:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/part-of: starkpel
+data:
+  jwks.json: |
+    {"keys": []}
+---
+# Certificate of the authority that signed the PostgreSQL server certificate (used with
+# sslmode=verify-full in STARKPEL_CP_DATABASE_URL). Marker: replace with the PEM certificate.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: database-ca
+  labels:
+    app.kubernetes.io/name: starkpel-control-plane
+    app.kubernetes.io/part-of: starkpel
+data:
+  ca.crt: |
+    REPLACE WITH THE PEM CERTIFICATE OF THE DATABASE SERVER CA

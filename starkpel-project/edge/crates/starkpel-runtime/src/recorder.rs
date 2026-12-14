@@ -173,12 +173,18 @@ pub enum RecorderError {
     /// Lines arrived for a session whose log is not open (an earlier error).
     #[error("records without an open session log")]
     NotOpen,
+    /// Lines arrived after a failed append: the log stopped at its last complete line so that
+    /// its chain still verifies (`incomplete`) instead of skipping a line (`broken`).
+    #[error("the session log stopped at an earlier write failure")]
+    Stopped,
 }
 
 /// Writes the session logs.
 pub struct SessionRecorder {
     factory: Box<dyn SinkFactory>,
     current: Option<(SessionId, Box<dyn LogSink>)>,
+    /// An append of the current session failed: no more lines are appended to it.
+    stopped: bool,
     flush_every_ns: u64,
     sync_every_ns: u64,
     last_flush_ns: u64,
@@ -195,6 +201,7 @@ impl SessionRecorder {
         Self {
             factory,
             current: None,
+            stopped: false,
             flush_every_ns: u64::from(config.flush_interval_ms) * 1_000_000,
             sync_every_ns: u64::from(config.sync_interval_ms) * 1_000_000,
             last_flush_ns: 0,
@@ -208,7 +215,9 @@ impl SessionRecorder {
     /// Stores what one tick produced; `now_ns` drives the periodic flush and sync.
     ///
     /// # Errors
-    /// The first failure of this call; the rest of the lines are still attempted.
+    /// The first failure of this call. After a failed append, the session's later lines are
+    /// not appended ([`RecorderError::Stopped`]): a line missing in the middle would break the
+    /// chain of everything after it, while stopping keeps a prefix that verifies.
     pub fn write(&mut self, outputs: &TickOutputs, now_ns: u64) -> Result<(), RecorderError> {
         let mut first_error = None;
         if let Some(id) = outputs.session_started {
@@ -219,6 +228,7 @@ impl SessionRecorder {
             match self.factory.open(id) {
                 Ok(sink) => {
                     self.current = Some((id, sink));
+                    self.stopped = false;
                     self.last_flush_ns = now_ns;
                     self.last_sync_ns = now_ns;
                 }
@@ -230,6 +240,10 @@ impl SessionRecorder {
                 first_error.get_or_insert(RecorderError::NotOpen);
                 break;
             };
+            if self.stopped {
+                first_error.get_or_insert(RecorderError::Stopped);
+                break;
+            }
             let mut line = Vec::with_capacity(record.line.len() + 1);
             line.extend_from_slice(record.line.as_bytes());
             line.push(b'\n');
@@ -239,7 +253,9 @@ impl SessionRecorder {
                     self.bytes += line.len() as u64;
                 }
                 Err(e) => {
+                    self.stopped = true;
                     first_error.get_or_insert(RecorderError::Write(e));
+                    break;
                 }
             }
         }

@@ -124,6 +124,31 @@ def test_peripheral_alert_from_reported_and_from_alarm_events(
     assert shadow["reported"]["version"] == 2
 
 
+def test_a_revoked_device_gets_no_new_alerts(world: World, clock: ManualClock, ingestor: Ingestor) -> None:
+    """Review 2: revocation closes the device's alerts and the timer pass must not reopen them."""
+    dev = DeviceMessages("t1", "table-01")
+    ingestor.handle(*dev.message("presence", dev.presence("online", "connected", CONNECTED_AT)))
+    ingestor.handle(*dev.message("presence", dev.presence("offline", "connection_lost", CONNECTED_AT)))
+    ingestor.handle(*dev.message("state/reported", dev.reported(1, peripheral_connected=False)))
+    clock.advance(timedelta(minutes=20))
+    run_maintenance(world.container)
+    assert _open(world) == ["peripheral", "presence"]
+    device = world.client.get("/api/v1/devices/table-01", headers=world.headers(ADM))
+    assert world.client.post("/api/v1/devices/table-01/revoke", json={"reason": "decommissioned"},
+                             headers={**world.headers(ADM), "If-Match": device.headers["ETag"]}).status_code == 200
+    assert _open(world) == []
+    clock.advance(timedelta(hours=1))
+    run_maintenance(world.container)
+    assert _open(world) == [] and len(_alerts(world, device_id="table-01")) == 2
+    # the other devices of the tenant are still evaluated
+    other = DeviceMessages("t1", "table-02")
+    world.enroll("t1", "table-02")
+    ingestor.handle(*other.message("state/reported", other.reported(1, peripheral_connected=False)))
+    clock.advance(timedelta(minutes=5))
+    run_maintenance(world.container)
+    assert [(a["device_id"], a["kind"]) for a in _alerts(world, state="open")] == [("table-02", "peripheral")]
+
+
 def test_latency_alert_needs_sustained_windows_in_session(
         world: World, clock: ManualClock, ingestor: Ingestor) -> None:
     dev = DeviceMessages("t1", "table-01")
